@@ -324,7 +324,7 @@ static __attribute__((noinline)) void pxa_fame_rebase(M68K_CONTEXT *ctx,u16 **ou
     }
 }
 #define PXA_CHECK_FETCH() do { \
-    if(md_rom_active && ((GET_PC>>12)!=ctx->pxa_fetch_page || (GET_PC&4095)>4064)) \
+    if(rom_paged && ((GET_PC>>12)!=ctx->pxa_fetch_page || (GET_PC&4095)>4064)) \
         pxa_fame_rebase(ctx,&PC,&BasePC); \
 }while(0)
 
@@ -832,6 +832,8 @@ static FAMEC_EXTRA_INLINE u32 execute_exception_group_0(M68K_CONTEXT *ctx, s32 v
 
 int fm68k_emulate(M68K_CONTEXT *ctx, int cycles, fm68k_call_reason reason)
 {
+	// Loading and closing cartridges happen outside the CPU instruction loop.
+	const bool rom_paged = md_rom_active;
 #ifndef FAMEC_NO_GOTOS
 	u32 Opcode;
 	s32 cycles_needed;
