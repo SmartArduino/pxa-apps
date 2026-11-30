@@ -1,8 +1,8 @@
 {
   "format": "pxa-package-source-0.2",
   "id": "pxa-bilibili",
-  "version": "0.4.82",
-  "release_sequence": 94,
+  "version": "0.4.83",
+  "release_sequence": 95,
   "min_sdk": [
     2,
     1
@@ -50,8 +50,14 @@
         "permission",
         "log",
         "net",
-        "audio",
-        "surface",
+        {
+          "name": "audio",
+          "min_version": [0, 16]
+        },
+        {
+          "name": "surface",
+          "min_version": [0, 2]
+        },
         {
           "name": "video",
           "min_version": [
