@@ -45,6 +45,7 @@ def measure(client, output, seconds=22, motion=True, expected_crc=None, app_id="
     seen = set()
     collect = False
     cutoff = 0
+    cutoff_log_ms = None
     window_end = 0
     previous = client.log_callback, client.raw_callback
     with (output / "serial.log").open("w", buffering=1) as log:
@@ -52,6 +53,12 @@ def measure(client, output, seconds=22, motion=True, expected_crc=None, app_id="
             nonlocal window_end,rom_counters
             log.write(line.rstrip()+"\n")
             line = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", line)
+            log_ms, separator, _ = line.partition("\t")
+            if cutoff_log_ms is not None and separator and log_ms.isdecimal():
+                # LOGSUB also replays earlier lines. Use the Host log clock
+                # from the input ACK, including wrap at 32 bits.
+                if ((int(log_ms) - cutoff_log_ms) & 0xffffffff) >= 0x80000000:
+                    return
             if "[PXA app=" in line and f"[PXA app={app_id} " not in line:
                 return
             if not collect:
@@ -116,7 +123,11 @@ def measure(client, output, seconds=22, motion=True, expected_crc=None, app_id="
                 if props.get("status") == "rejected":
                     raise RuntimeError("Controller injection rejected; release physical input before measuring")
                 cutoff = int(props.get("device_us", cutoff))
+                if "log_ms" in props:
+                    cutoff_log_ms = int(props["log_ms"])
             report["input_ack_device_us"]=cutoff
+            if cutoff_log_ms is not None:
+                report["input_ack_log_ms"] = cutoff_log_ms
             try:
                 report["display_start"] = [f.payload for f in client.request("PERF START display")]
             except pxadb.PxaDbError as error:
