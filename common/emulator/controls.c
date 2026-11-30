@@ -115,6 +115,15 @@ static void update(emu_controls_t *c,unsigned pressed) {
     }
     c->cached_alpha=c->alpha;c->cached_pressed=pressed;
 }
+void emu_controls_mark_pressed_rows(const emu_controls_t *c,unsigned changed,uint8_t *dirty) {
+    for(unsigned i=0;i<EMU_CONTROLS_COUNT;++i) {
+        const emu_control_button_t *b=&c->buttons[i];
+        if(!(b->bit&changed) || b->w<=0)continue;
+        int top=b->y<0?0:b->y;
+        int bottom=b->y+b->h<(int)c->height?b->y+b->h:(int)c->height;
+        if(top<bottom)memset(dirty+top,1,(size_t)(bottom-top));
+    }
+}
 void emu_controls_clear_bars_rows(const emu_controls_t *c,uint16_t *out,const emu_display_rect_t *view,const uint8_t *dirty) {
     if(!emu_controls_visible(c))return;
     unsigned stride=c->stride?c->stride:c->width;

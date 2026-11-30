@@ -44,5 +44,6 @@ int emu_controls_hit(const emu_controls_t *c,int x,int y);
  * repainted separately. No full-canvas clearing or background copy is needed. */
 void emu_controls_clear_bars(const emu_controls_t *c,uint16_t *out,const emu_display_rect_t *view);
 void emu_controls_draw(emu_controls_t *c,uint16_t *out,unsigned pressed);
+void emu_controls_mark_pressed_rows(const emu_controls_t *c,unsigned changed,uint8_t *dirty);
 void emu_controls_clear_bars_rows(const emu_controls_t *c,uint16_t *out,const emu_display_rect_t *view,const uint8_t *dirty);
 void emu_controls_draw_rows(emu_controls_t *c,uint16_t *out,unsigned pressed,const uint8_t *dirty);

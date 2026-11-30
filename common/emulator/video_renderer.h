@@ -17,5 +17,7 @@ void emu_video_deinit(emu_video_renderer_t *);
 void emu_video_set_stride(emu_video_renderer_t *,unsigned);
 void emu_video_set_fit(emu_video_renderer_t *,emu_display_rect_t,unsigned);
 void emu_video_sync(emu_video_renderer_t *);
+/* Seed dirty rows with output-only damage, or zero them before calling.
+ * The same array receives all rows restored for overlay composition. */
 unsigned emu_video_render_cached(emu_video_renderer_t *,uint16_t *,const uint16_t *,unsigned,unsigned,uint8_t *);
 void emu_video_render(emu_video_renderer_t *,uint16_t *,const uint16_t *);

@@ -476,18 +476,21 @@ static void paint(unsigned i, int game) {
         uint64_t began = micros();
         unsigned pressed=pad[0]|pad[1];for(unsigned n=0;n<16;++n)pressed|=touches[n];
         unsigned signature=(emu_controls_visible(&controls)?pressed:0)|(controls.alpha<<16)|(controls.controller_hidden<<24);
-        unsigned force=(clear_frames&(1u<<i)) || control_signature[i]!=signature;
+        unsigned changed=control_signature[i]^signature;
+        unsigned force=(clear_frames&(1u<<i)) || (changed>>16);
         if (clear_frames & (1u<<i)) {
             memset(out,0,frame_bytes);clear_frames &= ~(1u<<i);
         }
         unsigned pixels;
         if(!native_resolve(out)){
+            memset(dirty_rows,0,height);
+            if(changed && !force)emu_controls_mark_pressed_rows(&controls,changed,dirty_rows);
             pixels=emu_video_render_cached(&video_renderer,out,emu_core_video(),i,force,dirty_rows);
         }else {
             memset(dirty_rows,1,height);
             pixels=video_renderer.view_width*video_renderer.view_height;
         }
-        if(pixels || force){
+        if(pixels || force || changed){
             emu_display_rect_t view={video_renderer.view_x,video_renderer.view_y,video_renderer.view_width,video_renderer.view_height};
             emu_controls_clear_bars_rows(&controls,out,&view,dirty_rows);
             emu_controls_draw_rows(&controls,out,pressed,dirty_rows);

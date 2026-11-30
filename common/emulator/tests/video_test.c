@@ -45,6 +45,7 @@ static void enlargement_test(unsigned numerator,unsigned denominator){
    assert(r.view_width==w && r.view_height==h);
    for(unsigned frame=0;frame<6;++frame){
     if(frame==4)src[sw-1]^=0x5c73;
+    memset(dirty,0,h);
     unsigned pixels=emu_video_render_cached(&r,dst,src,frame&1,frame<2,dirty);
     if(frame==2 || frame==3)assert(!pixels);
     for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x)
@@ -77,12 +78,20 @@ int main(void){
    assert(r.view_x+r.view_width<=w && r.view_y+r.view_height<=h);
    for(size_t i=0;i<(size_t)ss*sh;++i)source[i]=(uint16_t)(i*109+73);
    memset(out[0],0,bytes);memset(out[1],0,bytes);
+   unsigned previous_pressed[2]={0,0};
    for(unsigned frame=0;frame<24;++frame){
     unsigned index=frame&1,pressed=frame>=12 && frame<18?EMU_PAD_A|EMU_PAD_UP:0;
-    unsigned force=frame<2 || frame==12 || frame==13 || frame==18 || frame==19;
+    unsigned force=frame<2;
     if(frame>=8 && frame<12)source[(frame*13%sh)*ss+(frame*7%sw)]^=0x5c73;
-    uint8_t dirty[EMU_DISPLAY_MAX_HEIGHT];
+    uint8_t dirty[EMU_DISPLAY_MAX_HEIGHT]={0};
+    unsigned changed=previous_pressed[index]^pressed,damaged=0;
+    if(changed) {
+     emu_controls_mark_pressed_rows(c,changed,dirty);
+     for(unsigned y=r.view_y;y<r.view_y+r.view_height;++y)damaged+=dirty[y]!=0;
+    }
     unsigned pixels=emu_video_render_cached(&r,out[index],source,index,force,dirty);
+    if(changed && frame>12)assert(pixels==damaged*r.view_width && damaged<r.view_height);
+    previous_pressed[index]=pressed;
     assert(r.previous[0]&&r.previous[1]&&r.previous_pixels==(size_t)sw*sh);
     if(frame>=2 && frame<8)assert(!pixels);
     emu_display_rect_t view={r.view_x,r.view_y,r.view_width,r.view_height};

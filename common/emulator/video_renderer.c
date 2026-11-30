@@ -167,18 +167,21 @@ unsigned emu_video_render_cached(emu_video_renderer_t *r,uint16_t *out,const uin
         r->previous_pixels=pixels;
     }
     force=force || !r->previous[buffer] || !(r->cache_valid&(1u<<buffer));
-    memset(dirty,force?1:0,r->height);unsigned pixels=0;int old=-1,changed=0;uint16_t *last=NULL;
+    if(force)memset(dirty,1,r->height);
+    unsigned pixels=0;int old=-1,changed=0;uint16_t *last=NULL;
     for(unsigned y=0;y<r->view_height;++y){
         unsigned sy=r->sy[y];const uint16_t *line=src+(size_t)sy*r->source_stride;
         uint16_t *prior=r->previous[buffer]?r->previous[buffer]+(size_t)sy*r->source_width:NULL;
         uint16_t *dst=out+(size_t)(r->view_y+y)*r->stride+r->view_x;
         if((int)sy!=old){changed=force || !row_equal(prior,line,r->source_width);if(changed && prior)memcpy(prior,line,r->source_width*2u);}
-        if(changed){dirty[r->view_y+y]=1;pixels+=r->view_width;
+        if(changed || dirty[r->view_y+y]){
+            dirty[r->view_y+y]=1;pixels+=r->view_width;
             if(last && (int)sy==old)memcpy(dst,last,r->view_width*2u);
             else if(r->view_width==r->source_width)memcpy(dst,line,r->view_width*2u);
             else scale_row(r,dst,line);
-        }
-        old=sy;last=dst;
+            last=dst;
+        } else last=NULL;
+        old=sy;
     }
     r->cache_valid|=1u<<buffer;return pixels;
 }
