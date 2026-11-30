@@ -129,16 +129,24 @@ void emu_core_close(void) {
     memory_term();loaded=false;pcm_frames=sample_remainder=0;buttons=0;
     gba_screen_pixels=NULL;memset(&cartridge,0,sizeof(cartridge));
 }
-const char *emu_core_load_source(const rom_source_t *source,size_t budget) {
-    if (!source || !source->read || source->size<0xc0 || source->size>EMU_ROM_LIMIT)
+const char *emu_core_load_verified_source(const rom_source_t *source,size_t budget,uint8_t *prefix) {
+    if (!source || !source->read || source->size<0xc0 || source->size>EMU_ROM_LIMIT) {
+        free(prefix);
         return "Invalid GBA cartridge source";
-    if (budget<1024u*1024u) return "gpSP needs a 1 MiB cartridge cache";
+    }
+    if (budget<EMU_ROM_CACHE_PREFIX_BYTES) {
+        free(prefix);
+        return "gpSP needs a 1 MiB cartridge cache";
+    }
     rom_source_t copy=*source;emu_core_close();cartridge.source=copy;
     cartridge.page_size=32768;
     cartridge.pages=(unsigned)((copy.size+32767)/32768);
-    size_t blocks=(copy.size+1048575u)/1048576u;
-    if (blocks>budget/1048576u) blocks=budget/1048576u;
-    init_gamepak_buffer_with_limit((unsigned)blocks);
+    size_t blocks=(copy.size+EMU_ROM_CACHE_PREFIX_BYTES-1)/EMU_ROM_CACHE_PREFIX_BYTES;
+    if (blocks>budget/EMU_ROM_CACHE_PREFIX_BYTES) blocks=budget/EMU_ROM_CACHE_PREFIX_BYTES;
+    const bool first_bank_ready=prefix!=NULL;
+    if (first_bank_ready && copy.size<EMU_ROM_CACHE_PREFIX_BYTES)
+        memset(prefix+copy.size,0xff,EMU_ROM_CACHE_PREFIX_BYTES-copy.size);
+    init_gamepak_buffer_with_limit((unsigned)blocks,prefix);
     cartridge.count=gamepak_buffer_count*32;
     if (!gamepak_buffer_count) {emu_core_close();return "Cannot allocate GBA ROM cache";}
     memset(pixels,0,sizeof(pixels));gba_screen_pixels=pixels;
@@ -146,14 +154,13 @@ const char *emu_core_load_source(const rom_source_t *source,size_t budget) {
     sound_frequency=32768;sound_freq_bits=15;init_sound();
     memset(gamepak_backup,0xff,sizeof(gamepak_backup));
     struct retro_game_info info={.path="cartridge.gba"};
-    if (load_gamepak(&info,info.path,FEAT_AUTODETECT,FEAT_DISABLE,SERIAL_MODE_DISABLED) || cartridge.error) {
+    if (load_gamepak(&info,info.path,FEAT_AUTODETECT,FEAT_DISABLE,SERIAL_MODE_DISABLED,first_bank_ready) || cartridge.error) {
         emu_core_close();return "Cannot read GBA cartridge";
     }
     emu_core_info=(emu_core_info_t){.width=240,.height=160,.stride=240,
         .aspect_num=3,.aspect_den=2,.rate_num=16777216,.rate_den=280896,
         .audio_rate=32768,.checksum=copy.checksum};
-    uint8_t title[12];
-    if (!rom_source_read(&copy,0xa0,title,sizeof(title))) {emu_core_close();return "Cannot read GBA header";}
+    const uint8_t *title=gamepak_title();
     for(unsigned i=0;i<12;++i) emu_core_info.title[i]=title[i]>=32 && title[i]<127 ? title[i] : ' ';
     emu_core_info.title[12]=0;
     libretro_supports_bitmasks=true;retro_set_input_state(input);
@@ -165,6 +172,9 @@ const char *emu_core_load_source(const rom_source_t *source,size_t budget) {
     profile_reset();
 #endif
     loaded=true;return NULL;
+}
+const char *emu_core_load_source(const rom_source_t *source,size_t budget) {
+    return emu_core_load_verified_source(source,budget,NULL);
 }
 static int read_memory_rom(void *context,uint64_t offset,void *out,size_t size) {
     memcpy(out,(uint8_t*)context+(size_t)offset,size);return 0;

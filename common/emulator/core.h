@@ -41,6 +41,11 @@ const char *emu_core_validate(const uint8_t *rom,size_t size);
 const char *emu_core_load(uint8_t *rom,size_t size);
 #include "../rom/rom_cache.h"
 const char *emu_core_load_source(const rom_source_t *source,size_t budget);
+#ifdef EMU_ROM_CACHE_PREFIX_BYTES
+/* Takes ownership even on error. A non-null bank contains the first
+ * min(source->size, EMU_ROM_CACHE_PREFIX_BYTES) verified cartridge bytes. */
+const char *emu_core_load_verified_source(const rom_source_t *source,size_t budget,uint8_t *prefix);
+#endif
 const rom_cache_t *emu_core_rom_cache(void);
 void emu_core_close(void);
 void emu_core_set_audio_enabled(bool enabled);

@@ -325,11 +325,13 @@ extern char gamepak_filename[512];
 cpu_alert_type dma_transfer(unsigned dma_chan, int *cycles);
 u8 *memory_region(u32 address, u32 *memory_limit);
 u32 load_gamepak(const struct retro_game_info* info, const char *name,
-                 int force_rtc, int force_rumble, int force_serial);
+                 int force_rtc, int force_rumble, int force_serial,
+                 bool first_bank_ready);
+const u8 *gamepak_title(void);
 s32 load_bios(char *name);
 void init_memory(void);
 void init_gamepak_buffer(void);
-void init_gamepak_buffer_with_limit(unsigned limit);
+void init_gamepak_buffer_with_limit(unsigned limit, u8 *first_bank);
 void rtc_set_time_source(rtc_time_source_type source);
 bool gamepak_must_swap(void);
 void memory_term(void);

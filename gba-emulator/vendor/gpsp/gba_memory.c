@@ -2534,12 +2534,14 @@ u8 *load_gamepak_page(u32 physical_index)
   return swap_location;
 }
 
-void init_gamepak_buffer_with_limit(unsigned limit)
+void init_gamepak_buffer_with_limit(unsigned limit, u8 *first_bank)
 {
   if (limit > ROM_BUFFER_SIZE) limit = ROM_BUFFER_SIZE;
   unsigned i;
   // Try to allocate up to 32 blocks of 1MB each
   gamepak_buffer_count = 0;
+  if (first_bank)
+    gamepak_buffers[gamepak_buffer_count++] = first_bank;
   while (gamepak_buffer_count < limit)
   {
     void *ptr = malloc(gamepak_buffer_blocksize);
@@ -2561,7 +2563,7 @@ void init_gamepak_buffer_with_limit(unsigned limit)
 
 void init_gamepak_buffer(void)
 {
-  init_gamepak_buffer_with_limit(ROM_BUFFER_SIZE);
+  init_gamepak_buffer_with_limit(ROM_BUFFER_SIZE, NULL);
 }
 
 bool gamepak_must_swap(void)
@@ -2852,7 +2854,12 @@ unsigned memory_write_savestate(u8 *dst)
   return (unsigned int)(dst - startp);
 }
 
-static s32 load_gamepak_raw(const char *name)
+const u8 *gamepak_title(void)
+{
+  return gamepak_buffers[0] + 0xA0;
+}
+
+static s32 load_gamepak_raw(const char *name, bool first_bank_ready)
 {
   unsigned i, j;
   u32 raw_size;
@@ -2896,16 +2903,21 @@ static s32 load_gamepak_raw(const char *name)
       gamepak_mini_rom = (u8*)malloc(gamepak_size);
       if (gamepak_mini_rom)
       {
-        s64 result = filestream_read(gamepak_file_large, gamepak_mini_rom, raw_size);
-        u32 read_len = result > 0 ? (u32)result : 0;
-        if (read_len < raw_size)
-          memset(gamepak_mini_rom + read_len, 0xFF, raw_size - read_len);
+        if (first_bank_ready)
+          memcpy(gamepak_mini_rom, gamepak_buffers[0], raw_size);
+        else
+        {
+          s64 result = filestream_read(gamepak_file_large, gamepak_mini_rom, raw_size);
+          u32 read_len = result > 0 ? (u32)result : 0;
+          if (read_len < raw_size)
+            memset(gamepak_mini_rom + read_len, 0xFF, raw_size - read_len);
+        }
         memcpy(gamepak_mini_rom + 0x100000, gamepak_mini_rom, 0x100000);
         memcpy(gamepak_mini_rom + 0x200000, gamepak_mini_rom, 0x100000);
         memcpy(gamepak_mini_rom + 0x300000, gamepak_mini_rom, 0x100000);
 
         // Keep buffer[0] in sync with ROM start for header-based logic.
-        if (gamepak_buffer_count > 0)
+        if (!first_bank_ready && gamepak_buffer_count > 0)
           memcpy(gamepak_buffers[0], gamepak_mini_rom, gamepak_buffer_blocksize);
 
         map_null(read, 0x8000000, 0xD000000);
@@ -2964,7 +2976,10 @@ static s32 load_gamepak_raw(const char *name)
     // Proceed to read the whole ROM or as much as possible.
     for (i = 0; i < ldblks; i++)
     {
-      // Load 1MB chunk and map it
+      // The verified first bank already contains the initial cartridge pages.
+      if (i == 0 && first_bank_ready)
+        filestream_seek(gamepak_file_large, gamepak_buffer_blocksize, SEEK_SET);
+      else
       {
         s64 result = filestream_read(gamepak_file_large, gamepak_buffers[i], gamepak_buffer_blocksize);
         u32 read_len = result > 0 ? (u32)result : 0;
@@ -3154,11 +3169,12 @@ static void detect_backup_subcircuit(const u8 *rom, u32 rom_size)
 }
 
 u32 load_gamepak(const struct retro_game_info* info, const char *name,
-                 int force_rtc, int force_rumble, int force_serial)
+                 int force_rtc, int force_rumble, int force_serial,
+                 bool first_bank_ready)
 {
    char game_code[5] = {0,0,0,0,0};
 
-   if (load_gamepak_raw(name))
+   if (load_gamepak_raw(name, first_bank_ready))
       return -1;
 
    gamepak_header_nonstandard =

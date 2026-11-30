@@ -26,9 +26,11 @@ int main(int argc,char **argv) {
     void *names_reserve=calloc(1,128u*1024u);
     assert(display && menu && names_reserve);
     rom_source_t source={rom,read_cartridge,32u*1024u*1024u,0x12345678};
-    assert(!emu_core_load_source(&source,EMU_ROM_CACHE_BUDGET));
+    uint8_t *prefix=malloc(EMU_ROM_CACHE_PREFIX_BYTES);
+    assert(prefix && !read_cartridge(rom,0,prefix,EMU_ROM_CACHE_PREFIX_BYTES));
+    assert(!emu_core_load_verified_source(&source,EMU_ROM_CACHE_BUDGET,prefix));
     const rom_cache_t *cache=emu_core_rom_cache();
-    assert((size_t)cache->count*cache->page_size==2u*1024u*1024u);
+    assert((size_t)cache->count*cache->page_size==2u*1024u*1024u && !cache->bytes);
     size_t battery_bytes=emu_core_save_size(),state_bytes=emu_state_size();
     uint8_t *battery=malloc(battery_bytes),*state=malloc(state_bytes);
     assert(battery && state && emu_core_save_export(battery,battery_bytes));

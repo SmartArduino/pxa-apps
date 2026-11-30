@@ -20,3 +20,4 @@
 /* Let gpSP own one cache instead of holding a second complete cartridge. */
 #define EMU_ROM_DIRECT_LIMIT 0u
 #define EMU_ROM_CACHE_BUDGET (2u*1024u*1024u)
+#define EMU_ROM_CACHE_PREFIX_BYTES (1024u*1024u)

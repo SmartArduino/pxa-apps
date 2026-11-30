@@ -90,6 +90,9 @@ static unsigned source_count[2], preferred_source;
 static char message[112];
 static char save_path[40], save_tmp[48];
 static uint8_t *rom_data, *save_data;
+#ifdef EMU_ROM_CACHE_PREFIX_BYTES
+static uint8_t *rom_cache_prefix;
+#endif
 static size_t rom_size, rom_used, save_size, save_used;
 static pxa_rom_file_t rom_file;
 #ifdef PXA_EMU_NATIVE_GBA
@@ -151,6 +154,10 @@ static void close_handle(uint64_t *h) {
 static void close_rom_source(void) {
 #ifdef PXA_EMU_NATIVE_GBA
     native_open_pending = false;
+#endif
+#ifdef EMU_ROM_CACHE_PREFIX_BYTES
+    free(rom_cache_prefix);
+    rom_cache_prefix = NULL;
 #endif
     close_handle(&rom_file.handle);
     free(rom_file.large_packet);
@@ -705,7 +712,13 @@ static void finish_rom(void) {
     if(rom_paged){
         rom_file.handle=file;file=0;
         rom_source_t source={&rom_file,pxa_rom_read,rom_size,rom_stream_crc};
+#ifdef EMU_ROM_CACHE_PREFIX_BYTES
+        uint8_t *prefix = rom_cache_prefix;
+        rom_cache_prefix = NULL;
+        error=emu_core_load_verified_source(&source,EMU_ROM_CACHE_BUDGET,prefix);
+#else
         error=emu_core_load_source(&source,EMU_ROM_CACHE_BUDGET);
+#endif
     }else {close_handle(&file);error=emu_core_load(rom_data,rom_size);}
     if(!error && emu_core_rom_cache()->error)error="Cartridge paging read failed";
     if (error) { emu_core_close(); close_rom_source(); free(rom_data); rom_data=NULL; fail(error); return; }
@@ -839,6 +852,13 @@ static __attribute__((noinline)) void io_tick(void) {
             size_t left = rom_size - rom_used;
             if (left > capacity) left = capacity;
             uint8_t *out = rom_paged ? pxa_rom_packet(&rom_file)+PXA_FS_READ_AT_HEADER_BYTES : rom_data+rom_used;
+#ifdef EMU_ROM_CACHE_PREFIX_BYTES
+            if (rom_cache_prefix && rom_used < EMU_ROM_CACHE_PREFIX_BYTES) {
+                size_t prefix_left = EMU_ROM_CACHE_PREFIX_BYTES - rom_used;
+                if (left > prefix_left) left = prefix_left;
+                out = rom_cache_prefix + rom_used;
+            }
+#endif
             int r = pxa_fs_read(file,out,left);
             if (r == PXA_STATUS_WOULD_BLOCK) break;
             if (r <= 0 || (unsigned) r > left) {
@@ -1579,6 +1599,11 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
                     rom_file.large_packet=malloc(PXA_FS_READ_AT_HEADER_BYTES+media_read_at_bytes);
                     if(rom_file.large_packet)rom_file.large_capacity=media_read_at_bytes;
                 }
+#ifdef EMU_ROM_CACHE_PREFIX_BYTES
+                /* Verify directly into the core's first bank. If allocation
+                 * fails, the core can still allocate it after verification. */
+                rom_cache_prefix = malloc(EMU_ROM_CACHE_PREFIX_BYTES);
+#endif
             }
             return PXA_EVENT_HANDLED;
         }
