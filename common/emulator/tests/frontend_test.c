@@ -3,7 +3,7 @@
 #include <assert.h>
 static unsigned control_calls;
 int32_t pxa_call(uint32_t route,uint64_t token,const uint8_t *data,uint32_t size){(void)route;(void)token;(void)data;(void)size;++control_calls;return 0;}
-static unsigned surface_ready,surface_presented;
+static unsigned surface_ready,surface_presented,surface_registered;
 static const uint64_t audio_session = UINT64_C(1) << 32;
 static int32_t audio_result;
 static unsigned audio_writes, audio_bytes;
@@ -11,6 +11,11 @@ static const uint8_t *audio_data;
 int32_t pxa_io(uint64_t handle,uint32_t operation,uint8_t *data,uint32_t size){
  if(handle==audio_session && operation==PXA_AUDIO_IO_WRITE){
   ++audio_writes;audio_bytes=size;audio_data=data;return audio_result;
+ }
+ if(handle==123 && operation==PXA_SURFACE_IO_REGISTER_BUFFERS){
+  assert(size==frame_bytes*2 && ((uintptr_t)data&63)==0);
+  ++surface_registered;
+  return size;
  }
  if(handle==123 && surface_ready){
   if(operation==PXA_SURFACE_IO_ACQUIRE){assert(size==4);data[0]=0;return 4;}
@@ -61,6 +66,14 @@ static void test_pending_render(void){
  free(frames);frames=NULL;emu_video_deinit(&video_renderer);surface=surface_ready=0;
  mode=PLAYING;controls.controller_hidden=0;
 }
+static void test_display_buffer_registration(void) {
+ surface=0;frame_bytes=320*240*2;
+ assert(!register_display_buffers() && !surface_registered && !frames);
+ surface=123;
+ assert(!register_display_buffers() && surface_registered==1 && frames);
+ assert(!register_display_buffers() && surface_registered==1);
+ free(frames_raw);frames_raw=NULL;frames=NULL;surface=0;
+}
 static void controller(unsigned player,uint32_t buttons,unsigned connected){
  uint8_t data[32]={0},bytes[256];uint32_t length;
  pxa_store_u32(data,1);pxa_store_u32(data+4,1);pxa_store_u32(data+8,1);
@@ -105,6 +118,7 @@ int main(int argc,char **argv){
  assert(argc==2);test_save_baseline(argv[1]);
  emu_controls_init(&controls,320,240);mode=PLAYING;background=0;release_input();
  test_audio_fast_write();
+ test_display_buffer_registration();
  test_pending_render();
  const uint32_t host[]={PXA_CONTROLLER_UP,PXA_CONTROLLER_DOWN,PXA_CONTROLLER_LEFT,PXA_CONTROLLER_RIGHT,
   PXA_CONTROLLER_A,PXA_CONTROLLER_B,PXA_CONTROLLER_X,PXA_CONTROLLER_Y,PXA_CONTROLLER_L,PXA_CONTROLLER_R,PXA_CONTROLLER_SELECT,PXA_CONTROLLER_START};

@@ -179,6 +179,24 @@ static int surface_visibility(unsigned visible) {
     return 1;
 }
 
+static int register_display_buffers(void) {
+    if (!surface || frames) return PXA_STATUS_OK;
+
+    frames_raw = malloc((size_t)frame_bytes * 2 + 64);
+    if (!frames_raw) return PXA_STATUS_RESOURCE_LIMIT;
+    frames = (uint16_t *)(((uintptr_t)frames_raw + 63) & ~(uintptr_t)63);
+    /* Registration only borrows the buffers. Each first paint initializes
+     * the entire selected buffer before presenting it. */
+    if (pxa_surface_register_buffers(surface, frames, frame_bytes, 2) !=
+        (int)frame_bytes * 2) {
+        free(frames_raw);
+        frames_raw = NULL;
+        frames = NULL;
+        return PXA_STATUS_INTERNAL;
+    }
+    return PXA_STATUS_OK;
+}
+
 #include "system_menu.h"
 
 static uint32_t menu_zoom(void) { return menu_zoom_q16; }
@@ -630,6 +648,7 @@ static void game_ready(void) {
     emu_core_set_audio_enabled(audio!=0);
     reading_save = 0;
     rom_loaded = 1;
+    if (register_display_buffers()) { fail("Cannot allocate game display"); return; }
     if (!menu_dismiss()) { fail("Cannot dismiss menu"); return; }
     mode = PLAYING;
     release_input();
@@ -911,7 +930,7 @@ static __attribute__((noinline)) void tick(uint64_t now) {
         }
         return;
     }
-    if(render_pending){flush_rendered_frame();return;}
+    if (render_pending && !flush_rendered_frame()) return;
     const uint64_t started = micros();
     emu_schedule_tick(&schedule, started);
     uint64_t frame_started = started;
@@ -1318,6 +1337,8 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
         if(resized)return resized<0?resized:PXA_EVENT_HANDLED;
         input_density_q16 = env.density_q16;
         menu_environment(&env);
+        if (!system_menu_supported && register_display_buffers())
+            return PXA_STATUS_INTERNAL;
         release_input();
         controls.safe = menu_area;
         update_locale();
@@ -1402,17 +1423,17 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
         frame_pixels = surface_stride * (unsigned) height;
         frame_bytes = frame_pixels * sizeof(uint16_t);
         free(frames_raw);
-        frames_raw = malloc((size_t) frame_bytes * 2 + 64);
-        if (!frames_raw) return PXA_STATUS_INTERNAL;
-        frames = (uint16_t *) (((uintptr_t) frames_raw + 63) & ~(uintptr_t) 63);
-        memset(frames, 0, (size_t) frame_bytes * 2);
+        frames_raw = NULL;
+        frames = NULL;
         clear_frames = 3;
         emu_video_set_stride(&video_renderer, surface_stride);
         controls.stride = surface_stride;
         emu_port_log("EMU SURFACE stride=%u pixels frame_bytes=%u", surface_stride, frame_bytes);
-        int result = pxa_surface_register_buffers(surface, frames, frame_bytes, 2);
-        if (result != (int) frame_bytes * 2) return PXA_STATUS_INTERNAL;
+        /* The retained system menu can run without game framebuffers. The
+         * software menu still uses the mapped buffers on older Hosts. */
         unsigned visible = mode == PLAYING || !system_menu_supported;
+        if ((visible || mode == PAUSED || mode == STATES) && register_display_buffers())
+            return PXA_STATUS_INTERNAL;
         surface_visible = !visible;
         if (!surface_visibility(visible)) return PXA_STATUS_INTERNAL;
         return PXA_EVENT_HANDLED;
