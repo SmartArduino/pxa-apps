@@ -3,6 +3,10 @@ metadata:
   name: GBA模拟器
   description: 支持 SD 卡与存储游戏、声音和手柄的GBA 模拟器
 translations:
+  ui.core.gpsp: "gpSP"
+  ui.core.native: "原生"
+  ui.core.fallback: "原生核心不可用，已切回 gpSP。"
+  ui.core.cartridge.saves: "原生核心支持游戏内存档。即时存档请切回 gpSP。"
   ui.title: "GBA模拟器"
   ui.paused: "游戏已暂停"
   ui.saving: "正在保存进度…"

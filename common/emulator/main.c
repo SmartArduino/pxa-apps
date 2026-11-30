@@ -92,6 +92,9 @@ static char save_path[40], save_tmp[48];
 static uint8_t *rom_data, *save_data;
 static size_t rom_size, rom_used, save_size, save_used;
 static pxa_rom_file_t rom_file;
+#ifdef PXA_EMU_NATIVE_GBA
+static bool native_available, prefer_native, native_open_pending;
+#endif
 static unsigned rom_paged;
 static unsigned media_read_at_bytes;
 static uint64_t rom_load_started;
@@ -143,6 +146,9 @@ static void close_handle(uint64_t *h) {
 }
 
 static void close_rom_source(void) {
+#ifdef PXA_EMU_NATIVE_GBA
+    native_open_pending = false;
+#endif
     close_handle(&rom_file.handle);
     free(rom_file.large_packet);
     memset(&rom_file, 0, offsetof(pxa_rom_file_t, packet));
@@ -284,6 +290,13 @@ static void path_lines(uint16_t *out, int y, const char *path) {
     }
 }
 
+static unsigned library_action_count(void) {
+#ifdef PXA_EMU_NATIVE_GBA
+    if (native_available) return 4;
+#endif
+    return 3;
+}
+
 static __attribute__((noinline, cold)) void paint_menu(uint16_t *out) {
     const unsigned w = menu_width(), h = menu_height();
     rect(out, 0, 0, w, h, UI_BG);
@@ -335,10 +348,17 @@ static __attribute__((noinline, cold)) void paint_menu(uint16_t *out) {
             scroll_bar(out, page, visible, count, 64, visible * 22 - 2);
         }
         rect(out, 24, h - 45, w - 48, 1, UI_EDGE);
-        unsigned action_width=(w-56)/3;
+        const unsigned actions = library_action_count();
+        unsigned action_width=(w-48-4*(actions-1))/actions;
         button(out,24,h-39,action_width,UI_REFRESH,menu_focus==MENU_FOCUS_REFRESH?UI_ACCENT:UI_CARD);
         button(out,28+action_width,h-39,action_width,UI_IMPORT,menu_focus==MENU_FOCUS_IMPORT?UI_ACCENT:UI_CARD);
         button(out,32+2*action_width,h-39,action_width,UI_EXIT,menu_focus==MENU_FOCUS_EXIT?UI_ACCENT:UI_CARD);
+#ifdef PXA_EMU_NATIVE_GBA
+        if (native_available) {
+            const char *core = pxa_i18n_cstr(&i18n, prefer_native ? PXA_MSG_UI_CORE_NATIVE : PXA_MSG_UI_CORE_GPSP);
+            button(out,36+3*action_width,h-39,action_width,core,menu_focus==MENU_FOCUS_CORE?UI_ACCENT:UI_CARD);
+        }
+#endif
         if(import_message[0]) {
             if(menu_commands)menu_label(24,h-15,w-48,14,import_message,UI_MUTED,0);
             else text(out,24,h-14,import_message,UI_MUTED,(w-48)/8);
@@ -621,7 +641,11 @@ static void game_ready(void) {
 }
 
 static void read_cartridge_save(void) {
-    snprintf(save_path, sizeof(save_path), EMU_SAVE_TAG "-%08x.sav", emu_core_checksum());
+    const char *tag = EMU_SAVE_TAG;
+#ifdef PXA_EMU_NATIVE_GBA
+    if (emu_gba_native_active()) tag = "gba-native";
+#endif
+    snprintf(save_path, sizeof(save_path), "%s-%08x.sav", tag, emu_core_checksum());
     snprintf(save_tmp, sizeof(save_tmp), "%s.tmp", save_path);
     saved_crc = 0; save_baseline_valid = 0;
     if(!emu_core_save_size()){game_ready();return;}
@@ -631,16 +655,26 @@ static void read_cartridge_save(void) {
 }
 
 #ifdef PXA_EMU_NATIVE_GBA
-static void open_native_cartridge(void) {
-    if (rom_size < EMU_ROM_MIN_SIZE || rom_size > EMU_ROM_LIMIT) {
-        close_handle(&file); fail("ROM exceeds this platform limit"); return;
+static void fallback_to_gpsp(int32_t status) {
+    emu_port_log("EMU NATIVE GBA fallback status=%d", status);
+    prefer_native = false;
+    const char *notice = pxa_i18n_cstr(&i18n, PXA_MSG_UI_CORE_FALLBACK);
+    pxa_window_show_toast(3000, notice, strlen(notice));
+}
+
+static bool try_native_cartridge(void) {
+    if (!prefer_native || rom_size < EMU_ROM_MIN_SIZE || rom_size > EMU_ROM_LIMIT) return false;
+    const int status = emu_gba_native_open(T_NATIVE_GBA, file, (uint32_t)rom_size);
+    if (status) {
+        fallback_to_gpsp(status);
+        return false;
     }
+    native_open_pending = true;
     rom_file.handle = file;
     file = 0;
-    const int status = emu_gba_native_open(T_NATIVE_GBA, rom_file.handle, (uint32_t)rom_size);
-    if (status) {close_rom_source();fail("Native GBA backend unavailable on this firmware");}
+    return true;
 }
-#else
+#endif
 static void finish_rom(void) {
     const char *error;
     if(rom_paged){
@@ -652,7 +686,6 @@ static void finish_rom(void) {
     if (error) { emu_core_close(); close_rom_source(); free(rom_data); rom_data=NULL; fail(error); return; }
     read_cartridge_save();
 }
-#endif
 
 static void select_rom(unsigned n) {
     if (n >= count || save_pending || writing_save || save_replace_pending) return;
@@ -757,7 +790,6 @@ static __attribute__((noinline)) void io_tick(void) {
     drain_audio();
     if(pending_buffer>=0)present((unsigned)pending_buffer);
     uint64_t started = micros();
-#ifndef PXA_EMU_NATIVE_GBA
     if (file && (rom_data || rom_paged) && mode == LOADING && !reading_save && rom_used < rom_size) {
         size_t capacity = rom_paged ? pxa_rom_capacity(&rom_file) : PXA_ROM_LEGACY_READ_BYTES;
         for (unsigned k = 0; k < 8 && micros() - started < 4000; ++k) {
@@ -787,7 +819,6 @@ static __attribute__((noinline)) void io_tick(void) {
             }
         }
     }
-#endif
     if (file && reading_save) {
         size_t size = emu_core_save_size();
         if (save_used < size) {
@@ -956,6 +987,13 @@ static void pause_action(unsigned choice) {
     } else if (choice == 1) {
         open_library();
     } else if (choice == 2) {
+#ifdef PXA_EMU_NATIVE_GBA
+        if (emu_gba_native_active()) {
+            const char *notice = pxa_i18n_cstr(&i18n, PXA_MSG_UI_CORE_CARTRIDGE_SAVES);
+            pxa_window_show_toast(3000, notice, strlen(notice));
+            return;
+        }
+#endif
         slots_open();
     } else if (choice == 3) {
         request_audio();
@@ -1073,8 +1111,15 @@ static void pointer(const pxa_ui_pointer_data_t *p) {
         return;
     }
     if (y >= (int) menu_height() - 39 && y < (int) menu_height() - 16 && x >= 24 && x < (int) menu_width() - 24) {
-        unsigned action=(x-24)/((menu_width()-48)/3);
-        if(action==0)open_library();else if(action==1)import_roms();else request_exit();
+        const unsigned actions = library_action_count();
+        const unsigned pitch = (menu_width()-48-4*(actions-1))/actions+4;
+        const unsigned action = (x-24)/pitch;
+        if(action==0)open_library();
+        else if(action==1)import_roms();
+        else if(action==2)request_exit();
+#ifdef PXA_EMU_NATIVE_GBA
+        else if (action==3 && native_available) {prefer_native = !prefer_native; redraw = 1;}
+#endif
     }
 }
 
@@ -1143,6 +1188,10 @@ int32_t pxa_app_start(const uint8_t *config, uint32_t size) {
         emu_port_log("EMU SD media path unavailable on this Host");
     }
     emu_core_set_log_sink(core_log);
+#ifdef PXA_EMU_NATIVE_GBA
+    native_available = emu_gba_native_available();
+    prefer_native = false;
+#endif
     open_library();
     emulator_audio_preferences_start(&audio_preferences, apply_audio_preference);
     return 0;
@@ -1170,13 +1219,15 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
     int32_t native_status;
     uint64_t native_handle;
     if (emu_gba_native_result(&e, T_NATIVE_GBA, &native_status, &native_handle)) {
-        if (mode != LOADING || !rom_file.handle) {
+        if (mode != LOADING || !native_open_pending) {
             if (native_handle) (void)pxa_close_handle(native_handle);
         } else if (native_status) {
-            emu_port_log("EMU NATIVE GBA open status=%d", native_status);
-            close_rom_source();
-            fail("Native GBA could not open this cartridge");
+            fallback_to_gpsp(native_status);
+            /* Reopen for gpSP: the native Host may have advanced the file's
+             * positional-read cookies before its OPEN failed. */
+            select_rom(selected);
         } else {
+            native_open_pending = false;
             emu_gba_native_accept(native_handle, &e);
             read_cartridge_save();
         }
@@ -1416,15 +1467,16 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             if (!pxa_fs_parse_seek(&e, T_ROM + 100, &r) || r.status) { close_handle(&file); fail("Cannot determine ROM size"); return PXA_EVENT_HANDLED; }
             rom_size = r.position;
 #ifdef PXA_EMU_NATIVE_GBA
-            open_native_cartridge();
-#else
-            pxa_fs_request_seek(T_ROM + 101, file, 0, PXA_FS_SEEK_START);
+            if (try_native_cartridge()) return PXA_EVENT_HANDLED;
 #endif
+            if (pxa_fs_request_seek(T_ROM + 101, file, 0, PXA_FS_SEEK_START)) {
+                close_handle(&file); fail("Cannot seek ROM");
+            }
             return PXA_EVENT_HANDLED;
         }
 #ifdef PXA_EMU_NATIVE_GBA
-        if (e.token == T_ROM) {open_native_cartridge();return PXA_EVENT_HANDLED;}
-#else
+        if (e.token == T_ROM && try_native_cartridge()) return PXA_EVENT_HANDLED;
+#endif
         if (e.token == T_ROM + 101) {
             pxa_fs_seek_result_t r;
             if (!pxa_fs_parse_seek(&e, T_ROM + 101, &r) || r.status) { close_handle(&file); fail("Cannot seek ROM"); return PXA_EVENT_HANDLED; }
@@ -1454,7 +1506,6 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             }
             return PXA_EVENT_HANDLED;
         }
-#endif
         if (e.token == T_SAVE_READ) {
             pxa_fs_open_result_t r={0};
             save_used = 0;

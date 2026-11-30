@@ -1,18 +1,27 @@
 /* PXA native GBA frontend. GPL-2.0-or-later. */
-#include "core.h"
 #include "native_core.h"
 #include "pxa_native_gba.h"
+#include <stdlib.h>
 
-static uint64_t backend;
+uint64_t emu_gba_native_handle;
 static bool audio_enabled;
 static rom_cache_t status;
-static pxa_native_gba_frame_t frame;
+static pxa_native_gba_frame_t *frame;
+
+bool emu_gba_native_available(void) {
+    return pxa_control_call(PXA_NATIVE_GBA_SERVICE, PXA_NATIVE_GBA_PROBE, 0, NULL, 0) == PXA_STATUS_OK;
+}
 
 int32_t emu_gba_native_open(uint32_t token, uint64_t file, uint32_t bytes) {
-    uint8_t packet[PXA_NATIVE_GBA_OPEN_BYTES] = {PXA_NATIVE_GBA_ABI, PXA_GBA_NATIVE_MODE};
+    frame = malloc(sizeof(*frame));
+    if (!frame) return PXA_STATUS_RESOURCE_LIMIT;
+    frame->audio_frames = 0;
+    uint8_t packet[PXA_NATIVE_GBA_OPEN_BYTES] = {PXA_NATIVE_GBA_ABI, PXA_NATIVE_GBA_AUTO};
     pxa_store_u32(packet + PXA_NATIVE_GBA_OPEN_ROM_BYTES, bytes);
     pxa_store_u64(packet + PXA_NATIVE_GBA_OPEN_ROM_HANDLE, file);
-    return pxa_control_call(PXA_NATIVE_GBA_SERVICE, PXA_NATIVE_GBA_OPEN, token, packet, sizeof(packet));
+    int32_t result = pxa_control_call(PXA_NATIVE_GBA_SERVICE, PXA_NATIVE_GBA_OPEN, token, packet, sizeof(packet));
+    if (result) emu_gba_native_close();
+    return result;
 }
 
 bool emu_gba_native_result(const pxa_event_t *event, uint32_t token, int32_t *result, uint64_t *handle) {
@@ -28,7 +37,7 @@ bool emu_gba_native_result(const pxa_event_t *event, uint32_t token, int32_t *re
 }
 
 void emu_gba_native_accept(uint64_t handle, const pxa_event_t *event) {
-    backend = handle;
+    emu_gba_native_handle = handle;
     emu_core_info = (emu_core_info_t){
         .width = PXA_NATIVE_GBA_WIDTH, .height = PXA_NATIVE_GBA_HEIGHT,
         .stride = PXA_NATIVE_GBA_WIDTH, .aspect_num = 3, .aspect_den = 2,
@@ -40,61 +49,48 @@ void emu_gba_native_accept(uint64_t handle, const pxa_event_t *event) {
         emu_core_info.title[i] = value >= 32 && value < 127 ? (char)value : ' ';
     }
     emu_core_info.title[12] = 0;
-    emu_core_log("EMU NATIVE GBA backend=%u", PXA_GBA_NATIVE_MODE);
+    emu_core_log("EMU NATIVE GBA active");
 }
 
-void emu_core_close(void) {
-    if (backend) (void)pxa_close_handle(backend);
-    backend = 0;
-    frame.audio_frames = 0;
+void emu_gba_native_close(void) {
+    if (emu_gba_native_handle) (void)pxa_close_handle(emu_gba_native_handle);
+    emu_gba_native_handle = 0;
+    free(frame);
+    frame = NULL;
     status.error = 0;
 }
 
-const rom_cache_t *emu_core_rom_cache(void) { return &status; }
-void emu_core_set_audio_enabled(bool enabled) { audio_enabled = enabled; }
+const rom_cache_t *emu_gba_native_rom_cache(void) { return &status; }
+void emu_gba_native_set_audio_enabled(bool enabled) { audio_enabled = enabled; }
 
-void emu_core_frame_render(uint16_t p1, uint16_t p2, bool render) {
-    (void)p2;
-    if (!backend) return;
-    frame.buttons = (uint16_t)(((p1 & (EMU_PAD_A | EMU_PAD_B)) >> 4) |
+void emu_gba_native_frame_render(uint16_t p1, bool render) {
+    frame->buttons = (uint16_t)(((p1 & (EMU_PAD_A | EMU_PAD_B)) >> 4) |
         ((p1 & (EMU_PAD_START | EMU_PAD_SELECT)) >> 8) |
         ((p1 & (EMU_PAD_RIGHT | EMU_PAD_LEFT | EMU_PAD_UP | EMU_PAD_DOWN)) << 4) |
         ((p1 & EMU_PAD_R) >> 1) | ((p1 & EMU_PAD_L) << 1));
-    frame.outputs = (render ? PXA_NATIVE_GBA_VIDEO : 0) | (audio_enabled ? PXA_NATIVE_GBA_AUDIO : 0);
-    if (pxa_io(backend, PXA_NATIVE_GBA_STEP, (uint8_t *)&frame, sizeof(frame)) != PXA_STATUS_OK ||
-        frame.audio_frames > PXA_NATIVE_GBA_AUDIO_CAPACITY) {
-        frame.audio_frames = 0;
+    frame->outputs = (render ? PXA_NATIVE_GBA_VIDEO : 0) | (audio_enabled ? PXA_NATIVE_GBA_AUDIO : 0);
+    if (pxa_io(emu_gba_native_handle, PXA_NATIVE_GBA_STEP, (uint8_t *)frame, sizeof(*frame)) != PXA_STATUS_OK ||
+        frame->audio_frames > PXA_NATIVE_GBA_AUDIO_CAPACITY) {
+        frame->audio_frames = 0;
         status.error = 1;
     }
 }
 
-const uint16_t *emu_core_video(void) { return frame.pixels; }
+const uint16_t *emu_gba_native_video(void) { return frame->pixels; }
 
-const int16_t *emu_core_audio(size_t *frames) {
-    if (frames) *frames = frame.audio_frames;
-    return frame.audio;
+const int16_t *emu_gba_native_audio(size_t *frames) {
+    if (frames) *frames = frame->audio_frames;
+    return frame->audio;
 }
 
-size_t emu_core_save_size(void) { return backend ? PXA_NATIVE_GBA_BATTERY_SIZE : 0; }
+size_t emu_gba_native_save_size(void) { return PXA_NATIVE_GBA_BATTERY_SIZE; }
 
-bool emu_core_save_export(uint8_t *data, size_t size) {
-    return backend && size == PXA_NATIVE_GBA_BATTERY_SIZE &&
-        pxa_io(backend, PXA_NATIVE_GBA_BATTERY_READ, data, size) == PXA_STATUS_OK;
+bool emu_gba_native_save_export(uint8_t *data, size_t size) {
+    return size == PXA_NATIVE_GBA_BATTERY_SIZE &&
+        pxa_io(emu_gba_native_handle, PXA_NATIVE_GBA_BATTERY_READ, data, size) == PXA_STATUS_OK;
 }
 
-bool emu_core_save_import(const uint8_t *data, size_t size) {
-    return backend && size == PXA_NATIVE_GBA_BATTERY_SIZE &&
-        pxa_io(backend, PXA_NATIVE_GBA_BATTERY_WRITE, (uint8_t *)data, size) == PXA_STATUS_OK;
-}
-
-size_t emu_state_size(void) { return 0; }
-const char *emu_state_save(void *data, size_t size) {
-    (void)data;
-    (void)size;
-    return "Native GBA supports cartridge saves only";
-}
-const char *emu_state_load(const void *data, size_t size) {
-    (void)data;
-    (void)size;
-    return "Native GBA supports cartridge saves only";
+bool emu_gba_native_save_import(const uint8_t *data, size_t size) {
+    return size == PXA_NATIVE_GBA_BATTERY_SIZE &&
+        pxa_io(emu_gba_native_handle, PXA_NATIVE_GBA_BATTERY_WRITE, (uint8_t *)data, size) == PXA_STATUS_OK;
 }

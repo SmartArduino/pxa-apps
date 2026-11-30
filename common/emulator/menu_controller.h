@@ -19,6 +19,19 @@ static __attribute__((noinline,cold)) void menu_controller_action(uint32_t press
             else if(selected+1<count)++selected;
             else menu_focus=MENU_FOCUS_REFRESH;
         } else if(pressed&(PXA_CONTROLLER_LEFT|PXA_CONTROLLER_RIGHT|PXA_CONTROLLER_L|PXA_CONTROLLER_R)) {
+#ifdef PXA_EMU_NATIVE_GBA
+            if (native_available && (pressed & (PXA_CONTROLLER_LEFT | PXA_CONTROLLER_RIGHT))) {
+                if (menu_focus == MENU_FOCUS_CORE) {
+                    if (pressed & PXA_CONTROLLER_LEFT) menu_focus = MENU_FOCUS_EXIT;
+                    redraw = 1;
+                    return;
+                }
+                if (menu_focus == MENU_FOCUS_EXIT && (pressed & PXA_CONTROLLER_RIGHT)) {
+                    menu_focus = MENU_FOCUS_CORE; redraw = 1;
+                    return;
+                }
+            }
+#endif
             if(menu_focus==MENU_FOCUS_REFRESH || menu_focus==MENU_FOCUS_IMPORT || menu_focus==MENU_FOCUS_EXIT) {
                 if(pressed&(PXA_CONTROLLER_LEFT|PXA_CONTROLLER_RIGHT))
                     menu_focus=(pressed&PXA_CONTROLLER_RIGHT)?
@@ -37,6 +50,9 @@ static __attribute__((noinline,cold)) void menu_controller_action(uint32_t press
             if(menu_focus==MENU_FOCUS_REFRESH)open_library();
             else if(menu_focus==MENU_FOCUS_IMPORT)import_roms();
             else if(menu_focus==MENU_FOCUS_EXIT)request_exit();
+#ifdef PXA_EMU_NATIVE_GBA
+            else if(menu_focus==MENU_FOCUS_CORE)prefer_native = !prefer_native;
+#endif
             else if(menu_focus==MENU_FOCUS_SOURCE)menu_focus=count?MENU_FOCUS_LIST:MENU_FOCUS_REFRESH;
             else if(count)select_rom(selected);
         }
