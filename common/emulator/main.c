@@ -38,7 +38,8 @@
 enum { T_MENU_THEME = 190 };
 enum { T_SURFACE = 1, T_LAYER, T_ROOT, T_DIR, T_ENTRY, T_ROM, T_SAVE_READ,
        T_SAVE_WRITE, T_SAVE_REPLACE, T_AUDIO_PERMISSION, T_AUDIO_OPEN, T_AUDIO_GAIN,
-       T_LIMITS, T_CONFIGURE, T_WINDOW, T_MKDIR, T_ASSET, T_STATS, T_MEDIA_PATH, T_RASTER };
+       T_LIMITS, T_CONFIGURE, T_WINDOW, T_MKDIR, T_ASSET, T_STATS, T_MEDIA_PATH, T_RASTER,
+       T_MEDIA_LIMITS, T_ROM_REWIND };
 enum { MENU, LOADING, PLAYING, PAUSED, ERROR_SCREEN, STATES };
 enum { PAUSE_TOP = 68, PAUSE_PITCH = 30, PAUSE_CHOICES = 8 };
 
@@ -89,6 +90,8 @@ static uint8_t *rom_data, *save_data;
 static size_t rom_size, rom_used, save_size, save_used;
 static pxa_rom_file_t rom_file;
 static unsigned rom_paged;
+static unsigned media_read_at_bytes;
+static uint64_t rom_load_started;
 static uint32_t rom_stream_crc;
 static uint32_t saved_crc, pending_save_crc;
 static unsigned save_baseline_valid;
@@ -134,6 +137,12 @@ static void close_handle(uint64_t *h) {
     if (h == &audio) {emu_core_set_audio_enabled(false);}
     if (*h) pxa_close_handle(*h);
     *h = 0;
+}
+
+static void close_rom_source(void) {
+    close_handle(&rom_file.handle);
+    free(rom_file.large_packet);
+    memset(&rom_file, 0, offsetof(pxa_rom_file_t, packet));
 }
 
 static void release_input(void) {
@@ -596,21 +605,20 @@ static void game_ready(void) {
     if(audio)emu_audio_configure(&audio_state,audio_rate,audio_channels);
     emu_audio_fifo_clear(&audio_fifo);
     emu_video_sync(&video_renderer);
-    emu_port_log("EMU READY name=%s model=%u hz_x10000=%u bytes=%u crc=%08x sram=%u",
+    emu_port_log("EMU READY name=%s model=%u hz_x10000=%u bytes=%u crc=%08x sram=%u load_us=%llu",
                 names[selected], emu_core_model(), (unsigned)(UINT64_C(10000)*EMU_CLOCK_HZ/EMU_FRAME_CYCLES), (unsigned) rom_size,
-                emu_core_checksum(), (unsigned) emu_core_sram_size());
+                emu_core_checksum(), (unsigned) emu_core_sram_size(), (unsigned long long)(metric_at-rom_load_started));
 }
 
 static void finish_rom(void) {
     const char *error;
     if(rom_paged){
-        memset(&rom_file,0,sizeof(rom_file));rom_file.handle=file;file=0;
+        rom_file.handle=file;file=0;
         rom_source_t source={&rom_file,pxa_rom_read,rom_size,rom_stream_crc};
         error=emu_core_load_source(&source,EMU_ROM_CACHE_BUDGET);
-        free(rom_data);rom_data=NULL;
     }else {close_handle(&file);error=emu_core_load(rom_data,rom_size);}
     if(!error && emu_core_rom_cache()->error)error="Cartridge paging read failed";
-    if (error) { fail(error); return; }
+    if (error) { emu_core_close(); close_rom_source(); free(rom_data); rom_data=NULL; fail(error); return; }
     snprintf(save_path, sizeof(save_path), EMU_SAVE_TAG "-%08x.sav", emu_core_checksum());
     snprintf(save_tmp, sizeof(save_tmp), "%s.tmp", save_path);
     saved_crc = 0; save_baseline_valid = 0;
@@ -623,13 +631,15 @@ static void finish_rom(void) {
 static void select_rom(unsigned n) {
     if (n >= count || save_pending || writing_save || save_replace_pending) return;
     emu_core_close();
-    close_handle(&rom_file.handle);
+    close_rom_source();
     rom_loaded = 0;
     free(rom_data);
     rom_data = NULL;
     rom_size = rom_used = 0;
+    rom_paged = 0;
     selected = n;
     mode = LOADING;
+    rom_load_started = micros();
     redraw = 1;
     release_input();
     emu_schedule_reset(&schedule);
@@ -721,16 +731,33 @@ static __attribute__((noinline)) void io_tick(void) {
     drain_audio();
     if(pending_buffer>=0)present((unsigned)pending_buffer);
     uint64_t started = micros();
-    if (file && rom_data && !reading_save && mode == LOADING) {
+    if (file && (rom_data || rom_paged) && mode == LOADING && !reading_save && rom_used < rom_size) {
+        size_t capacity = rom_paged ? pxa_rom_capacity(&rom_file) : PXA_ROM_LEGACY_READ_BYTES;
         for (unsigned k = 0; k < 8 && micros() - started < 4000; ++k) {
             size_t left = rom_size - rom_used;
-            if (left > 4096) left = 4096;
-            int r = pxa_fs_read(file,rom_data+(rom_paged?0:rom_used),left);
+            if (left > capacity) left = capacity;
+            uint8_t *out = rom_paged ? pxa_rom_packet(&rom_file)+PXA_FS_READ_AT_HEADER_BYTES : rom_data+rom_used;
+            int r = pxa_fs_read(file,out,left);
             if (r == PXA_STATUS_WOULD_BLOCK) break;
-            if (r <= 0 || (unsigned) r > left) { close_handle(&file); fail("ROM read failed or truncated"); break; }
-            if(rom_paged)rom_stream_crc=rom_crc32(rom_stream_crc,rom_data,(unsigned)r);
+            if (r <= 0 || (unsigned) r > left) {
+                close_handle(&file); close_rom_source(); free(rom_data); rom_data=NULL;
+                fail("ROM read failed or truncated"); break;
+            }
+            if(rom_paged)rom_stream_crc=rom_crc32(rom_stream_crc,out,(unsigned)r);
             rom_used += r;
-            if (rom_used == rom_size) { finish_rom(); break; }
+            if (rom_used == rom_size) {
+                if (!rom_paged) finish_rom();
+                else {
+                    emu_port_log("EMU ROM verified read_bytes=%u chunk=%u elapsed_us=%llu", (unsigned)rom_used,
+                                (unsigned)capacity, (unsigned long long)(micros()-rom_load_started));
+                    /* Positional reads restore the original cursor. Keep it
+                     * at zero, especially on Hosts that walk the FAT chain. */
+                    if (pxa_fs_request_seek(T_ROM_REWIND,file,0,PXA_FS_SEEK_START)) {
+                        close_handle(&file); close_rom_source(); fail("Cannot rewind ROM after verification");
+                    }
+                }
+                break;
+            }
         }
     }
     if (file && reading_save) {
@@ -803,11 +830,11 @@ static __attribute__((noinline)) void tick(uint64_t now) {
     }
     if(render_pending){flush_rendered_frame();return;}
     now = micros();
-    emu_schedule_tick(&schedule, now, emu_core_rate());
+    emu_schedule_tick(&schedule, now);
     uint64_t started = micros();
-    for (unsigned step = 0; step < 4 && emu_schedule_due(&schedule); ++step) {
+    while (emu_schedule_due(&schedule)) {
         uint64_t frame_started = micros();
-        emu_pacer_tick(&pacer,frame_started,schedule.debt/EMU_FRAME_CYCLES,emu_core_rate(),display_divisor);
+        emu_pacer_tick(&pacer,frame_started,emu_core_rate(),display_divisor);
         int draw_due=emu_pacer_due(&pacer,frame_started);
         /* The drawn frame includes PPU work. Let the pacer measure skipped
          * frames separately before deciding that simulation is too slow. */
@@ -821,7 +848,7 @@ static __attribute__((noinline)) void tick(uint64_t now) {
         uint64_t t=micros();
         emu_core_set_indexed_output(raster_context!=0);
         emu_core_frame_render(p,pad[1],draw_due);
-        if(emu_core_rom_cache()->error){rom_loaded=0;close_handle(&audio);fail("ROM read failed; check storage and reopen game");break;}
+        if(emu_core_rom_cache()->error){rom_loaded=0;close_handle(&audio);emu_core_close();close_rom_source();fail("ROM read failed; check storage and reopen game");break;}
         unsigned old_w=video_renderer.view_width,old_h=video_renderer.view_height;
         emu_video_sync(&video_renderer);
         if(old_w!=video_renderer.view_width || old_h!=video_renderer.view_height)clear_frames=3;
@@ -1099,7 +1126,7 @@ void pxa_app_stop(uint32_t reason) {
     emu_core_set_log_sink(NULL);
     emu_video_deinit(&video_renderer);
     emu_core_close();
-    close_handle(&rom_file.handle);
+    close_rom_source();
     free(rom_data);
     free(save_data);
     free(slot_data);slot_data=NULL;slot_dir=slot_file=0;slot_phase=slot_open_pending=0;
@@ -1267,10 +1294,20 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
         }
         if (e.token == T_ROOT) {
             pxa_fs_root_result_t r;
+            media_read_at_bytes = PXA_ROM_LEGACY_READ_BYTES;
             if (pxa_fs_parse_root(&e, T_ROOT, &r) && !r.status) {
                 media = r.handle;
+                pxa_fs_request_query_root(T_MEDIA_LIMITS, media);
                 if (source) { directory = media; pxa_fs_request_read_directory(T_ENTRY, directory); }
             } else { count = 0; library_scanned(); }
+            return PXA_EVENT_HANDLED;
+        }
+        if (e.token == T_MEDIA_LIMITS) {
+            pxa_fs_root_info_result_t r;
+            if (pxa_fs_parse_root_info(&e,T_MEDIA_LIMITS,&r) && !r.status &&
+                (r.capabilities & PXA_FS_FILE_FEATURE_READ_AT) && r.max_read_at_bytes>PXA_ROM_LEGACY_READ_BYTES) {
+                media_read_at_bytes = r.max_read_at_bytes > PXA_FS_READ_AT_MAX_BYTES ? PXA_FS_READ_AT_MAX_BYTES : r.max_read_at_bytes;
+            }
             return PXA_EVENT_HANDLED;
         }
         if (e.token == T_DIR) {
@@ -1342,6 +1379,14 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             pxa_fs_seek_result_t r;
             if (!pxa_fs_parse_seek(&e, T_ROM + 101, &r) || r.status) { close_handle(&file); fail("Cannot seek ROM"); return PXA_EVENT_HANDLED; }
         }
+        if (e.token == T_ROM_REWIND) {
+            pxa_fs_seek_result_t r;
+            if (mode != LOADING || !file) return PXA_EVENT_HANDLED;
+            if (!pxa_fs_parse_seek(&e,T_ROM_REWIND,&r) || r.status || r.position) {
+                close_handle(&file); close_rom_source(); fail("Cannot rewind ROM after verification");
+            } else finish_rom();
+            return PXA_EVENT_HANDLED;
+        }
         if (e.token == T_ROM || e.token == T_ROM + 101) {
             if (rom_size < EMU_ROM_MIN_SIZE || rom_size > EMU_ROM_LIMIT) { close_handle(&file); fail("ROM exceeds this platform limit"); return PXA_EVENT_HANDLED; }
             rom_paged=0;rom_stream_crc=0;
@@ -1350,8 +1395,13 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             void *reserve=rom_size<=EMU_ROM_DIRECT_LIMIT ? malloc(EMU_ROM_WORKSPACE_RESERVE) : NULL;
             rom_data=reserve?calloc(1,EMU_ROM_CAPACITY(rom_size)):NULL;
             free(reserve);
-            if(!rom_data){rom_paged=1;rom_data=malloc(4096);}
-            if (!rom_data) { close_handle(&file); fail("Not enough memory for ROM"); }
+            if(!rom_data){
+                rom_paged=1;
+                if(source && media_read_at_bytes>PXA_ROM_LEGACY_READ_BYTES) {
+                    rom_file.large_packet=malloc(PXA_FS_READ_AT_HEADER_BYTES+media_read_at_bytes);
+                    if(rom_file.large_packet)rom_file.large_capacity=media_read_at_bytes;
+                }
+            }
             return PXA_EVENT_HANDLED;
         }
         if (e.token == T_SAVE_READ) {

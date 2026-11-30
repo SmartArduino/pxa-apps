@@ -1,14 +1,22 @@
 #pragma once
 #include <stdint.h>
 #include "core.h"
-/* Debt is in millionths of a frame. Keep fractional time and retain unfinished
- * CPU work across callbacks. Display backpressure never changes this clock. */
+/* Debt is in clock cycles multiplied by one million. Preserve fractional
+ * timing and up to two due frames across callbacks. A long stall resets the
+ * wall-time backlog without jumping the guest CPU or audio forward. */
 typedef struct { uint64_t previous, debt; } emu_schedule_t;
 static inline void emu_schedule_reset(emu_schedule_t *s) { s->previous = s->debt = 0; }
-static inline void emu_schedule_tick(emu_schedule_t *s, uint64_t now, unsigned hz) {
-    (void)hz;
-    /* Hardware-ratio clock, with no per-tick rounding or floating point. */
-    if (s->previous && now >= s->previous) s->debt += (now - s->previous) * EMU_CLOCK_HZ;
+static inline void emu_schedule_tick(emu_schedule_t *s, uint64_t now) {
+    const uint64_t cap = UINT64_C(2) * 1000000u * EMU_FRAME_CYCLES;
+    if (s->previous && now >= s->previous) {
+        const uint64_t elapsed = now - s->previous;
+        if (elapsed > UINT32_MAX) s->debt = cap;
+        else {
+            const uint64_t added = elapsed * EMU_CLOCK_HZ;
+            const uint64_t room = cap - s->debt;
+            s->debt += added < room ? added : room;
+        }
+    }
     s->previous = now;
 }
 static inline int emu_schedule_due(const emu_schedule_t *s) { return s->debt >= UINT64_C(1000000)*EMU_FRAME_CYCLES; }

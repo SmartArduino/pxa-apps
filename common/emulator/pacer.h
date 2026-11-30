@@ -6,7 +6,8 @@
 #endif
 
 typedef struct {
-    uint64_t checked_at, previous_debt, last_draw_at, minimum_debt;
+    uint64_t checked_at, last_draw_at;
+    uint32_t window_frames;
     uint32_t draw_us, skip_us, since_draw, max_gap_us, draws_since_skip;
     uint32_t interval_q16, credit_q16;
     unsigned minimum, buffer_limited;
@@ -48,25 +49,19 @@ static inline int emu_pacer_expensive_draw(const emu_pacer_t *p) {
 }
 
 static inline void emu_pacer_tick(emu_pacer_t *p,uint64_t now,
-                                  uint64_t debt,unsigned hz,unsigned requested) {
-    if(!p->checked_at){p->checked_at=now;p->previous_debt=debt;p->last_draw_at=now;p->minimum_debt=debt;}
-    else {
-      if(debt<p->minimum_debt)p->minimum_debt=debt;
-      if(now-p->checked_at>=1000000) {
-        /* Costs outside the Guest callback are not in observe(). Account for
-         * them through measured debt growth and insufficient catch-up. */
-        /* Stable historical debt still needs real catch-up work. Hold a
-         * reduced render rate until caught up; never erase CPU/APU debt. */
-        /* A batch can have a large entry debt even though the queue was
-         * caught up earlier in this window. Only persistent lag warrants
-         * feedback; reacting to that transient peak costs real LCD frames. */
-        if(p->minimum_debt>2000000 && (debt>p->previous_debt+2000000 ||
-            (p->minimum_debt>3000000 && debt+1000000>=p->previous_debt)) &&
-            p->feedback<15)++p->feedback;
-        else if(p->feedback && p->minimum_debt<2000000)--p->feedback;
-        p->checked_at=now;p->previous_debt=debt;p->minimum_debt=debt;
-      }
+                                  unsigned hz,unsigned requested) {
+    if(!p->checked_at) { p->checked_at=now; p->last_draw_at=now; }
+    uint64_t elapsed=now-p->checked_at;
+    if(elapsed>=1000000) {
+        /* Measure recent simulation throughput including Host time. A
+         * two-frame tolerance absorbs callback jitter and rounded NTSC Hz. */
+        if((p->window_frames+2u)*UINT64_C(1000000)<elapsed*hz) {
+            if(p->feedback<15)++p->feedback;
+        } else if(p->feedback) --p->feedback;
+        p->checked_at=now;
+        p->window_frames=0;
     }
+    ++p->window_frames;
     uint32_t interval=2u*65536;
     uint32_t period=1000000/hz,budget=period-period/10;
     if(p->draw_us && p->skip_us) {
@@ -92,7 +87,7 @@ static inline void emu_pacer_tick(emu_pacer_t *p,uint64_t now,
      * Persistent lag gets a 90 ms render budget, leaving more CPU time while
      * targeting >10 LCD completions/sec with dispatch overhead. Before lag
      * is confirmed, retain the 70 ms budget. This only changes video cadence;
-     * all CPU/APU frames and accumulated scheduler debt remain intact. */
+     * the simulation scheduler and CPU/APU advance independently. */
     if(p->draw_us && p->skip_us) {
         uint32_t visible_budget=p->feedback>=3?EMU_PACER_VISIBLE_BUDGET_US:70000;
         uint32_t visible_interval=65536;

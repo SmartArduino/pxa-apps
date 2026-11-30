@@ -12,8 +12,7 @@ static cadence_t simulate(unsigned draw_us,unsigned skip_us,unsigned host_us,
     unsigned frames=0;
     cadence_t result={0};
     while(now<end) {
-        uint64_t debt=slow?now*60:0;
-        emu_pacer_tick(&p,now,debt,60,minimum);
+        emu_pacer_tick(&p,now,60,minimum);
         int drawn=emu_pacer_due(&p,now);
         uint64_t started=now;
         if(drawn) {
@@ -60,7 +59,7 @@ int main(void) {
     recovering.skip_us=240000;recovering.draw_us=120000;
     unsigned recovered_frames=0,probes=0;uint64_t probe_now=1;
     while(probe_now<15000001) {
-        emu_pacer_tick(&recovering,probe_now,probe_now*60,60,1);
+        emu_pacer_tick(&recovering,probe_now,60,1);
         int draw=emu_pacer_due(&recovering,probe_now);
         if(draw)emu_pacer_drew(&recovering,probe_now);else ++probes;
         emu_pacer_observe(&recovering,draw,draw?120000:25000);
@@ -73,21 +72,21 @@ int main(void) {
      * even if no skipped frame has been observed and the deadline expired. */
     emu_pacer_observe(&p,1,165000);
     emu_pacer_drew(&p,1);
-    emu_pacer_tick(&p,165001,9900000,60,1);
+    emu_pacer_tick(&p,165001,60,1);
     assert(!emu_pacer_due(&p,165001));
     emu_pacer_observe(&p,0,29000);
-    emu_pacer_tick(&p,194001,11640000,60,1);
+    emu_pacer_tick(&p,194001,60,1);
     assert(emu_pacer_due(&p,194001));
     emu_pacer_reset(&p);
     p.draw_us=25000;p.skip_us=5000;
-    emu_pacer_tick(&p,1,0,60,1);
+    emu_pacer_tick(&p,1,60,1);
     for(unsigned n=0;n<100;++n)emu_pacer_due(&p,n+1);
     assert(p.credit_q16<p.interval_q16+65536);
     emu_pacer_drew(&p,101);
     assert(!emu_pacer_due(&p,102));
-    /* Recover after a slow scene; accumulated debt must not lock video at 4Hz. */
+    /* Recover after a slow scene as recent simulation throughput returns. */
     p.feedback=15;p.draw_us=7000;p.skip_us=4000;
-    emu_pacer_tick(&p,1000001,60000000,60,1);
-    assert(p.interval_q16<16u*65536);
+    for(unsigned i=1;i<=16*60;++i)emu_pacer_tick(&p,1+i*UINT64_C(1000000)/60,60,1);
+    assert(p.feedback==0 && p.interval_q16==65536);
     return 0;
 }
