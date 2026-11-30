@@ -29,9 +29,12 @@ bool emu_gba_native_result(const pxa_event_t *event, uint32_t token, int32_t *re
 
 void emu_gba_native_accept(uint64_t handle, const pxa_event_t *event) {
     backend = handle;
-    emu_core_defaults();
-    emu_core_info.checksum = pxa_load_u32(event->payload + 12);
-    emu_core_info.audio_rate = PXA_NATIVE_GBA_AUDIO_RATE;
+    emu_core_info = (emu_core_info_t){
+        .width = PXA_NATIVE_GBA_WIDTH, .height = PXA_NATIVE_GBA_HEIGHT,
+        .stride = PXA_NATIVE_GBA_WIDTH, .aspect_num = 3, .aspect_den = 2,
+        .rate_num = 16777216, .rate_den = 280896,
+        .audio_rate = PXA_NATIVE_GBA_AUDIO_RATE, .checksum = pxa_load_u32(event->payload + 12),
+    };
     for (unsigned i = 0; i < 12; ++i) {
         const uint8_t value = event->payload[16 + i];
         emu_core_info.title[i] = value >= 32 && value < 127 ? (char)value : ' ';
