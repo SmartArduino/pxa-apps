@@ -8,7 +8,7 @@
 #include <time.h>
 time_t time(time_t *out) {time_t value=1700000000;if(out)*out=value;return value;}
 extern bool gba_cpu_fusion_enabled;
-extern uint64_t gba_cpu_fusion_hits[6];
+extern uint64_t gba_cpu_fusion_hits[7];
 int main(int argc,char **argv) {
     assert(argc==2);FILE *f=fopen(argv[1],"rb");assert(f);
     u8 *rom=malloc(32768);assert(rom&&fread(rom,1,32768,f)==32768);fclose(f);
@@ -182,7 +182,28 @@ int main(int argc,char **argv) {
         }
         assert(result[0]==result[1]);assert(!memcmp(state[0],state[1],size));assert(!memcmp(converted[0],converted[1],sizeof(converted[0])));
     }
-    for(unsigned i=0;i<6;++i)assert(gba_cpu_fusion_hits[i]);
+    const unsigned thumb_budgets[]={1,7,13,14,15,16,19,20,21,22,31,32,41,67,95,127};
+    for(unsigned kind=0;kind<6;++kind)
+    for(unsigned b=0;b<sizeof(thumb_budgets)/sizeof(*thumb_budgets);++b) {
+        unsigned budget=thumb_budgets[b];u32 result[2];
+        for(unsigned enabled=0;enabled<2;++enabled) {
+            gba_cpu_fusion_enabled=enabled;assert(!emu_core_load(rom,32768));
+            u16 code[]={0x780b,0x3101,0x7003,0x3001,0x3a01,0xd2f9,0x4770};
+            if(kind==3)code[1]=0x3102;
+            memcpy(vram,code,sizeof(code));
+            for(unsigned i=0;i<64;++i)ewram[0x7ff0+i]=(u8)(0x80+i);
+            reg[1]=kind==2?0x02007fff:0x02007ff0;
+            reg[0]=kind==1?reg[1]+1:kind==5?0x04000010:0x03000100;
+            reg[2]=budget%17;reg[14]=0x08000000;
+            reg[REG_PC]=0x06000000;reg[REG_CPSR]=0x3f|((budget&15)<<28);
+            cheat_master_hook=kind==4?0x06000004:~0u;
+            result[enabled]=execute_arm_vram(budget);
+            assert(!emu_state_save(state[enabled],size));emu_core_close();
+        }
+        assert(result[0]==result[1]);assert(!memcmp(state[0],state[1],size));
+    }
+    cheat_master_hook=~0u;
+    for(unsigned i=0;i<7;++i)assert(gba_cpu_fusion_hits[i]);
     gba_cpu_fusion_enabled=true;free(state[0]);free(state[1]);free(rom);
     puts("PASS: fused ARM blocks preserve full state, NZCV, cycle edges and modified code");
 }

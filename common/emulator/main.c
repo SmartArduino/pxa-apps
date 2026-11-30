@@ -1071,8 +1071,7 @@ static void frontend_reset_video(void) {
     emu_video_deinit(&video_renderer);
     emu_controls_init(&controls,width,height);controls.safe=menu_area;
     controls.controller_hidden=hidden;
-    emu_video_init(&video_renderer,width,height,menu_area);
-    emu_video_set_fit(&video_renderer,menu_area,fit);
+    emu_video_init_display(&video_renderer,width,height,menu_area,display_corner_radii,fit);
 }
 #define frontend_display_canvas emu_display_canvas
 #include "surface_resize.h"
@@ -1105,7 +1104,7 @@ int32_t pxa_app_start(const uint8_t *config, uint32_t size) {
     emu_controls_init(&controls, width, height);
     controls.safe = menu_area;
     update_locale();
-    emu_video_init(&video_renderer, width, height, menu_area);
+    emu_video_init_display(&video_renderer,width,height,menu_area,display_corner_radii,1);
 #if EMU_HAS_INDEXED_VIDEO
     pxa_game_render_create_raster(T_RASTER,256);
 #endif
@@ -1180,8 +1179,7 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
         update_locale();
         unsigned fit=video_renderer.fit;
         emu_video_deinit(&video_renderer);
-        emu_video_init(&video_renderer, width, height, menu_area);
-        emu_video_set_fit(&video_renderer,menu_area,fit);
+        emu_video_init_display(&video_renderer,width,height,menu_area,display_corner_radii,fit);
         emu_video_set_stride(&video_renderer,surface_stride?surface_stride:width);
         clear_frames=3;
         redraw = 1;

@@ -19,6 +19,15 @@ static int row_equal(const uint16_t *a,const uint16_t *b,unsigned pixels){
 static void scale_row(const emu_video_renderer_t *r,uint16_t *dst,const uint16_t *src){
     unsigned x=0;
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if(r->view_width==r->source_width*2u && !((uintptr_t)dst&3u)){
+        /* A 480-pixel row on ESP-Mosaico uses one store per source pixel. */
+        emu_video_word_t *out=(emu_video_word_t *)dst;
+        for(unsigned sx=0;sx<r->source_width;++sx){
+            uint32_t color=src[sx];
+            out[sx]=color|(color<<16);
+        }
+        return;
+    }
     if(r->view_width==r->source_width*3u){
         /* At 720x480 the 240x160 GBA picture starts at odd X on an
          * 854-pixel panel. Align the destination with one triplet, then
@@ -56,9 +65,41 @@ static void scale_row(const emu_video_renderer_t *r,uint16_t *dst,const uint16_t
             out[3]=ef;
         }
     }
+    if(!x && r->view_width>r->source_width){
+        /* Fractional enlargement, including the ESP-Mosaico safe area.
+         * Keep the nearest-neighbor map and combine adjacent output stores. */
+        if((uintptr_t)dst&2u){dst[0]=src[r->sx[0]];x=1;}
+        emu_video_word_t *words=(emu_video_word_t *)(dst+x);
+        for(;x+1<r->view_width;x+=2,++words){
+            uint32_t left=src[r->sx[x]],right=src[r->sx[x+1]];
+            *words=left|(right<<16);
+        }
+    }
 #endif
     for(;x<r->view_width;++x)dst[x]=src[r->sx[x]];
 }
+static emu_display_rect_t fit_view(const emu_video_renderer_t *r,emu_display_rect_t a){
+    unsigned vw=a.width,vh=a.height;
+    if(!r->fit && r->source_width<=vw && r->source_height<=vh){vw=r->source_width;vh=r->source_height;}
+    else if((uint64_t)vw*r->aspect_den>(uint64_t)vh*r->aspect_num)vw=(uint64_t)vh*r->aspect_num/r->aspect_den;
+    else vh=(uint64_t)vw*r->aspect_den/r->aspect_num;
+    if(!vw)vw=1;if(!vh)vh=1;
+    return (emu_display_rect_t){a.x+(a.width-vw)/2,a.y+(a.height-vh)/2,vw,vh};
+}
+
+static int visible_corners(const emu_video_renderer_t *r,emu_display_rect_t view){
+    const unsigned right=r->width-view.x-view.width,bottom=r->height-view.y-view.height;
+    const unsigned x[]={view.x,right,right,view.x},y[]={view.y,view.y,bottom,bottom};
+    const unsigned limit=(r->width<r->height?r->width:r->height)/2;
+    for(unsigned i=0;i<4;++i){
+        const unsigned radius=r->corner_radii[i]<limit?r->corner_radii[i]:limit;
+        if(x[i]>=radius || y[i]>=radius)continue;
+        const unsigned dx=radius-x[i],dy=radius-y[i];
+        if(dx*dx+dy*dy>radius*radius)return 0;
+    }
+    return 1;
+}
+
 void emu_video_set_fit(emu_video_renderer_t *r,emu_display_rect_t a,unsigned fit){
     r->cache_valid=0;r->fit=!!fit;
     if(!r->width || !r->height || r->width>EMU_DISPLAY_MAX_WIDTH || r->height>EMU_DISPLAY_MAX_HEIGHT){r->view_width=r->view_height=0;return;}
@@ -69,12 +110,14 @@ void emu_video_set_fit(emu_video_renderer_t *r,emu_display_rect_t a,unsigned fit
     r->source_width=sw;r->source_height=sh;r->source_stride=emu_core_info.stride;
     r->aspect_num=emu_core_info.aspect_num?emu_core_info.aspect_num:sw;
     r->aspect_den=emu_core_info.aspect_den?emu_core_info.aspect_den:sh;
-    unsigned vw=a.width,vh=a.height;
-    if(!fit && sw<=vw && sh<=vh){vw=sw;vh=sh;}
-    else if((uint64_t)vw*r->aspect_den>(uint64_t)vh*r->aspect_num)vw=(uint64_t)vh*r->aspect_num/r->aspect_den;
-    else vh=(uint64_t)vw*r->aspect_den/r->aspect_num;
-    if(!vw)vw=1;if(!vh)vh=1;
-    r->view_x=a.x+(a.width-vw)/2;r->view_y=a.y+(a.height-vh)/2;r->view_width=vw;r->view_height=vh;
+    emu_display_rect_t view=fit_view(r,a);
+    if(r->corner_radii[0]|r->corner_radii[1]|r->corner_radii[2]|r->corner_radii[3]){
+        /* Letterboxing can already clear the corners on a rounded panel. */
+        emu_display_rect_t full=fit_view(r,(emu_display_rect_t){0,0,r->width,r->height});
+        if(visible_corners(r,full))view=full;
+    }
+    unsigned vw=view.width,vh=view.height;
+    r->view_x=view.x;r->view_y=view.y;r->view_width=vw;r->view_height=vh;
     for(unsigned x=0;x<vw;++x)r->sx[x]=(uint64_t)x*sw/vw;
     for(unsigned y=0;y<vh;++y)r->sy[y]=(uint64_t)y*sh/vh;
     size_t pixels=(size_t)sw*sh;
@@ -109,8 +152,14 @@ unsigned emu_video_render_cached(emu_video_renderer_t *r,uint16_t *out,const uin
     }
     r->cache_valid|=1u<<buffer;return pixels;
 }
+void emu_video_init_display(emu_video_renderer_t *r,unsigned w,unsigned h,emu_display_rect_t a,
+                            const unsigned *radii,unsigned fit){
+    memset(r,0,sizeof(*r));r->width=w;r->height=h;r->stride=w;
+    if(radii)memcpy(r->corner_radii,radii,sizeof(r->corner_radii));
+    emu_video_set_fit(r,a,fit);
+}
 void emu_video_init(emu_video_renderer_t *r,unsigned w,unsigned h,emu_display_rect_t a){
-    memset(r,0,sizeof(*r));r->width=w;r->height=h;r->stride=w;emu_video_set_fit(r,a,1);
+    emu_video_init_display(r,w,h,a,NULL,1);
 }
 void emu_video_deinit(emu_video_renderer_t *r){free(r->previous[0]);free(r->previous[1]);r->previous[0]=r->previous[1]=NULL;r->previous_pixels=0;r->cache_valid=0;}
 void emu_video_set_stride(emu_video_renderer_t *r,unsigned stride){if(stride>=r->width){if(r->stride!=stride)r->cache_valid=0;r->stride=stride;}}

@@ -287,7 +287,9 @@
 
           case 0x78 ... 0x7F:
              /* LDRB rd, [rb + imm] */
-             thumb_access_memory(load, mem_imm, reg[rb] + imm, reg[rd], u8);
+             if (opcode!=0x780b || !thumb_fuse_byte_copy(pc_address_block,cycles_remaining,
+                                                       n_flag,z_flag,c_flag,v_flag))
+               thumb_access_memory(load, mem_imm, reg[rb] + imm, reg[rd], u8);
              break;
 
           case 0x80 ... 0x87:

@@ -7,6 +7,25 @@
 #include <string.h>
 static const unsigned screens[][2]={{200,160},{296,240},{320,240},{240,320},{480,480},{800,480},{480,854},{854,480}};
 static const unsigned sources[][4]={{159,143,10,9},{257,225,4,3},{160,144,10,9},{240,160,3,2},{256,192,4,3},{256,224,4,3},{320,240,4,3},{512,478,4,3}};
+static void rounded_display_test(void){
+ emu_core_info.width=240;emu_core_info.height=160;emu_core_info.stride=240;
+ emu_core_info.aspect_num=3;emu_core_info.aspect_den=2;
+ const unsigned insets[]={12,12,12,12},mosaico[]={58,58,58,58},larger[]={58,58,100,58};
+ emu_display_rect_t safe=emu_display_safe_rect(480,480,1,insets,mosaico);
+ assert(safe.x==17 && safe.y==17 && safe.width==446 && safe.height==446);
+ emu_video_renderer_t r;
+ emu_video_init_display(&r,480,480,safe,mosaico,1);
+ assert(r.view_x==0 && r.view_y==80 && r.view_width==480 && r.view_height==320);
+ emu_video_set_fit(&r,safe,0);
+ assert(r.view_x==120 && r.view_y==160 && r.view_width==240 && r.view_height==160);
+ emu_video_set_fit(&r,safe,1);
+ assert(r.view_width==480 && r.view_height==320);
+ emu_video_deinit(&r);
+ safe=emu_display_safe_rect(480,480,1,insets,larger);
+ emu_video_init_display(&r,480,480,safe,larger,1);
+ assert(r.view_x==safe.x && r.view_width==safe.width);
+ emu_video_deinit(&r);
+}
 static void enlargement_test(unsigned numerator,unsigned denominator){
  /* Include packed rows, a four-pixel tail, odd pitches, shifted pointers,
   * and both cached buffers. Compare every output byte including padding. */
@@ -75,5 +94,5 @@ int main(void){
   }
   emu_video_deinit(&r);emu_video_deinit(&r);free(c);free(out[0]);free(out[1]);free(reference);
  }
- free(source);enlargement_test(4,3);enlargement_test(3,1);puts("PASS: dynamic geometry, hires, aspect fit, two buffers, controls, strides and eight screen sizes");
+ free(source);rounded_display_test();enlargement_test(4,3);enlargement_test(69,40);enlargement_test(2,1);enlargement_test(3,1);puts("PASS: dynamic geometry, hires, aspect fit, two buffers, controls, strides and eight screen sizes");
 }

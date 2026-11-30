@@ -1,4 +1,4 @@
-/* GPL-2.0-or-later. Exact ARM instruction fusion, independent of ROM identity.
+/* GPL-2.0-or-later. Exact instruction fusion, independent of ROM identity.
  * No HLE: preserve registers, flags, fetch cycles and event boundaries. The
  * instruction bytes are checked before reuse; stores and hardware events
  * invalidate cached IWRAM validation. */
@@ -6,7 +6,7 @@
 #define PXA_GPSP_CPU_FUSION_H
 
 #ifdef PXA_GBA_IDLE_TEST
-extern "C" { bool gba_cpu_fusion_enabled = true; uint64_t gba_cpu_fusion_hits[6]; }
+extern "C" { bool gba_cpu_fusion_enabled = true; uint64_t gba_cpu_fusion_hits[7]; }
 #define FUSION_HIT(i) (++gba_cpu_fusion_hits[i])
 #else
 #define FUSION_HIT(i) ((void)0)
@@ -26,6 +26,53 @@ static inline bool fusion_byte_pointer(u32 address, u8 **out)
   u8 *page=memory_map_read[address>>15];
   if (!page) return false;
   *out=page+(address&0x7fff);return true;
+}
+
+/* A Thumb byte-copy back edge with fixed registers. Batch complete iterations
+ * within the current pages and hardware-event slice; keep forward overlap. */
+static bool thumb_fuse_byte_copy(u8 *page, s32 &remaining, u32 &n, u32 &z, u32 &c, u32 &v)
+{
+#if defined(HAVE_DYNAREC) || defined(PXA_GBA_PROFILE) || defined(TRACE_INSTRUCTIONS)
+  return false;
+#else
+#ifdef PXA_GBA_IDLE_TEST
+  if (!gba_cpu_fusion_enabled) return false;
+#endif
+  const u32 pc=reg[REG_PC],off=pc&0x7fff,src=reg[1],dst=reg[0];
+  const unsigned dr=dst>>24;
+  if (pc>=0x10000000 || off>=0x8000-12 || (dr!=2 && dr!=3) ||
+      (cheat_master_hook>=pc && cheat_master_hook<pc+12) ||
+      (idle_loop_target_pc>=pc && idle_loop_target_pc<=pc+12)) return false;
+
+  u8 *in;
+  if (!fusion_byte_pointer(src,&in)) return false;
+  const unsigned fetch=ws_cyc_seq[pc>>24][0];
+  const unsigned cost=6*fetch+ws_cyc_nseq[pc>>24][0]+ws_cyc_nseq[src>>24][0]+ws_cyc_nseq[dr][0];
+  if (remaining<(s32)(2*cost)) return false;
+  if (cpu_readmap16(page,off+2)!=0x3101 || cpu_readmap16(page,off+4)!=0x7003 ||
+      cpu_readmap16(page,off+6)!=0x3001 || cpu_readmap16(page,off+8)!=0x3a01 ||
+      cpu_readmap16(page,off+10)!=0xd2f9) return false;
+
+  unsigned count=(unsigned)remaining/cost;
+  unsigned src_bytes=0x8000-(src&0x7fff),dst_bytes=0x8000-(dst&0x7fff);
+  if (count>src_bytes) count=src_bytes;
+  if (count>dst_bytes) count=dst_bytes;
+  if (count>reg[2]) count=reg[2]+1;
+  if (count<2) return false;
+
+  u8 *out=dr==2 ? ewram+(dst&0x3ffff) : iwram+0x8000+(dst&0x7fff);
+  const uintptr_t target=(uintptr_t)out,code=(uintptr_t)(page+off);
+  if (target<code+12 && code<target+count) return false;
+  fusion_write_barrier();FUSION_HIT(6);
+  u8 value=0;
+  for (unsigned i=0;i<count;++i) { value=in[i];out[i]=value; }
+  const u32 old=reg[2]-(count-1),next=old-1;
+  reg[0]=dst+count;reg[1]=src+count;reg[2]=next;reg[3]=value;
+  n=next>>31;z=next==0;c=old!=0;v=old==0x80000000u;
+  reg[REG_PC]=c?pc:pc+12;
+  remaining-=(s32)(count*cost-fetch); /* The dispatch epilogue charges one fetch. */
+  return true;
+#endif
 }
 static void arm_fuse_sample_tail(u32 pc,u8 *page,u32 off,unsigned fetch,
                                 unsigned tmp,unsigned phase,s32 &remaining,

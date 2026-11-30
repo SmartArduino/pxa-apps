@@ -9,8 +9,10 @@ typedef struct {
     uint16_t *previous[2];size_t previous_pixels;
     unsigned cache_valid;
     emu_display_rect_t area;
+    unsigned corner_radii[4];
 } emu_video_renderer_t;
 void emu_video_init(emu_video_renderer_t *,unsigned,unsigned,emu_display_rect_t);
+void emu_video_init_display(emu_video_renderer_t *,unsigned,unsigned,emu_display_rect_t,const unsigned *,unsigned);
 void emu_video_deinit(emu_video_renderer_t *);
 void emu_video_set_stride(emu_video_renderer_t *,unsigned);
 void emu_video_set_fit(emu_video_renderer_t *,emu_display_rect_t,unsigned);

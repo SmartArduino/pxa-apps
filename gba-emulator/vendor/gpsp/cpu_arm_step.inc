@@ -7,7 +7,8 @@
        opcode = cpu_readmap32(pc_address_block, (reg[REG_PC] & 0x7FFF));
        condition = opcode >> 28;
 
-       switch(condition)
+       /* AL is the common case. Avoid an indirect dispatch for it. */
+       if(condition != 0xE) switch(condition)
        {
           case 0x0:
              /* EQ */
@@ -87,10 +88,6 @@
              /* LE       */
              if((z_flag == 0) & (n_flag == v_flag))
                 arm_next_instruction();
-             break;
-
-          case 0xE:
-             /* AL       */
              break;
 
           case 0xF:

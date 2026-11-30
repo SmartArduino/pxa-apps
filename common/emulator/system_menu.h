@@ -9,10 +9,7 @@ static uint32_t menu_generation=1,menu_zoom_q16=65536,menu_font_scale_q16=65536;
 static uint8_t menu_initialized;
 static pxa_canvas_frame_t *menu_commands;
 static emu_display_rect_t menu_area;
-static unsigned menu_pixels(unsigned dp) {
-    uint64_t px=((uint64_t)dp*input_density_q16+65535)>>16;
-    return px>UINT32_MAX?UINT32_MAX:(unsigned)px;
-}
+static unsigned display_corner_radii[4];
 static int menu_origin(unsigned px) {return ((uint64_t)px*65536+input_density_q16/2)/input_density_q16;}
 static int menu_dp(int coordinate) {
     return (int)(((int64_t)coordinate*menu_zoom_q16+input_density_q16/2)/input_density_q16);
@@ -20,7 +17,10 @@ static int menu_dp(int coordinate) {
 static void menu_environment(const pxa_ui_environment_t *env) {
     system_menu_supported=(env->features&EMU_UI_SIZED_TEXT)!=0;
     unsigned inset[4],radius[4];
-    for(unsigned i=0;i<4;++i){inset[i]=menu_pixels(env->safe_insets[i]);radius[i]=menu_pixels(env->corner_radii[i]);}
+    for(unsigned i=0;i<4;++i){
+        inset[i]=env->safe_insets[i];radius[i]=env->corner_radii[i];
+        display_corner_radii[i]=env->display_shape==1?radius[i]:0;
+    }
     menu_area=emu_display_safe_rect(width,height,env->display_shape,inset,radius);
     /* A contradictory Host geometry must never cause division by zero. */
     if(!menu_area.width || !menu_area.height)menu_area=(emu_display_rect_t){0,0,width,height};
