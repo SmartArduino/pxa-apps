@@ -1,5 +1,6 @@
 /* Check NES-style hit targets and RGB565 cache against arithmetic blending. */
 #include "controls.h"
+#include "../../controls/touch_layout.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,7 +13,8 @@ static uint16_t blend(unsigned back,unsigned front,unsigned alpha) {
     return r|g|b;
 }
 int main(void) {
-    const unsigned sizes[][2]={{200,160},{296,240},{320,240},{240,320},{480,480},{800,480}};
+    const unsigned sizes[][2]={{200,160},{296,240},{320,240},{240,320},{480,480},{800,480},
+                               {480,854},{854,480},{854,854}};
     emu_controls_t *c=malloc(sizeof(*c));assert(c);
     for(unsigned n=0;n<sizeof(sizes)/sizeof(*sizes);++n) {
         unsigned w=sizes[n][0],h=sizes[n][1],stride=w+7;
@@ -20,8 +22,11 @@ int main(void) {
         c->safe=(emu_display_rect_t){8,4,w-16,h-8};
         emu_controls_set_labels(c,"SELECT","START","MENU");
         assert(c->mask_used && c->mask_used<=EMU_CONTROLS_MASK_BYTES);
+        emu_touch_rect_t expected[EMU_TOUCH_COUNT];
+        emu_touch_layout(expected,c->safe.width,c->safe.height,EMU_CONTROLLER_STYLE,c->safe.x,c->safe.y);
         for(unsigned i=0;i<EMU_CONTROLS_COUNT;++i) {
             const emu_control_button_t *b=&c->buttons[i];
+            assert(b->w==expected[i].w && b->h==expected[i].h);
             if(!b->w || !b->h)continue;
             assert(b->x>=(int)c->safe.x && b->x+b->w<=(int)(c->safe.x+c->safe.width));
             assert(b->y>=(int)c->safe.y && b->y+b->h<=(int)(c->safe.y+c->safe.height));
@@ -67,5 +72,5 @@ int main(void) {
         free(a);free(b);
     }
     free(c);
-    puts("PASS: six resolutions, diagonals, MENU, all RGB565 blends and repeated-frame bar restoration");
+    puts("PASS: nine resolutions, all configured buttons, RGB565 blends and repeated-frame bar restoration");
 }

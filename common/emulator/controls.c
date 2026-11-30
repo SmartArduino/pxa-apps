@@ -20,6 +20,23 @@ static int inside(int x,int y,int w,int h,int radius) {
     int dy=y<radius?radius-y-1:(y>=h-radius?y-(h-radius):0);
     return dx*dx+dy*dy<radius*radius;
 }
+
+/* One byte per span: two bits for the mask part and six for length - 1.
+ * Each row's count lets drawing skip clean rows without decoding them. */
+static size_t encode_mask_row(uint8_t *out,size_t capacity,const uint8_t *row,unsigned width) {
+    if(!capacity)return 0;
+    size_t count=1;
+    for(unsigned x=0;x<width;) {
+        unsigned part=row[x],end=x+1;
+        while(end<width && end-x<64 && row[end]==part)++end;
+        if(count==capacity || count>UINT8_MAX)return 0;
+        out[count++]=(uint8_t)(((end-x-1)<<2)|part);
+        x=end;
+    }
+    out[0]=(uint8_t)(count-1);
+    return count;
+}
+
 void emu_controls_set_labels(emu_controls_t *c,const char *select_label,const char *start_label,const char *menu_label) {
     if(!c->safe.width || !c->safe.height)c->safe=(emu_display_rect_t){0,0,c->width,c->height};
     emu_touch_rect_t rects[EMU_TOUCH_COUNT];
@@ -46,33 +63,45 @@ void emu_controls_set_labels(emu_controls_t *c,const char *select_label,const ch
     const char *labels[]={"A","B","C","X","Y","Z"};
     for(unsigned n=0;n<6;++n){layout[slots[n]].bit=bits[n];layout[slots[n]].label=labels[n];layout[slots[n]].tint=0x4008;}
 #endif
-    memset(c->mask,0,sizeof(c->mask));c->mask_used=0;c->cached_alpha=255;
+    uint8_t row[EMU_DISPLAY_MAX_WIDTH];
+    c->mask_used=0;c->cached_alpha=255;
     for(unsigned i=0;i<EMU_CONTROLS_COUNT;++i) {
         emu_control_button_t *b=&c->buttons[i];*b=layout[i];
         b->x=rects[i].x;b->y=rects[i].y;b->w=rects[i].w;b->h=rects[i].h;
-        if(b->w<=0 || b->h<=0){b->w=b->h=0;continue;}
+        if(b->w<=0 || b->h<=0 || (unsigned)b->w>sizeof(row)){b->w=b->h=0;continue;}
         b->mask_offset=c->mask_used;
-        unsigned bytes=(unsigned)b->w*b->h;
-        if(bytes>EMU_CONTROLS_MASK_BYTES-c->mask_used){b->w=b->h=0;continue;}
-        c->mask_used+=bytes;
         int radius=emu_touch_px(i>=6?11:6,q);
         if(radius>b->w/2)radius=b->w/2;if(radius>b->h/2)radius=b->h/2;
         if(radius<1)radius=1;
-        uint8_t *mask=c->mask+b->mask_offset;
-        for(int yy=0;yy<b->h;++yy)for(int xx=0;xx<b->w;++xx)
-            if(inside(xx,yy,b->w,b->h,radius))
-                mask[yy*b->w+xx]=inside(xx-1,yy-1,b->w-2,b->h-2,radius-1)?1:2;
         unsigned count=strlen(b->label),small=count>1;
         unsigned logical_width=small?count*6-1:8,logical_height=small?7:8;
         unsigned lw=logical_width*scale,lh=logical_height*scale;
         if(lw>(unsigned)b->w-4){lw=b->w>4?b->w-4:1;lh=(logical_height*lw+logical_width-1)/logical_width;}
         int left=(b->w-(int)lw)/2,top=(b->h-(int)lh)/2;
-        for(unsigned yy=0;yy<lh;++yy)for(unsigned xx=0;xx<lw;++xx) {
-            unsigned sx=xx*logical_width/lw,sy=yy*logical_height/lh;
-            unsigned ink=small?(sx%6<5 && (small_letter(b->label[sx/6],sy)&(1u<<(4-sx%6)))):
-                (font8x8_basic[(unsigned char)b->label[0]&127][sy]&(1u<<sx));
-            if(ink && left+(int)xx>=0 && left+(int)xx<b->w && top+(int)yy>=0 && top+(int)yy<b->h)
-                mask[(top+yy)*b->w+left+xx]=3;
+        for(int yy=0;yy<b->h;++yy) {
+            for(int xx=0;xx<b->w;++xx) {
+                row[xx]=0;
+                if(inside(xx,yy,b->w,b->h,radius))
+                    row[xx]=inside(xx-1,yy-1,b->w-2,b->h-2,radius-1)?1:2;
+            }
+            if(yy>=top && (unsigned)(yy-top)<lh) {
+                unsigned sy=(unsigned)(yy-top)*logical_height/lh;
+                for(unsigned xx=0;xx<lw;++xx) {
+                    unsigned sx=xx*logical_width/lw;
+                    unsigned ink=small?(sx%6<5 && (small_letter(b->label[sx/6],sy)&(1u<<(4-sx%6)))):
+                        (font8x8_basic[(unsigned char)b->label[0]&127][sy]&(1u<<sx));
+                    int at=left+(int)xx;
+                    if(ink && at>=0 && at<b->w)row[at]=3;
+                }
+            }
+            size_t bytes=encode_mask_row(c->mask+c->mask_used,
+                EMU_CONTROLS_MASK_BYTES-c->mask_used,row,(unsigned)b->w);
+            if(!bytes) {
+                c->mask_used=b->mask_offset;
+                b->w=b->h=0;
+                break;
+            }
+            c->mask_used+=bytes;
         }
     }
 }
@@ -156,16 +185,34 @@ void emu_controls_draw_rows(emu_controls_t *c,uint16_t *out,unsigned pressed,con
         const int top=b->y<0?0:b->y;
         const int bottom=b->y+b->h<(int)c->height?b->y+b->h:(int)c->height;
         if(left>=right || top>=bottom)continue;
-        const unsigned style_base=i*3;
+        const emu_control_blend_t *styles=c->blend+i*3;
+        const uint8_t *runs=c->mask+b->mask_offset;
+        for(int y=b->y;y<top;++y)runs+=1+*runs;
         for(int y=top;y<bottom;++y) {
-            if(dirty && !dirty[y])continue;
-            const uint8_t *mask=c->mask+b->mask_offset+(y-b->y)*b->w+left-b->x;
-            uint16_t *row=out+(unsigned)y*stride+left;
-            const emu_control_blend_t *styles=c->blend+style_base;
-            for(int x=left;x<right;++x,++mask,++row) {
-                unsigned part=*mask;if(!part)continue;
-                *row=emu_controls_blend_rgb565(styles[part],*row);
+            unsigned count=*runs++;
+            const uint8_t *end=runs+count;
+            if(!dirty || dirty[y]) {
+                uint16_t *row=out+(unsigned)y*stride;
+                int x=b->x;
+                for(;runs<end;++runs) {
+                    unsigned token=*runs,part=token&3u;
+                    int next=x+(int)(token>>2)+1;
+                    int start=x>left?x:left;
+                    int stop=next<right?next:right;
+                    if(part && start<stop) {
+                        emu_control_blend_t style=styles[part];
+                        if(!style.inverse_alpha) {
+                            uint16_t color=emu_controls_blend_rgb565(style,0);
+                            for(int px=start;px<stop;++px)row[px]=color;
+                        } else {
+                            for(int px=start;px<stop;++px)
+                                row[px]=emu_controls_blend_rgb565(style,row[px]);
+                        }
+                    }
+                    x=next;
+                }
             }
+            runs=end;
         }
     }
 }
