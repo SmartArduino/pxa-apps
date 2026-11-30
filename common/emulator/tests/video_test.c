@@ -64,6 +64,7 @@ int main(void){
   uint16_t *out[2]={calloc(1,bytes),calloc(1,bytes)},*reference=calloc(1,bytes);
   emu_video_renderer_t r;emu_controls_t *c=malloc(sizeof(*c));assert(out[0]&&out[1]&&reference&&c);
   emu_video_init(&r,w,h,(emu_display_rect_t){3,4,w-6,h-8});emu_video_set_stride(&r,stride);
+  assert(!r.previous[0]&&!r.previous[1]&&!r.previous_pixels);
   emu_controls_init(c,w,h);c->stride=stride;
   for(unsigned mode=0;mode<sizeof(sources)/sizeof(*sources);++mode){
    unsigned sw=sources[mode][0],sh=sources[mode][1],ss=sw+11;
@@ -82,6 +83,7 @@ int main(void){
     if(frame>=8 && frame<12)source[(frame*13%sh)*ss+(frame*7%sw)]^=0x5c73;
     uint8_t dirty[EMU_DISPLAY_MAX_HEIGHT];
     unsigned pixels=emu_video_render_cached(&r,out[index],source,index,force,dirty);
+    assert(r.previous[0]&&r.previous[1]&&r.previous_pixels==(size_t)sw*sh);
     if(frame>=2 && frame<8)assert(!pixels);
     emu_display_rect_t view={r.view_x,r.view_y,r.view_width,r.view_height};
     emu_controls_clear_bars_rows(c,out[index],&view,dirty);emu_controls_draw_rows(c,out[index],pressed,dirty);

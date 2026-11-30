@@ -147,13 +147,7 @@ void emu_video_set_fit(emu_video_renderer_t *r,emu_display_rect_t a,unsigned fit
     r->view_x=view.x;r->view_y=view.y;r->view_width=vw;r->view_height=vh;
     for(unsigned x=0;x<vw;++x)r->sx[x]=(uint64_t)x*sw/vw;
     for(unsigned y=0;y<vh;++y)r->sy[y]=(uint64_t)y*sh/vh;
-    size_t pixels=(size_t)sw*sh;
-    if(pixels!=r->previous_pixels){
-        free(r->previous[0]);free(r->previous[1]);r->previous[0]=r->previous[1]=NULL;r->previous_pixels=0;
-        r->previous[0]=malloc(pixels*2u);r->previous[1]=malloc(pixels*2u);
-        if(r->previous[0] && r->previous[1])r->previous_pixels=pixels;
-        else {free(r->previous[0]);free(r->previous[1]);r->previous[0]=r->previous[1]=NULL;}
-    }
+    if((size_t)sw*sh!=r->previous_pixels)emu_video_deinit(r);
 }
 void emu_video_sync(emu_video_renderer_t *r){
     if(r->source_width!=EMU_VIDEO_WIDTH || r->source_height!=EMU_VIDEO_HEIGHT ||
@@ -163,6 +157,15 @@ void emu_video_sync(emu_video_renderer_t *r){
 unsigned emu_video_render_cached(emu_video_renderer_t *r,uint16_t *out,const uint16_t *src,unsigned buffer,unsigned force,uint8_t *dirty){
     emu_video_sync(r);
     if(!out || !src || !dirty || buffer>1 || !r->view_width || !r->view_height)return 0;
+    if(!r->previous_pixels){
+        /* The library and native blitter never use these CPU row snapshots.
+         * On allocation failure paint uncached until the source size changes. */
+        size_t pixels=(size_t)r->source_width*r->source_height;
+        r->previous[0]=malloc(pixels*sizeof(*src));
+        r->previous[1]=malloc(pixels*sizeof(*src));
+        if(!r->previous[0] || !r->previous[1])emu_video_deinit(r);
+        r->previous_pixels=pixels;
+    }
     force=force || !r->previous[buffer] || !(r->cache_valid&(1u<<buffer));
     memset(dirty,force?1:0,r->height);unsigned pixels=0;int old=-1,changed=0;uint16_t *last=NULL;
     for(unsigned y=0;y<r->view_height;++y){
