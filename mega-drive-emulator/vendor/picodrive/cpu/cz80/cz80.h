@@ -68,7 +68,6 @@ extern "C" {
 #define PICODRIVE_HACKS			1
 #define CZ80_LITTLE_ENDIAN		CPU_IS_LE
 #define CZ80_USE_JUMPTABLE		0
-#define CZ80_BIG_FLAGS_ARRAY		1
 //#ifdef BUILD_CPS1PSP
 //#define CZ80_ENCRYPTED_ROM		1
 //#else
@@ -76,8 +75,9 @@ extern "C" {
 //#endif
 #define CZ80_EMULATE_R_EXACTLY		1
 
-#define zR8(A)		(*CPU->pzR8[A])
-#define zR16(A)		(CPU->pzR16[A]->W)
+// The opcode order is BC, DE, HL, FA, with the high byte first.
+#define zR8(A)          (CPU->r8[(A) ^ CZ80_LITTLE_ENDIAN])
+#define zR16(A)         (CPU->r16[A].W)
 
 #define pzFA		&(CPU->FA)
 #define zFA			CPU->FA.W
@@ -266,9 +266,6 @@ typedef struct cz80_t
 	FPTR OPBase;
 	FPTR OPFetch[CZ80_FETCH_BANK];
 #endif
-
-	UINT8 *pzR8[8];
-	union16 *pzR16[4];
 
 	UINT8   (*Read_Byte)(UINT32 address);
 	void (*Write_Byte)(UINT32 address, UINT8 data);

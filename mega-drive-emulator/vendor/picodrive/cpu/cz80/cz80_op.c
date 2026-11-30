@@ -210,7 +210,7 @@ OP_POP_AF:
 	OP(0xc1):   // POP  BC
 	OP(0xd1):   // POP  DE
 OP_POP_RR:
-		data = CPU->pzR16[(Opcode >> 4) & 3];
+		data = &CPU->r16[(Opcode >> 4) & 3];
 
 	OP(0xe1):   // POP  HL
 OP_POP:
@@ -230,7 +230,7 @@ OP_PUSH_AF:
 	OP(0xc5):   // PUSH BC
 	OP(0xd5):   // PUSH DE
 OP_PUSH_RR:
-		data = CPU->pzR16[(Opcode >> 4) & 3];
+		data = &CPU->r16[(Opcode >> 4) & 3];
 
 	OP(0xe5):   // PUSH HL
 OP_PUSH:
@@ -354,20 +354,11 @@ OP_ADD_R:
 		val = zR8(Opcode & 7);
 
 OP_ADD:
-#if CZ80_BIG_FLAGS_ARRAY
-		{
-			UINT16 A = zA;
-			res = (UINT8)(A + val);
-			zF = SZHVC_add[(A << 8) | res];
-			zA = res;
-		}
-#else
 		res = zA + val;
 		zF = SZ[(UINT8)res] | ((res >> 8) & CF) |
 			((zA ^ res ^ val) & HF) |
 			(((val ^ zA ^ 0x80) & (val ^ res) & 0x80) >> 5);
 		zA = res;
-#endif
 		RET(4)
 
 /*-----------------------------------------
@@ -396,21 +387,11 @@ OP_ADC_R:
 		val = zR8(Opcode & 7);
 
 OP_ADC:
-#if CZ80_BIG_FLAGS_ARRAY
-		{
-			UINT8 A = zA;
-			UINT8 c = zF & CF;
-			res = (UINT8)(A + val + c);
-			zF = SZHVC_add[(c << 16) | (A << 8) | res];
-			zA = res;
-		}
-#else
 		res = zA + val + (zF & CF);
 		zF = SZ[res & 0xff] | ((res >> 8) & CF) |
 			((zA ^ res ^ val) & HF) |
 			(((val ^ zA ^ 0x80) & (val ^ res) & 0x80) >> 5);
 		zA = res;
-#endif
 		RET(4)
 
 /*-----------------------------------------
@@ -439,20 +420,11 @@ OP_SUB_R:
 		val = zR8(Opcode & 7);
 
 OP_SUB:
-#if CZ80_BIG_FLAGS_ARRAY
-		{
-			UINT8 A = zA;
-			res = (UINT8)(A - val);
-			zF = SZHVC_sub[(A << 8) | res];
-			zA = res;
-		}
-#else
 		res = zA - val;
 		zF = SZ[res & 0xff] | ((res >> 8) & CF) | NF |
 			((zA ^ res ^ val) & HF) |
 			(((val ^ zA) & (zA ^ res) & 0x80) >> 5);
 		zA = res;
-#endif
 		RET(4)
 
 /*-----------------------------------------
@@ -481,21 +453,11 @@ OP_SBC_R:
 		val = zR8(Opcode & 7);
 
 OP_SBC:
-#if CZ80_BIG_FLAGS_ARRAY
-		{
-			UINT8 A = zA;
-			UINT8 c = zF & CF;
-			res = (UINT8)(A - val - c);
-			zF = SZHVC_sub[(c << 16) | (A << 8) | res];
-			zA = res;
-		}
-#else
 		res = zA - val - (zF & CF);
 		zF = SZ[res & 0xff] | ((res >> 8) & CF) | NF |
 			((zA ^ res ^ val) & HF) |
 			(((val ^ zA) & (zA ^ res) & 0x80) >> 5);
 		zA = res;
-#endif
 		RET(4)
 
 /*-----------------------------------------
@@ -524,20 +486,11 @@ OP_CP_R:
 		val = zR8(Opcode & 7);
 
 OP_CP:
-#if CZ80_BIG_FLAGS_ARRAY
-		{
-			UINT8 A = zA;
-			res = (UINT8)(A - val);
-			zF = (SZHVC_sub[(A << 8) | res] & ~(YF | XF)) |
-				 (val & (YF | XF));
-		}
-#else
 		res = zA - val;
 		zF = (SZ[res & 0xff] & (SF | ZF)) |
 			(val & (YF | XF)) | ((res >> 8) & CF) | NF |
 			((zA ^ res ^ val) & HF) |
-			(((val ^ zA) & (zA ^ res) >> 5) & VF);
-#endif
+			(((val ^ zA) & (zA ^ res) & 0x80) >> 5);
 		RET(4)
 
 /*-----------------------------------------

@@ -65,10 +65,6 @@ static UINT8 ALIGN_DATA SZP[256];
 static UINT8 ALIGN_DATA SZ_BIT[256];
 static UINT8 ALIGN_DATA SZHV_inc[256];
 static UINT8 ALIGN_DATA SZHV_dec[256];
-#if CZ80_BIG_FLAGS_ARRAY
-static UINT8 ALIGN_DATA SZHVC_add[2*256*256];
-static UINT8 ALIGN_DATA SZHVC_sub[2*256*256];
-#endif
 
 
 /******************************************************************************
@@ -96,10 +92,6 @@ static INT32 Cz80_Interrupt_Callback(INT32 line)
 void Cz80_Init(cz80_struc *CPU)
 {
 	UINT32 i, j, p;
-#if CZ80_BIG_FLAGS_ARRAY
-	int oldval, newval, val;
-	UINT8 *padd, *padc, *psub, *psbc;
-#endif
 
 	memset(CPU, 0, sizeof(cz80_struc));
 
@@ -134,69 +126,6 @@ void Cz80_Init(cz80_struc *CPU)
 		if (i == 0x7f) SZHV_dec[i] |= VF;
 		if ((i & 0x0f) == 0x0f) SZHV_dec[i] |= HF;
 	}
-
-#if CZ80_BIG_FLAGS_ARRAY
-	padd = &SZHVC_add[  0*256];
-	padc = &SZHVC_add[256*256];
-	psub = &SZHVC_sub[  0*256];
-	psbc = &SZHVC_sub[256*256];
-
-	for (oldval = 0; oldval < 256; oldval++)
-	{
-		for (newval = 0; newval < 256; newval++)
-		{
-			/* add or adc w/o carry set */
-			val = newval - oldval;
-			*padd = (newval) ? ((newval & 0x80) ? SF : 0) : ZF;
-			*padd |= (newval & (YF | XF));	/* undocumented flag bits 5+3 */
-			if ((newval & 0x0f) < (oldval & 0x0f)) *padd |= HF;
-			if (newval < oldval ) *padd |= CF;
-			if ((val ^ oldval ^ 0x80) & (val ^ newval) & 0x80) *padd |= VF;
-			padd++;
-
-			/* adc with carry set */
-			val = newval - oldval - 1;
-			*padc = (newval) ? ((newval & 0x80) ? SF : 0) : ZF;
-			*padc |= (newval & (YF | XF));	/* undocumented flag bits 5+3 */
-			if ((newval & 0x0f) <= (oldval & 0x0f)) *padc |= HF;
-			if (newval <= oldval) *padc |= CF;
-			if ((val ^ oldval ^ 0x80) & (val ^ newval) & 0x80) *padc |= VF;
-			padc++;
-
-			/* cp, sub or sbc w/o carry set */
-			val = oldval - newval;
-			*psub = NF | ((newval) ? ((newval & 0x80) ? SF : 0) : ZF);
-			*psub |= (newval & (YF | XF));	/* undocumented flag bits 5+3 */
-			if ((newval & 0x0f) > (oldval & 0x0f)) *psub |= HF;
-			if (newval > oldval) *psub |= CF;
-			if ((val^oldval) & (oldval^newval) & 0x80) *psub |= VF;
-			psub++;
-
-			/* sbc with carry set */
-			val = oldval - newval - 1;
-			*psbc = NF | ((newval) ? ((newval & 0x80) ? SF : 0) : ZF);
-			*psbc |= (newval & (YF | XF));	/* undocumented flag bits 5+3 */
-			if ((newval & 0x0f) >= (oldval & 0x0f)) *psbc |= HF;
-			if (newval >= oldval) *psbc |= CF;
-			if ((val ^ oldval) & (oldval^newval) & 0x80) *psbc |= VF;
-			psbc++;
-		}
-	}
-#endif
-
-	CPU->pzR8[0] = &zB;
-	CPU->pzR8[1] = &zC;
-	CPU->pzR8[2] = &zD;
-	CPU->pzR8[3] = &zE;
-	CPU->pzR8[4] = &zH;
-	CPU->pzR8[5] = &zL;
-	CPU->pzR8[6] = &zF;	// ˆ—‚Ì“s‡ãAA‚Æ“ü‚ê‘Ö‚¦
-	CPU->pzR8[7] = &zA;	// ˆ—‚Ì“s‡ãAF‚Æ“ü‚ê‘Ö‚¦
-
-	CPU->pzR16[0] = pzBC;
-	CPU->pzR16[1] = pzDE;
-	CPU->pzR16[2] = pzHL;
-	CPU->pzR16[3] = pzFA;
 
 	zIX = zIY = 0xffff;
 
