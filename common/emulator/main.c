@@ -94,6 +94,7 @@ static size_t rom_size, rom_used, save_size, save_used;
 static pxa_rom_file_t rom_file;
 #ifdef PXA_EMU_NATIVE_GBA
 static bool native_available, prefer_native, native_open_pending;
+static unsigned native_core_pointer;
 #endif
 static unsigned rom_paged;
 static unsigned media_read_at_bytes;
@@ -155,6 +156,9 @@ static void close_rom_source(void) {
 }
 
 static void release_input(void) {
+#ifdef PXA_EMU_NATIVE_GBA
+    native_core_pointer = 0;
+#endif
     memset(pad, 0, sizeof(pad));
     memset(touches, 0, sizeof(touches));
 }
@@ -290,11 +294,11 @@ static void path_lines(uint16_t *out, int y, const char *path) {
     }
 }
 
-static unsigned library_action_count(void) {
+static unsigned library_source_slots(unsigned tabs) {
 #ifdef PXA_EMU_NATIVE_GBA
-    if (native_available) return 4;
+    if (tabs && native_available) return tabs + 1;
 #endif
-    return 3;
+    return tabs;
 }
 
 static __attribute__((noinline, cold)) void paint_menu(uint16_t *out) {
@@ -316,7 +320,8 @@ static __attribute__((noinline, cold)) void paint_menu(uint16_t *out) {
             else text(out, w - 24 - tw, 11, position, UI_MUTED, 12);
         }
         unsigned tabs = !!source_count[0] + !!source_count[1], slot = 0;
-        unsigned tab = tabs ? (w - 48 - 4 * (tabs - 1)) / tabs : 0;
+        const unsigned slots = library_source_slots(tabs);
+        unsigned tab = slots ? (w - 48 - 4 * (slots - 1)) / slots : 0;
         for (unsigned n = 0; n < 2; ++n)
             if (source_count[n]) {
                 button(out, 24 + slot * (tab + 4), 34, tab, n ? UI_SD : UI_FLASH,
@@ -324,6 +329,12 @@ static __attribute__((noinline, cold)) void paint_menu(uint16_t *out) {
                 if(source==n && menu_focus==MENU_FOCUS_SOURCE)rect(out,24+slot*(tab+4),55,tab,2,UI_INK);
                 ++slot;
             }
+#ifdef PXA_EMU_NATIVE_GBA
+        if (slots > tabs) {
+            const char *core = pxa_i18n_cstr(&i18n, prefer_native ? PXA_MSG_UI_CORE_NATIVE : PXA_MSG_UI_CORE_GPSP);
+            button(out,24+slot*(tab+4),34,tab,core,menu_focus==MENU_FOCUS_CORE?UI_ACCENT:UI_CARD);
+        }
+#endif
         for (unsigned row = 0; row < visible; ++row) {
             unsigned n = page + row;
             if (n >= count) break;
@@ -348,17 +359,10 @@ static __attribute__((noinline, cold)) void paint_menu(uint16_t *out) {
             scroll_bar(out, page, visible, count, 64, visible * 22 - 2);
         }
         rect(out, 24, h - 45, w - 48, 1, UI_EDGE);
-        const unsigned actions = library_action_count();
-        unsigned action_width=(w-48-4*(actions-1))/actions;
+        unsigned action_width=(w-56)/3;
         button(out,24,h-39,action_width,UI_REFRESH,menu_focus==MENU_FOCUS_REFRESH?UI_ACCENT:UI_CARD);
         button(out,28+action_width,h-39,action_width,UI_IMPORT,menu_focus==MENU_FOCUS_IMPORT?UI_ACCENT:UI_CARD);
         button(out,32+2*action_width,h-39,action_width,UI_EXIT,menu_focus==MENU_FOCUS_EXIT?UI_ACCENT:UI_CARD);
-#ifdef PXA_EMU_NATIVE_GBA
-        if (native_available) {
-            const char *core = pxa_i18n_cstr(&i18n, prefer_native ? PXA_MSG_UI_CORE_NATIVE : PXA_MSG_UI_CORE_GPSP);
-            button(out,36+3*action_width,h-39,action_width,core,menu_focus==MENU_FOCUS_CORE?UI_ACCENT:UI_CARD);
-        }
-#endif
         if(import_message[0]) {
             if(menu_commands)menu_label(24,h-15,w-48,14,import_message,UI_MUTED,0);
             else text(out,24,h-14,import_message,UI_MUTED,(w-48)/8);
@@ -1038,6 +1042,28 @@ static void exit_tick(void) {
 
 #include "menu_list_pointer.h"
 
+#ifdef PXA_EMU_NATIVE_GBA
+static bool native_core_touch(const pxa_ui_pointer_data_t *p, int x, int y) {
+    const unsigned tabs = !!source_count[0] + !!source_count[1];
+    if (!tabs || !native_available) return false;
+    const unsigned tab = (menu_width() - 48 - 4 * tabs) / (tabs + 1);
+    const int left = 24 + tabs * (tab + 4);
+    const bool hit = y >= 34 && y < 57 && x >= left && x < left + (int)tab;
+    const unsigned pointer = p->pointer_id + 1u;
+    if (p->phase == PXA_POINTER_DOWN && hit) {
+        native_core_pointer = pointer;
+        menu_focus = MENU_FOCUS_CORE;
+        return true;
+    }
+    if (p->phase == PXA_POINTER_UP && native_core_pointer == pointer) {
+        native_core_pointer = 0;
+        if (hit) {prefer_native = !prefer_native; redraw = 1;}
+        return true;
+    }
+    return false;
+}
+#endif
+
 static uint16_t map_buttons(uint32_t b) {
     uint16_t pad = 0;
     if (b & PXA_CONTROLLER_RIGHT) pad |= EMU_PAD_RIGHT;
@@ -1059,7 +1085,14 @@ static void pointer(const pxa_ui_pointer_data_t *p) {
     if (p->pointer_id >= 16 || background) return;
     touches[p->pointer_id] = 0;
     menu_repeat_buttons=0;menu_repeat_at=0;
-    if (p->phase == PXA_POINTER_CANCEL) { drag_active = 0; return; }
+#ifdef PXA_EMU_NATIVE_GBA
+    if ((p->phase == PXA_POINTER_DOWN || p->phase == PXA_POINTER_CANCEL) &&
+        native_core_pointer == p->pointer_id + 1u) native_core_pointer = 0;
+#endif
+    if (p->phase == PXA_POINTER_CANCEL) {
+        drag_active = 0;
+        return;
+    }
     /* UI pointers are dp, while the Surface extents are pixels. Undo the UI
      * density before converting panel pixels to our smaller canvas. */
     int x = (int) ((int64_t) p->x * input_density_q16 / (65536 * (int64_t) input_scale));
@@ -1081,6 +1114,9 @@ static void pointer(const pxa_ui_pointer_data_t *p) {
     y -= menu_area.y;
     x = (int) (((int64_t) x << 16) / menu_zoom());
     y = (int) (((int64_t) y << 16) / menu_zoom());
+#ifdef PXA_EMU_NATIVE_GBA
+    if (mode == MENU && native_core_touch(p, x, y)) return;
+#endif
     if (mode == MENU || mode == PAUSED || mode == STATES) {
         list_pointer(p, x, y);
         if (p->phase != PXA_POINTER_DOWN) return;
@@ -1098,8 +1134,10 @@ static void pointer(const pxa_ui_pointer_data_t *p) {
     if (y >= 34 && y < 57 && x >= 24 && x < (int) menu_width() - 24) {
         unsigned tabs = !!source_count[0] + !!source_count[1];
         if (!tabs) return;
-        unsigned tab = (menu_width() - 48 - 4 * (tabs - 1)) / tabs;
+        const unsigned slots = library_source_slots(tabs);
+        unsigned tab = (menu_width() - 48 - 4 * (slots - 1)) / slots;
         unsigned slot = (x - 24) / (tab + 4);
+        if (slot >= tabs) return;
         unsigned chosen = source_count[0] ? (slot ? 1 : 0) : 1;
         if (!source_count[chosen]) return;
         menu_focus=MENU_FOCUS_LIST;
@@ -1111,15 +1149,8 @@ static void pointer(const pxa_ui_pointer_data_t *p) {
         return;
     }
     if (y >= (int) menu_height() - 39 && y < (int) menu_height() - 16 && x >= 24 && x < (int) menu_width() - 24) {
-        const unsigned actions = library_action_count();
-        const unsigned pitch = (menu_width()-48-4*(actions-1))/actions+4;
-        const unsigned action = (x-24)/pitch;
-        if(action==0)open_library();
-        else if(action==1)import_roms();
-        else if(action==2)request_exit();
-#ifdef PXA_EMU_NATIVE_GBA
-        else if (action==3 && native_available) {prefer_native = !prefer_native; redraw = 1;}
-#endif
+        unsigned action=(x-24)/((menu_width()-48)/3);
+        if(action==0)open_library();else if(action==1)import_roms();else request_exit();
     }
 }
 
