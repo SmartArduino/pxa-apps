@@ -1,4 +1,13 @@
 set(EMU_SYSTEM gba)
+if(DEFINED ENV{PXA_GBA_NATIVE_INCLUDE} AND NOT EMU_NATIVE_TEST)
+    if(NOT "$ENV{PXA_GBA_NATIVE_MODE}" MATCHES "^[12]$")
+        message(FATAL_ERROR "Specify native GBA mode 1 (static) or 2 (dynamic)")
+    endif()
+    set(EMU_ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/native_core.c")
+    set(EMU_ENGINE_INCLUDES "$ENV{PXA_GBA_NATIVE_INCLUDE}")
+    set(EMU_ENGINE_DEFINITIONS PXA_EMU_NATIVE_GBA=1 PXA_GBA_NATIVE_MODE=$ENV{PXA_GBA_NATIVE_MODE})
+    return()
+endif()
 set(GPSP "${CMAKE_CURRENT_SOURCE_DIR}/vendor/gpsp")
 set(EMU_ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/core.c"
     "${GPSP}/cpu.cc" "${GPSP}/video.cc" "${GPSP}/main.c"
