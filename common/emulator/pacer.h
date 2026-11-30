@@ -63,7 +63,16 @@ static inline void emu_pacer_tick(emu_pacer_t *p,uint64_t now,
     }
     ++p->window_frames;
     uint32_t interval=2u*65536;
-    uint32_t period=1000000/hz,budget=period-period/10;
+    uint32_t period=1000000/hz;
+#ifdef EMU_PACER_ADAPTIVE_RESERVE
+    /* Small timing losses call for a small wall-time reserve. Adding whole
+     * render intervals to every estimate can hold an otherwise capable
+     * scene below 15 FPS after one slow transition. */
+    uint32_t reserve=500u+p->feedback*100u;
+    uint32_t budget=period-(reserve<period/4?reserve:period/4);
+#else
+    uint32_t budget=period-period/10;
+#endif
     if(p->draw_us && p->skip_us) {
         if(p->draw_us<=budget)interval=65536;
         else if(p->skip_us>=budget)interval=16u*65536;
@@ -81,7 +90,9 @@ static inline void emu_pacer_tick(emu_pacer_t *p,uint64_t now,
      * narrow band. Faster scenes automatically leave the band. */
     if(interval<2u*65536-65536/8)p->buffer_limited=0;
     else if(p->buffer_limited && interval<2u*65536)interval=2u*65536;
+#ifndef EMU_PACER_ADAPTIVE_RESERVE
     interval+=p->feedback*65536;
+#endif
     if(interval>16u*65536)interval=16u*65536;
     /* Bound video starvation even when CPU/APU alone exceeds the budget.
      * Persistent lag gets a 90 ms render budget, leaving more CPU time while

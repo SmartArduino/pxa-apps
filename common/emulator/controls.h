@@ -16,14 +16,22 @@ typedef struct {
     const char *label;
     unsigned mask_offset;
 } emu_control_button_t;
+typedef struct { uint32_t inverse_alpha, bias; } emu_control_blend_t;
 typedef struct {
     unsigned width,height,stride,alpha,controller_hidden;
     unsigned cached_alpha,cached_pressed,mask_used;
     emu_control_button_t buttons[EMU_CONTROLS_COUNT];
     uint8_t mask[EMU_CONTROLS_MASK_BYTES];
-    uint16_t red[EMU_CONTROL_STYLES][32],green[EMU_CONTROL_STYLES][64],blue[EMU_CONTROL_STYLES][32];
+    emu_control_blend_t blend[EMU_CONTROL_STYLES];
     emu_display_rect_t safe;
 } emu_controls_t;
+static inline uint32_t emu_controls_pack_rgb565(uint32_t color) {
+    return (color|(color<<16))&UINT32_C(0x07e0f81f);
+}
+static inline uint16_t emu_controls_blend_rgb565(emu_control_blend_t blend,uint16_t background) {
+    uint32_t packed=(emu_controls_pack_rgb565(background)*blend.inverse_alpha+blend.bias)>>3;
+    return (uint16_t)((packed&0xf81fu)|((packed>>16)&0x07e0u));
+}
 void emu_controls_init(emu_controls_t *c,unsigned width,unsigned height);
 void emu_controls_set_labels(emu_controls_t *c,const char *select_label,const char *start_label,const char *menu_label);
 unsigned emu_controls_cycle(emu_controls_t *c);

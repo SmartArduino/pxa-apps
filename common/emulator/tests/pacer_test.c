@@ -35,10 +35,15 @@ static cadence_t simulate(unsigned draw_us,unsigned skip_us,unsigned host_us,
 }
 
 int main(void) {
-    /* A fast core stays at 60 Hz. The fractional 1.5-frame case stays near 40. */
+    /* A fast core stays at 60 Hz. Different reserves give different
+     * fractional cadences for the 20 ms draw / 5 ms simulation case. */
     assert(simulate(7000,4000,1000,1,0).draws>=895);
     unsigned medium=simulate(20000,5000,1000,1,0).draws;
+#ifdef EMU_PACER_ADAPTIVE_RESERVE
+    assert(medium>=650 && medium<=690);
+#else
     assert(medium>=590 && medium<=610);
+#endif
     /* Real S31 cost ranges with growing CPU debt and dispatch overhead. */
     assert(simulate(65000,25000,2500,1,1).draws>150);
     assert(simulate(85000,50000,3500,1,1).draws>150);
@@ -78,7 +83,7 @@ int main(void) {
     emu_pacer_tick(&p,194001,60,1);
     assert(emu_pacer_due(&p,194001));
     emu_pacer_reset(&p);
-    p.draw_us=25000;p.skip_us=5000;
+    p.draw_us=30000;p.skip_us=5000;
     emu_pacer_tick(&p,1,60,1);
     for(unsigned n=0;n<100;++n)emu_pacer_due(&p,n+1);
     assert(p.credit_q16<p.interval_q16+65536);

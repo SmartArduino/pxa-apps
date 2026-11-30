@@ -107,11 +107,10 @@ static void update(emu_controls_t *c,unsigned pressed) {
             unsigned a=alpha+(part==2?1:part==3?3:0);if(a>8)a=8;
             uint16_t color=part==1?c->buttons[i].tint:0xffff;
             unsigned style=i*3+part;
-            for(unsigned v=0;v<32;++v) {
-                c->red[style][v]=((v*(8-a)+(color>>11)*a+4)>>3)<<11;
-                c->blue[style][v]=(v*(8-a)+(color&31)*a+4)>>3;
-            }
-            for(unsigned v=0;v<64;++v)c->green[style][v]=((v*(8-a)+((color>>5)&63)*a+4)>>3)<<5;
+            /* The spaced RGB fields leave room to multiply all three
+             * channels without carries. Round each independently by +4. */
+            c->blend[style]=(emu_control_blend_t){8-a,
+                emu_controls_pack_rgb565(color)*a+UINT32_C(0x00802004)};
         }
     }
     c->cached_alpha=c->alpha;c->cached_pressed=pressed;
@@ -143,16 +142,20 @@ void emu_controls_draw_rows(emu_controls_t *c,uint16_t *out,unsigned pressed,con
     unsigned stride=c->stride?c->stride:c->width;
     for(unsigned i=0;i<EMU_CONTROLS_COUNT;++i) {
         const emu_control_button_t *b=&c->buttons[i];
-        const uint8_t *mask=c->mask+b->mask_offset;
-        for(int yy=0;yy<b->h;++yy) {
-            int y=b->y+yy;if(y<0 || y>=(int)c->height)continue;
+        const int left=b->x<0?0:b->x;
+        const int right=b->x+b->w<(int)c->width?b->x+b->w:(int)c->width;
+        const int top=b->y<0?0:b->y;
+        const int bottom=b->y+b->h<(int)c->height?b->y+b->h:(int)c->height;
+        if(left>=right || top>=bottom)continue;
+        const unsigned style_base=i*3;
+        for(int y=top;y<bottom;++y) {
             if(dirty && !dirty[y])continue;
-            uint16_t *row=out+(unsigned)y*stride;
-            for(int xx=0;xx<b->w;++xx) {
-                int x=b->x+xx;if(x<0 || x>=(int)c->width)continue;
-                unsigned part=mask[yy*b->w+xx];if(!part)continue;
-                unsigned style=i*3+part,v=row[x];
-                row[x]=c->red[style][v>>11]|c->green[style][(v>>5)&63]|c->blue[style][v&31];
+            const uint8_t *mask=c->mask+b->mask_offset+(y-b->y)*b->w+left-b->x;
+            uint16_t *row=out+(unsigned)y*stride+left;
+            const emu_control_blend_t *styles=c->blend+style_base;
+            for(int x=left;x<right;++x,++mask,++row) {
+                unsigned part=*mask;if(!part)continue;
+                *row=emu_controls_blend_rgb565(styles[part],*row);
             }
         }
     }

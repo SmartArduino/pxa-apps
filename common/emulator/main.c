@@ -426,12 +426,19 @@ static void paint(unsigned i, int game) {
         if (game==1 && (clear_frames & (1u<<i))) {
             memset(out,0,frame_bytes);clear_frames &= ~(1u<<i);
         }
-        if(game==1 && native_resolve(out)){memset(dirty_rows,1,height);paint_pixels+=video_renderer.view_width*video_renderer.view_height;}
-        else if(game==1)paint_pixels+=emu_video_render_cached(&video_renderer,out,emu_core_video(),i,force,dirty_rows);
-        else {memset(dirty_rows,1,height);paint_pixels+=video_renderer.view_width*video_renderer.view_height;}
-        emu_display_rect_t view={video_renderer.view_x,video_renderer.view_y,video_renderer.view_width,video_renderer.view_height};
-        emu_controls_clear_bars_rows(&controls,out,&view,dirty_rows);
-        emu_controls_draw_rows(&controls,out,pressed,dirty_rows);
+        unsigned pixels;
+        if(game==1 && !native_resolve(out)){
+            pixels=emu_video_render_cached(&video_renderer,out,emu_core_video(),i,force,dirty_rows);
+        }else {
+            memset(dirty_rows,1,height);
+            pixels=video_renderer.view_width*video_renderer.view_height;
+        }
+        if(pixels || force){
+            emu_display_rect_t view={video_renderer.view_x,video_renderer.view_y,video_renderer.view_width,video_renderer.view_height};
+            emu_controls_clear_bars_rows(&controls,out,&view,dirty_rows);
+            emu_controls_draw_rows(&controls,out,pressed,dirty_rows);
+        }
+        paint_pixels+=pixels;
         control_signature[i]=signature;
         paint_us += micros() - began;
         ++paint_frames;

@@ -3,6 +3,7 @@
 /* CPU-heavy scenes gain little from excessive skipping. Retain a 70 ms
  * render budget instead of the shared 90 ms budget under sustained load. */
 #define EMU_PACER_VISIBLE_BUDGET_US 70000u
+#define EMU_PACER_ADAPTIVE_RESERVE 1
 #define EMU_APP_ID "pxa-gba"
 #define EMU_SYSTEM_TAG "GBA"
 #define EMU_SAVE_TAG "gba"

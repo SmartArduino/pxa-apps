@@ -61,7 +61,7 @@ int main(void) {
             unsigned a=c->alpha+(c->buttons[i].bit&(EMU_PAD_A|EMU_PAD_UP)?2:0);
             a+=part==2?1:part==3?3:0;if(a>8)a=8;
             unsigned style=i*3+part,color=part==1?c->buttons[i].tint:0xffff;
-            for(unsigned v=0;v<65536;++v)assert((c->red[style][v>>11]|c->green[style][(v>>5)&63]|c->blue[style][v&31])==blend(v,color,a));
+            for(unsigned v=0;v<65536;++v)assert(emu_controls_blend_rgb565(c->blend[style],v)==blend(v,color,a));
         }
         c->controller_hidden=1;assert(!emu_controls_hit(c,w/2,h/2));
         free(a);free(b);

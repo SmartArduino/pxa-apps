@@ -19,6 +19,28 @@ static int row_equal(const uint16_t *a,const uint16_t *b,unsigned pixels){
 static void scale_row(const emu_video_renderer_t *r,uint16_t *dst,const uint16_t *src){
     unsigned x=0;
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if(r->view_width==r->source_width*3u){
+        /* At 720x480 the 240x160 GBA picture starts at odd X on an
+         * 854-pixel panel. Align the destination with one triplet, then
+         * store two source pixels as three contiguous 32-bit words. */
+        unsigned sx=0;
+        if((uintptr_t)dst&2u){
+            dst[0]=dst[1]=dst[2]=src[sx++];
+            x=3;
+        }
+        emu_video_word_t *words=(emu_video_word_t *)(dst+x);
+        for(;sx+1<r->source_width;sx+=2,words+=3){
+            unsigned a=src[sx],b=src[sx+1];
+            words[0]=a|(a<<16);
+            words[1]=a|(b<<16);
+            words[2]=b|(b<<16);
+        }
+        if(sx<r->source_width){
+            uint16_t *tail=dst+sx*3;
+            tail[0]=tail[1]=tail[2]=src[sx];
+        }
+        return;
+    }
     /* A 3:4 enlargement maps abcdef to aabcddef. Transfer six source pixels
      * as three aligned words and write four words, avoiding eight lookup
      * table reads and individual halfword stores. The tail and unaligned
