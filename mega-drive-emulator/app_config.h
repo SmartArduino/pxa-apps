@@ -2,6 +2,7 @@
 #pragma once
 #define EMU_APP_ID "pxa-mega-drive"
 #define EMU_SYSTEM_TAG "MD"
+#define EMU_PACER_ADAPTIVE_RESERVE 1
 #define EMU_SAVE_TAG "md"
 #define EMU_EXTENSIONS "md|gen|bin|smd"
 #define EMU_ROM_LIMIT (16u*1024u*1024u+512u)

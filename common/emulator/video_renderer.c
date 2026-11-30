@@ -6,6 +6,7 @@
  * Compare aligned RGB565 rows in native words, with exact tail bounds. Keep
  * the portable byte path for odd strides and externally supplied buffers. */
 typedef uint32_t emu_video_word_t __attribute__((__may_alias__));
+typedef uint32_t emu_video_half_aligned_word_t __attribute__((__aligned__(2), __may_alias__));
 static int row_equal(const uint16_t *a,const uint16_t *b,unsigned pixels){
     if(((uintptr_t)a|(uintptr_t)b)&3u)return !memcmp(a,b,pixels*2u);
     const emu_video_word_t *x=(const emu_video_word_t *)a,*y=(const emu_video_word_t *)b;
@@ -50,11 +51,37 @@ static void scale_row(const emu_video_renderer_t *r,uint16_t *dst,const uint16_t
         }
         return;
     }
+    /* A 256-pixel SNES row becomes 640 pixels on a 480-high landscape
+     * display. Pack abcd as aaabbcccdd. The centered output can start at
+     * odd X, so keep the destination's halfword alignment. */
+    if(r->view_width*2u==r->source_width*5u){
+        emu_video_half_aligned_word_t *out=(emu_video_half_aligned_word_t *)dst;
+        for(unsigned sx=0;x+10<=r->view_width;x+=10,sx+=4,out+=5){
+            uint32_t a=src[sx],b=src[sx+1],c=src[sx+2],d=src[sx+3];
+            out[0]=a|(a<<16);
+            out[1]=a|(b<<16);
+            out[2]=b|(c<<16);
+            out[3]=c|(c<<16);
+            out[4]=d|(d<<16);
+        }
+    }
+    /* On a 480-pixel panel a 320-pixel Mega Drive row maps abcd to aabccd. */
+    if(!x && r->view_width*2u==r->source_width*3u &&
+        !(((uintptr_t)src|(uintptr_t)dst)&3u)){
+        const emu_video_word_t *in=(const emu_video_word_t *)src;
+        emu_video_word_t *out=(emu_video_word_t *)dst;
+        for(;x+6<=r->view_width;x+=6,in+=2,out+=3){
+            uint32_t ab=in[0],cd=in[1];
+            out[0]=(ab&0xffffu)*0x10001u;
+            out[1]=(ab>>16)|(cd<<16);
+            out[2]=cd;
+        }
+    }
     /* A 3:4 enlargement maps abcdef to aabcddef. Transfer six source pixels
      * as three aligned words and write four words, avoiding eight lookup
      * table reads and individual halfword stores. The tail and unaligned
      * rows retain the general nearest-neighbor path. No extra frame copy. */
-    if(r->view_width*3u==r->source_width*4u && !(((uintptr_t)src|(uintptr_t)dst)&3u)){
+    if(!x && r->view_width*3u==r->source_width*4u && !(((uintptr_t)src|(uintptr_t)dst)&3u)){
         const emu_video_word_t *in=(const emu_video_word_t *)((uintptr_t)src&~(uintptr_t)3);
         emu_video_word_t *out=(emu_video_word_t *)((uintptr_t)dst&~(uintptr_t)3);
         for(;x+8<=r->view_width;x+=8,in+=3,out+=4){

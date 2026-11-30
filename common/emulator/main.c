@@ -135,6 +135,8 @@ static void core_log(const char *line) { emu_port_log("EMU CORE %s", line); }
 
 static void fail(const char *s) {
     snprintf(message, sizeof(message), "%s", s);
+    if (mode == LOADING || mode == PLAYING)
+        (void)pxa_window_keep_screen_on(0);
     mode = ERROR_SCREEN;
     redraw = 1;
     emu_port_log("EMU ERROR %s", s);
@@ -450,11 +452,11 @@ static void paint(unsigned i, int game) {
         unsigned pressed=pad[0]|pad[1];for(unsigned n=0;n<16;++n)pressed|=touches[n];
         unsigned signature=(emu_controls_visible(&controls)?pressed:0)|(controls.alpha<<16)|(controls.controller_hidden<<24);
         unsigned force=(clear_frames&(1u<<i)) || control_signature[i]!=signature;
-        if (game==1 && (clear_frames & (1u<<i))) {
+        if (clear_frames & (1u<<i)) {
             memset(out,0,frame_bytes);clear_frames &= ~(1u<<i);
         }
         unsigned pixels;
-        if(game==1 && !native_resolve(out)){
+        if(!native_resolve(out)){
             pixels=emu_video_render_cached(&video_renderer,out,emu_core_video(),i,force,dirty_rows);
         }else {
             memset(dirty_rows,1,height);
@@ -702,6 +704,7 @@ static void select_rom(unsigned n) {
     rom_paged = 0;
     selected = n;
     mode = LOADING;
+    (void)pxa_window_keep_screen_on(1);
     rom_load_started = micros();
     redraw = 1;
     release_input();
@@ -759,29 +762,46 @@ static void request_audio(void) {
     apply_audio_preference(enabled);
 }
 
-static void drain_audio(void) {
-    if (!audio) return;
+static unsigned pcm_write_limit(void) {
     /* The Host accepts at most 20 ms of PCM per write. */
-    unsigned limit = (audio_rate ? audio_rate / 50u : 320u)*audio_channels;
-    if (!limit) limit = 320u;
-    if (limit > EMU_AUDIO_OUT_MAX) limit = EMU_AUDIO_OUT_MAX;
+    unsigned limit = (audio_rate ? audio_rate / 50u : 320u) * audio_channels;
+    if (!limit) return 320u;
+    return limit < EMU_AUDIO_OUT_MAX ? limit : EMU_AUDIO_OUT_MAX;
+}
+
+static unsigned write_audio(int16_t *pcm, unsigned samples, unsigned buffered_samples) {
+    int written = pxa_audio_write_pcm(audio, (uint8_t *)pcm, samples * sizeof(*pcm));
+    if (written == PXA_STATUS_WOULD_BLOCK || written == 0) return 0;
+    if (written < 0 || (unsigned)written > samples * sizeof(*pcm) || (written & 1)) {
+        audio_dropped += buffered_samples;
+        audio_failure("pcm-write", written);
+        return 0;
+    }
+    return (unsigned)written / sizeof(*pcm);
+}
+
+static void drain_audio(void) {
+    if (!audio || !audio_fifo.count) return;
+    unsigned limit = pcm_write_limit();
     for(unsigned attempt=0;attempt<4 && audio_fifo.count;++attempt) {
         unsigned samples;
         int16_t *pcm = emu_audio_fifo_peek(&audio_fifo, limit, &samples);
-        int r = pxa_audio_write_pcm(audio, (uint8_t *) pcm, samples * 2);
-        if (r == PXA_STATUS_WOULD_BLOCK || r == 0) break;
-        if (r < 0 || (unsigned) r > samples * 2 || (r & 1)) {
-            audio_dropped += audio_fifo.count;
-            emu_audio_fifo_clear(&audio_fifo);
-            audio_failure("pcm-write", r);
-            break;
-        }
-        emu_audio_fifo_consume(&audio_fifo, r / 2);
+        unsigned written = write_audio(pcm, samples, audio_fifo.count);
+        if (!written) break;
+        emu_audio_fifo_consume(&audio_fifo, written);
     }
 }
 
-static void enqueue_audio(const int16_t *pcm, unsigned samples) {
-    if (!audio) return;
+static void enqueue_audio(int16_t *pcm, unsigned samples) {
+    if (!audio || !samples) return;
+    /* Send the current conversion directly if nothing is queued. Keep only
+     * the unwritten tail after a short write or when the Host is busy. */
+    if (!audio_fifo.count && samples <= pcm_write_limit()) {
+        unsigned written = write_audio(pcm, samples, samples);
+        if (audio && written < samples)
+            audio_dropped += emu_audio_fifo_push(&audio_fifo, pcm + written, samples - written);
+        return;
+    }
     if(samples>EMU_AUDIO_FIFO_SAMPLES-audio_fifo.count)drain_audio();
     if(!audio)return;
     audio_dropped += emu_audio_fifo_push(&audio_fifo, pcm, samples);
@@ -793,8 +813,8 @@ static void enqueue_audio(const int16_t *pcm, unsigned samples) {
 static __attribute__((noinline)) void io_tick(void) {
     drain_audio();
     if(pending_buffer>=0)present((unsigned)pending_buffer);
-    uint64_t started = micros();
     if (file && (rom_data || rom_paged) && mode == LOADING && !reading_save && rom_used < rom_size) {
+        uint64_t started = micros();
         size_t capacity = rom_paged ? pxa_rom_capacity(&rom_file) : PXA_ROM_LEGACY_READ_BYTES;
         for (unsigned k = 0; k < 8 && micros() - started < 4000; ++k) {
             size_t left = rom_size - rom_used;
@@ -892,18 +912,16 @@ static __attribute__((noinline)) void tick(uint64_t now) {
         return;
     }
     if(render_pending){flush_rendered_frame();return;}
-    now = micros();
-    emu_schedule_tick(&schedule, now);
-    uint64_t started = micros();
+    const uint64_t started = micros();
+    emu_schedule_tick(&schedule, started);
+    uint64_t frame_started = started;
     while (emu_schedule_due(&schedule)) {
-        uint64_t frame_started = micros();
         emu_pacer_tick(&pacer,frame_started,emu_core_rate(),display_divisor);
         int draw_due=emu_pacer_due(&pacer,frame_started);
         /* The drawn frame includes PPU work. Let the pacer measure skipped
          * frames separately before deciding that simulation is too slow. */
         /* Render to the core's native buffer while the prior LCD DMA runs.
          * Dynamic hires/overscan geometry is resolved before Surface painting. */
-        int index=-1,direct=0;
         uint16_t p=pad[0];
         for(unsigned i=0;i<16;++i)p|=touches[i];
         if((p&(EMU_PAD_LEFT|EMU_PAD_RIGHT))==(EMU_PAD_LEFT|EMU_PAD_RIGHT))p&=~EMU_PAD_LEFT;
@@ -912,16 +930,18 @@ static __attribute__((noinline)) void tick(uint64_t now) {
         emu_core_set_indexed_output(raster_context!=0);
         emu_core_frame_render(p,pad[1],draw_due);
         if(emu_core_rom_cache()->error){rom_loaded=0;close_handle(&audio);emu_core_close();close_rom_source();fail("ROM read failed; check storage and reopen game");break;}
-        unsigned old_w=video_renderer.view_width,old_h=video_renderer.view_height;
-        emu_video_sync(&video_renderer);
-        if(old_w!=video_renderer.view_width || old_h!=video_renderer.view_height)clear_frames=3;
+        if(draw_due) {
+            unsigned old_w=video_renderer.view_width,old_h=video_renderer.view_height;
+            emu_video_sync(&video_renderer);
+            if(old_w!=video_renderer.view_width || old_h!=video_renderer.view_height)clear_frames=3;
+        }
         uint64_t frame_us = micros() - t;
         cpu_us += frame_us;
         core_avg_us = core_avg_us ? (core_avg_us * 7u + frame_us) / 8u : frame_us;
         ++n_frames;
         emu_schedule_step(&schedule);
-        if(draw_due && index<0)index=acquire();
-        if (index >= 0) { paint(index, direct?2:1);emu_pacer_drew(&pacer,frame_started); }
+        int index=draw_due?acquire():-1;
+        if (index >= 0) { paint(index,1);emu_pacer_drew(&pacer,frame_started); }
         else if(!draw_due)++skipped;
         if (audio) {
             EMU_PROFILE_SCOPE(EMU_PROFILE_OUTPUT);
@@ -930,12 +950,14 @@ static __attribute__((noinline)) void tick(uint64_t now) {
             unsigned produced = emu_audio_convert(&audio_state, pcm, frames, pcm_out, EMU_AUDIO_OUT_MAX/audio_channels);
             enqueue_audio(pcm_out, produced * audio_channels);
         }
+        const uint64_t finished = micros();
         if(draw_due && index<0){
-            render_pending=1;render_started=frame_started;render_cost_us=micros()-frame_started;
+            render_pending=1;render_started=frame_started;render_cost_us=finished-frame_started;
             break;
         }
-        emu_pacer_observe(&pacer,draw_due,micros()-frame_started);
-        if (micros() - started >= 24000) break;
+        emu_pacer_observe(&pacer,draw_due,finished-frame_started);
+        if (finished - started >= 24000) break;
+        frame_started = finished;
     }
     uint64_t wall_now = micros();
     tick_us += wall_now - started;
@@ -972,6 +994,7 @@ static __attribute__((noinline)) void tick(uint64_t now) {
 
 static void pause_game(void) {
     mode = PAUSED;
+    (void)pxa_window_keep_screen_on(0);
     render_pending=0;
     pause_selected = pause_top = 0;
     redraw = 1;
@@ -987,6 +1010,7 @@ static void pause_action(unsigned choice) {
         if (!menu_dismiss()) return;
         clear_frames=3;
         mode = PLAYING;
+        (void)pxa_window_keep_screen_on(1);
         emu_schedule_reset(&schedule);
     } else if (choice == 1) {
         open_library();

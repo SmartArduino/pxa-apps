@@ -5,23 +5,38 @@
 #include "cpuexec.h"
 #include "obc1.h"
 #include "../../../rom_pager.h"
+#include <string.h>
 
 extern uint8_t OpenBus;
+
+/* A mapped word fits entirely inside this block. memcpy expresses an
+ * unaligned load without a cast or a second Wasm bounds check. */
+static inline uint16_t read_linear_word(const uint8_t *address)
+{
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+   uint16_t value;
+   memcpy(&value, address, sizeof(value));
+   return value;
+#else
+   return (uint16_t)(address[0] | (address[1] << 8));
+#endif
+}
 
 uint8_t S9xGetByte(uint32_t Address)
 {
    int32_t block = (Address >> MEMMAP_SHIFT) & MEMMAP_MASK;
    uint8_t* GetAddress = Memory.Map [block];
 
-   if ((intptr_t) GetAddress != MAP_CPU || !CPU.InDMA)
-      CPU.Cycles += Memory.MapInfo[block].Speed;
-
    if (GetAddress >= (uint8_t*) MAP_LAST)
    {
+      CPU.Cycles += Memory.MapInfo[block].Speed;
       if (Memory.MapInfo[block].Type == MAP_TYPE_RAM)
          CPU.WaitAddress = CPU.PCAtOpcodeStart;
       return GetAddress[Address & 0xffff];
    }
+
+   if ((intptr_t) GetAddress != MAP_CPU || !CPU.InDMA)
+      CPU.Cycles += Memory.MapInfo[block].Speed;
 
    switch ((intptr_t) GetAddress)
    {
@@ -67,25 +82,21 @@ uint16_t S9xGetWord(uint32_t Address)
    int32_t block = (Address >> MEMMAP_SHIFT) & MEMMAP_MASK;
    uint8_t* GetAddress = Memory.Map[block];
 
-   if ((intptr_t) GetAddress != MAP_CPU || !CPU.InDMA)
-      CPU.Cycles += (Memory.MapInfo[block].Speed << 1);
-
    if (GetAddress >= (uint8_t*) MAP_LAST)
    {
+      CPU.Cycles += Memory.MapInfo[block].Speed << 1;
       if (Memory.MapInfo[block].Type == MAP_TYPE_RAM)
          CPU.WaitAddress = CPU.PCAtOpcodeStart;
-#ifdef FAST_LSB_WORD_ACCESS
-      return *(uint16_t*) (GetAddress + (Address & 0xffff));
-#else
-      return *(GetAddress + (Address & 0xffff)) | (*(GetAddress + (Address & 0xffff) + 1) << 8);
-#endif
+      return read_linear_word(GetAddress + (Address & 0xffff));
    }
+
+   if ((intptr_t) GetAddress != MAP_CPU || !CPU.InDMA)
+      CPU.Cycles += Memory.MapInfo[block].Speed << 1;
 
    switch ((intptr_t) GetAddress)
    {
-   case MAP_PAGED_ROM: {
-      const uint8_t *p=snes_rom_mapped(Address,UINT32_MAX);return p[0]|((uint16_t)p[1]<<8);
-   }
+   case MAP_PAGED_ROM:
+      return read_linear_word(snes_rom_mapped(Address, UINT32_MAX));
    case MAP_PPU:
       return S9xGetPPU(Address & 0xffff) | (S9xGetPPU((Address + 1) & 0xffff) << 8);
    case MAP_CPU:
@@ -129,15 +140,16 @@ void S9xSetByte(uint8_t Byte, uint32_t Address)
 
    CPU.WaitAddress = NULL;
 
-   if ((intptr_t) SetAddress != MAP_CPU || !CPU.InDMA)
-      CPU.Cycles += Memory.MapInfo[block].Speed;
-
    if (SetAddress >= (uint8_t*) MAP_LAST)
    {
+      CPU.Cycles += Memory.MapInfo[block].Speed;
       SetAddress += Address & 0xffff;
       *SetAddress = Byte;
       return;
    }
+
+   if ((intptr_t) SetAddress != MAP_CPU || !CPU.InDMA)
+      CPU.Cycles += Memory.MapInfo[block].Speed;
 
    switch ((intptr_t) SetAddress)
    {
@@ -199,20 +211,21 @@ void S9xSetWord(uint16_t Word, uint32_t Address)
    if (Memory.MapInfo[block].Type == MAP_TYPE_ROM)
       SetAddress = (uint8_t*) MAP_NONE;
 
-   if ((intptr_t) SetAddress != MAP_CPU || !CPU.InDMA)
-      CPU.Cycles += Memory.MapInfo[block].Speed << 1;
-
    if (SetAddress >= (uint8_t*) MAP_LAST)
    {
+      CPU.Cycles += Memory.MapInfo[block].Speed << 1;
       SetAddress += Address & 0xffff;
-#ifdef FAST_LSB_WORD_ACCESS
-      *(uint16_t*)SetAddress = Word;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+      memcpy(SetAddress, &Word, sizeof(Word));
 #else
       *SetAddress = (uint8_t) Word;
       *(SetAddress + 1) = Word >> 8;
 #endif
       return;
    }
+
+   if ((intptr_t) SetAddress != MAP_CPU || !CPU.InDMA)
+      CPU.Cycles += Memory.MapInfo[block].Speed << 1;
 
    switch ((intptr_t) SetAddress)
    {

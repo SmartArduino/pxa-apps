@@ -39,6 +39,7 @@ def measure(client, output, seconds=22, motion=True, expected_crc=None, app_id="
     report["app_id"] = app_id
     report["expected_rom_crc"] = expected_crc
     report["input"] = {"buttons":buttons,"motion":motion if buttons is None else False}
+    drive_controller = motion or buttons is not None
     prefix={"pxa-game-boy":"GB","pxa-nes":"NES"}.get(app_id,"EMU")
     rom_counters={}
     seen = set()
@@ -95,11 +96,22 @@ def measure(client, output, seconds=22, motion=True, expected_crc=None, app_id="
         client.log_callback = lambda frame: record(frame.payload)
         client.raw_callback = lambda data: record(data.decode("utf-8", "replace"))
         try:
-            report["packages"] = [f.payload for f in client.request("PACKAGES") if f.kind == "PKG"]
+            for attempt in range(3):
+                try:
+                    report["packages"] = [f.payload for f in client.request("PACKAGES") if f.kind == "PKG"]
+                    break
+                except pxadb.PxaDbError as error:
+                    if attempt == 2 or "invalid PXADB response frame" not in str(error):
+                        raise
+                    client.pump_logs()
+                    time.sleep(.15)
             if not any(f":{app_id}\t" in p and "active=1" in p for p in report["packages"]):
                 raise RuntimeError("Start an emulator and load a ROM before measuring")
             client.subscribe_logs()
-            for f in client.request("INPUT CONTROLLER 0 1 "+str(buttons if buttons is not None else 8 if motion else 0)):
+            input_command = "INPUT SYNC"
+            if drive_controller:
+                input_command = f"INPUT CONTROLLER 0 1 {buttons if buttons is not None else 8}"
+            for f in client.request(input_command):
                 props = pxadb.info_properties(f.payload)
                 if props.get("status") == "rejected":
                     raise RuntimeError("Controller injection rejected; release physical input before measuring")
@@ -112,6 +124,7 @@ def measure(client, output, seconds=22, motion=True, expected_crc=None, app_id="
             collect = True
             began = time.monotonic()
             next_input = 0
+            next_ping = 3
             next_display = display_window_seconds
             def finish_display_window():
                 report["display_stop"] = [f.payload for f in client.request("PERF STOP")]
@@ -127,10 +140,13 @@ def measure(client, output, seconds=22, motion=True, expected_crc=None, app_id="
             while time.monotonic()-began < seconds:
                 client.pump_logs()
                 elapsed = time.monotonic()-began
-                if elapsed >= next_input:
-                    bits = buttons if buttons is not None else (8 | (16 if elapsed % 1.05 < .22 else 0)) if motion else 0
+                if drive_controller and elapsed >= next_input:
+                    bits = buttons if buttons is not None else 8 | (16 if elapsed % 1.05 < .22 else 0)
                     client._write_command(client._next_sequence(), f"INPUT CONTROLLER 0 1 {bits}")
                     next_input = elapsed+.12
+                if not drive_controller and elapsed >= next_ping:
+                    client.request("PING")
+                    next_ping = elapsed+3
                 if display_window_seconds and "display_start" in report and elapsed >= next_display:
                     finish_display_window()
                     client.request("PERF START display")
@@ -145,7 +161,8 @@ def measure(client, output, seconds=22, motion=True, expected_crc=None, app_id="
             report["memory"] = [f.payload for f in client.request("MEMORY")]
         finally:
             try:
-                client.request("INPUT CANCEL", timeout=5)
+                if drive_controller:
+                    client.request("INPUT CANCEL", timeout=5)
                 client.unsubscribe_logs(timeout=10)
             finally:
                 client.log_callback, client.raw_callback = previous
@@ -161,7 +178,9 @@ def measure(client, output, seconds=22, motion=True, expected_crc=None, app_id="
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--buttons", type=lambda s:int(s,0), help="Optional constant controller mask, 0..4095; default moves Right and pulses A")
+    inputs = p.add_mutually_exclusive_group()
+    inputs.add_argument("--buttons", type=lambda s:int(s,0), help="Optional constant controller mask, 0..4095; default moves Right and pulses A")
+    inputs.add_argument("--no-input", action="store_true", help="Record the current game without injecting a controller")
     p.add_argument("--app-id", required=True)
     p.add_argument("--target-hz", type=float, help="Optional override for older builds without rate metadata")
     p.add_argument("--minimum-display-fps", type=float, help="Require game submissions in every complete window and LCD completions strictly above this FPS; independent of full-speed emulation")
@@ -181,7 +200,7 @@ def main():
     os.environ["PXADB_BAUD"] = str(args.baud)
     with pxadb.PxaDbClient(args.port, 15) as client:
         assert pxadb.info_properties(client.hello()).get("serial") == args.serial
-        report = measure(client, args.output, args.seconds,expected_crc=args.rom_crc,app_id=args.app_id,target_hz=args.target_hz,buttons=args.buttons,display_window_seconds=args.display_window_seconds)
+        report = measure(client, args.output, args.seconds,motion=not args.no_input,expected_crc=args.rom_crc,app_id=args.app_id,target_hz=args.target_hz,buttons=args.buttons,display_window_seconds=args.display_window_seconds)
     summary={"sustained": report["sustained"], "display_fps": report.get("display_fps"), "audio_enabled": report["audio_enabled"]}
     if args.minimum_display_fps is not None:
         summary["display_target_met"]=display_target_met(report,args.minimum_display_fps)

@@ -17,14 +17,7 @@ void emu_core_defaults(void){
         .aspect_num=4,.aspect_den=3,.rate_num=60,.rate_den=1,.audio_rate=32000};
 }
 uint32_t emu_port_crc32(uint32_t seed,const void *data,size_t size){
-    static uint32_t table[256];
-    if(!data || !size)return seed;
-    if(!table[1])for(unsigned i=0;i<256;++i){
-        uint32_t v=i;for(unsigned j=0;j<8;++j)v=(v>>1)^((0u-(v&1))&0xedb88320u);table[i]=v;
-    }
-    uint32_t crc=~seed;const uint8_t *p=data;
-    for(size_t i=0;i<size;++i)crc=(crc>>8)^table[(crc^p[i])&255];
-    return ~crc;
+    return rom_crc32(seed,data,size);
 }
 void emu_core_frame_to(uint16_t p1,uint16_t p2,uint16_t *target,size_t stride){
     if(!target)return;

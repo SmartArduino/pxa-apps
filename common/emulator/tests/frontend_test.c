@@ -4,12 +4,49 @@
 static unsigned control_calls;
 int32_t pxa_call(uint32_t route,uint64_t token,const uint8_t *data,uint32_t size){(void)route;(void)token;(void)data;(void)size;++control_calls;return 0;}
 static unsigned surface_ready,surface_presented;
+static const uint64_t audio_session = UINT64_C(1) << 32;
+static int32_t audio_result;
+static unsigned audio_writes, audio_bytes;
+static const uint8_t *audio_data;
 int32_t pxa_io(uint64_t handle,uint32_t operation,uint8_t *data,uint32_t size){
+ if(handle==audio_session && operation==PXA_AUDIO_IO_WRITE){
+  ++audio_writes;audio_bytes=size;audio_data=data;return audio_result;
+ }
  if(handle==123 && surface_ready){
   if(operation==PXA_SURFACE_IO_ACQUIRE){assert(size==4);data[0]=0;return 4;}
   if(operation==PXA_SURFACE_IO_PRESENT){assert(size==16);++surface_presented;return 16;}
  }
  return PXA_STATUS_WOULD_BLOCK;
+}
+static void test_audio_fast_write(void) {
+ int16_t pcm[] = {10,20,30,40};
+ audio=audio_session;audio_rate=16000;audio_channels=1;
+ audio_result=sizeof(pcm);
+ enqueue_audio(pcm,4);
+ assert(audio_writes==1 && audio_data==(const uint8_t *)pcm && audio_bytes==sizeof(pcm));
+ assert(audio_fifo.count==0);
+
+ audio_result=2*sizeof(*pcm);
+ enqueue_audio(pcm,4);
+ assert(audio_writes==2 && audio_fifo.count==2);
+ unsigned count;
+ const int16_t *tail=emu_audio_fifo_peek(&audio_fifo,4,&count);
+ assert(count==2 && tail[0]==30 && tail[1]==40);
+ audio_result=PXA_STATUS_WOULD_BLOCK;
+ drain_audio();
+ assert(audio_writes==3 && audio_fifo.count==2);
+ audio_result=2*sizeof(*pcm);
+ drain_audio();
+ assert(audio_writes==4 && audio_fifo.count==0);
+
+ audio_result=PXA_STATUS_WOULD_BLOCK;
+ enqueue_audio(pcm,4);
+ assert(audio_writes==5 && audio_fifo.count==4);
+ audio_result=1;
+ uint64_t dropped=audio_dropped;
+ drain_audio();
+ assert(audio_writes==6 && audio_fifo.count==0 && audio==0 && audio_dropped==dropped+4);
+ audio_failed=0;
 }
 static void test_pending_render(void){
  surface=123;pending_buffer=-1;render_pending=1;render_started=1;render_cost_us=80000;
@@ -67,6 +104,7 @@ static void test_save_baseline(const char *path) {
 int main(int argc,char **argv){
  assert(argc==2);test_save_baseline(argv[1]);
  emu_controls_init(&controls,320,240);mode=PLAYING;background=0;release_input();
+ test_audio_fast_write();
  test_pending_render();
  const uint32_t host[]={PXA_CONTROLLER_UP,PXA_CONTROLLER_DOWN,PXA_CONTROLLER_LEFT,PXA_CONTROLLER_RIGHT,
   PXA_CONTROLLER_A,PXA_CONTROLLER_B,PXA_CONTROLLER_X,PXA_CONTROLLER_Y,PXA_CONTROLLER_L,PXA_CONTROLLER_R,PXA_CONTROLLER_SELECT,PXA_CONTROLLER_START};

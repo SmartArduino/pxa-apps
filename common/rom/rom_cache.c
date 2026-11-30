@@ -78,9 +78,41 @@ uint8_t *rom_cache_get(rom_cache_t *c,uint64_t at,unsigned owner){
     if(owner<c->owner_count && c->owners[owner]!=i){c->owners[owner]=i;++c->slots[i].refs;}
     return c->data+(size_t)i*c->page_size+in;
 }
-uint32_t rom_crc32(uint32_t crc,const void *data,size_t n){
-    static uint32_t table[256];
-    if(!table[1])for(unsigned i=0;i<256;++i){uint32_t v=i;for(unsigned j=0;j<8;++j)v=(v>>1)^((0u-(v&1))&UINT32_C(0xedb88320));table[i]=v;}
-    const uint8_t *p=data;crc=~crc;
-    while(n--)crc=(crc>>8)^table[(crc^*p++)&255];return ~crc;
+uint32_t rom_crc32(uint32_t crc, const void *data, size_t bytes) {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    static uint32_t table[4][256];
+#else
+    static uint32_t table[1][256];
+#endif
+    if (!data || !bytes) return crc;
+    if (!table[0][1]) {
+        for (unsigned i = 0; i < 256; ++i) {
+            uint32_t value = i;
+            for (unsigned bit = 0; bit < 8; ++bit)
+                value = (value >> 1) ^ ((0u - (value & 1)) & UINT32_C(0xedb88320));
+            table[0][i] = value;
+        }
+        for (unsigned slice = 1; slice < sizeof(table) / sizeof(table[0]); ++slice) {
+            for (unsigned i = 0; i < 256; ++i) {
+                uint32_t value = table[slice - 1][i];
+                table[slice][i] = (value >> 8) ^ table[0][value & 255];
+            }
+        }
+    }
+    const uint8_t *p = data;
+    crc = ~crc;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    /* A word per dependency chain. memcpy also handles unaligned slices. */
+    while (bytes >= sizeof(uint32_t)) {
+        uint32_t word;
+        memcpy(&word, p, sizeof(word));
+        word ^= crc;
+        crc = table[3][word & 255] ^ table[2][(word >> 8) & 255] ^
+              table[1][(word >> 16) & 255] ^ table[0][word >> 24];
+        p += sizeof(word);
+        bytes -= sizeof(word);
+    }
+#endif
+    while (bytes--) crc = (crc >> 8) ^ table[0][(crc ^ *p++) & 255];
+    return ~crc;
 }

@@ -134,6 +134,20 @@ static void S9xAPUSetByte(uint8_t byte, uint32_t Address)
 #define OP1 IAPU.PC[1]
 #define OP2 IAPU.PC[2]
 
+#ifdef PXA_SNES_EVENT_SYNC
+/* Preserve the CPU boundary containing the first SPC idle instruction.
+ * Only shutdown, SLEEP and STOP need to examine the replay state. */
+#define APU_REPLAY_IDLE() \
+   do { \
+      if (replay) { \
+         snes_apu_checkpoint = snes_apu_idle_deadline(instruction_start); \
+         replay = false; \
+      } \
+   } while (0)
+#else
+#define APU_REPLAY_IDLE() ((void)0)
+#endif
+
 #define APUShutdown() \
     if (Settings.Shutdown && (IAPU.PC == IAPU.WaitAddress1 || IAPU.PC == IAPU.WaitAddress2)) \
     { \
@@ -141,8 +155,10 @@ static void S9xAPUSetByte(uint8_t byte, uint32_t Address)
        { \
           if (!ICPU.CPUExecuting) \
              APU.Cycles = CPU.Cycles = CPU.NextEvent; \
-          else \
+          else { \
              IAPU.APUExecuting = false; \
+             APU_REPLAY_IDLE(); \
+          } \
        } \
        else if (IAPU.WaitCounter >= 2) \
           IAPU.WaitCounter = 1; \
@@ -1727,6 +1743,7 @@ void APUExecute(bool batch, const long *target)
       case 0xEF: /* SLEEP */
          APU.TimerEnabled[0] = APU.TimerEnabled[1] = APU.TimerEnabled[2] = false;
          IAPU.APUExecuting = false;
+         APU_REPLAY_IDLE();
          break;
 
       case 0xF0: /* BEQ */
@@ -1817,16 +1834,9 @@ void APUExecute(bool batch, const long *target)
          APU.TimerEnabled[0] = APU.TimerEnabled[1] = APU.TimerEnabled[2] = false;
          IAPU.APUExecuting = false;
          Settings.APUEnabled = false; /* re-enabled on next APU reset */
+         APU_REPLAY_IDLE();
          break;
       }
-#ifdef PXA_SNES_EVENT_SYNC
-      /* Preserve the final original CPU boundary after an SPC idle hint.
-       * A long catch-up must not keep running a sleeping SPC to the end. */
-      if(replay && !IAPU.APUExecuting){
-          snes_apu_checkpoint=snes_apu_idle_deadline(instruction_start);
-          replay=false;
-      }
-#endif
       /* CPU shutdown uses a live CPU.Cycles pointer, including changes made
        * by APUShutdown. Single stepping short-circuits the null target. */
    } while (batch && APU.Cycles <= *target);

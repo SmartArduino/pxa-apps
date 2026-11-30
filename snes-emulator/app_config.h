@@ -2,6 +2,7 @@
 #pragma once
 #define EMU_APP_ID "pxa-snes"
 #define EMU_SYSTEM_TAG "SNES"
+#define EMU_PACER_ADAPTIVE_RESERVE 1
 #define EMU_SAVE_TAG "snes"
 #define EMU_EXTENSIONS "sfc|smc|fig"
 #define EMU_ROM_LIMIT (8u*1024u*1024u+512u)

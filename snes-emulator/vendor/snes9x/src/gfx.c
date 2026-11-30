@@ -2683,7 +2683,41 @@ void S9xUpdateScreen(void)
       GFX.r2130 |= 2;
    }
 
-   if (!PPU.ForcedBlanking && ADD_OR_SUB_ON_ANYTHING && (GFX.r2130 & 0x30) != 0x30 && !((GFX.r2130 & 0x30) == 0x10 && IPPU.Clip[1].Count[5] == 0))
+   const bool colour_math = !PPU.ForcedBlanking && ADD_OR_SUB_ON_ANYTHING &&
+      (GFX.r2130 & 0x30) != 0x30 &&
+      !((GFX.r2130 & 0x30) == 0x10 && IPPU.Clip[1].Count[5] == 0);
+   if (colour_math && !ANYTHING_ON_SUB && !IPPU.Clip[0].Count[5] &&
+       !IPPU.Clip[1].Count[5] && IPPU.RenderedScreenWidth == 256 * x2)
+   {
+      /* Every untouched main pixel sees the same fixed depth and colour.
+       * Fill the backdrop first and omit the depth-tested combine afterwards.
+       * Tiles still use the normal colour-math path. */
+      GFX.FixedColour = BUILD_PIXEL(IPPU.XB[PPU.FixedColourRed],
+                                   IPPU.XB[PPU.FixedColourGreen],
+                                   IPPU.XB[PPU.FixedColourBlue]);
+      uint32_t backdrop = IPPU.ScreenColors[0];
+      if (SUB_OR_ADD(5))
+      {
+         if (GFX.r2131 & 0x80)
+            backdrop = COLOR_SUB(backdrop, GFX.FixedColour);
+         else if (backdrop || (GFX.r2131 & 0x40))
+            backdrop = COLOR_ADD(backdrop, GFX.FixedColour);
+         else
+            backdrop = GFX.FixedColour;
+      }
+      const uint32_t packed = backdrop | (backdrop << 16);
+      for (uint32_t y = starty; y <= endy; y++)
+      {
+         memset(GFX.ZBuffer + y * GFX.ZPitch, 0, IPPU.RenderedScreenWidth);
+         memset(GFX.SubZBuffer + y * GFX.ZPitch, 1, IPPU.RenderedScreenWidth);
+         uint32_t* pixels = (uint32_t*)(GFX.Screen + y * GFX.Pitch2);
+         for (uint32_t x = 0; x < IPPU.RenderedScreenWidth / 2; x++)
+            pixels[x] = packed;
+      }
+      GFX.DB = GFX.ZBuffer;
+      RenderScreen(GFX.Screen, false, false, MAIN_SCREEN_DEPTH);
+   }
+   else if (colour_math)
    {
       ClipData* pClip;
 

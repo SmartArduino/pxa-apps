@@ -10,6 +10,29 @@ static int read_source(void *ctx,uint64_t offset,void *out,size_t bytes){
     for(size_t i=0;i<bytes;++i)((uint8_t*)out)[i]=byte_at(offset+i);
     return 0;
 }
+static uint32_t crc_reference(uint32_t seed,const uint8_t *data,size_t bytes){
+    uint32_t crc=~seed;
+    while(bytes--){
+        crc^=*data++;
+        for(unsigned bit=0;bit<8;++bit)
+            crc=(crc>>1)^((0u-(crc&1))&UINT32_C(0xedb88320));
+    }
+    return ~crc;
+}
+static void test_crc_slices(void){
+    uint8_t bytes[259];
+    for(size_t i=0;i<sizeof(bytes);++i)bytes[i]=byte_at(i*47u);
+    for(unsigned offset=0;offset<4;++offset){
+        for(size_t length=0;length<256;++length){
+            uint32_t seed=(uint32_t)length*UINT32_C(0x9e3779b9);
+            uint32_t expected=crc_reference(seed,bytes+offset,length);
+            assert(rom_crc32(seed,bytes+offset,length)==expected);
+            size_t first=length/3;
+            uint32_t partial=rom_crc32(seed,bytes+offset,first);
+            assert(rom_crc32(partial,bytes+offset+first,length-first)==expected);
+        }
+    }
+}
 int main(void){
     source_t reader={0};rom_source_t source={&reader,read_source,64u*1024u*1024u+17u,0};
     rom_cache_t c={0};assert(!rom_cache_init(&c,&source,3000,65536,8));
@@ -36,5 +59,6 @@ int main(void){
     source.size=4096;reader.fail=0;assert(rom_cache_init(&c,&source,4096,SIZE_MAX,1));assert(c.count==1);
     rom_cache_close(&c);
     assert(rom_crc32(rom_crc32(0,"1234",4),"56789",5)==UINT32_C(0xcbf43926));
+    test_crc_slices();
     puts("64 MiB source / 24 KiB cache: aliases, pin exhaustion, eviction, partial page, I/O failure, bounds and CRC passed");
 }
