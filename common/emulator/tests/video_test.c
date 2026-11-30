@@ -66,7 +66,7 @@ int main(void){
   emu_video_renderer_t r;emu_controls_t *c=malloc(sizeof(*c));assert(out[0]&&out[1]&&reference&&c);
   emu_video_init(&r,w,h,(emu_display_rect_t){3,4,w-6,h-8});emu_video_set_stride(&r,stride);
   assert(!r.previous[0]&&!r.previous[1]&&!r.previous_pixels);
-  emu_controls_init(c,w,h);c->stride=stride;
+  emu_controls_init(c,w,h,(emu_display_rect_t){0,0,w,h});c->stride=stride;
   for(unsigned mode=0;mode<sizeof(sources)/sizeof(*sources);++mode){
    unsigned sw=sources[mode][0],sh=sources[mode][1],ss=sw+11;
    emu_core_info.width=sw;emu_core_info.height=sh;emu_core_info.stride=ss;

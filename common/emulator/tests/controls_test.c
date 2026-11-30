@@ -18,9 +18,7 @@ int main(void) {
     emu_controls_t *c=malloc(sizeof(*c));assert(c);
     for(unsigned n=0;n<sizeof(sizes)/sizeof(*sizes);++n) {
         unsigned w=sizes[n][0],h=sizes[n][1],stride=w+7;
-        emu_controls_init(c,w,h);c->stride=stride;
-        c->safe=(emu_display_rect_t){8,4,w-16,h-8};
-        emu_controls_set_labels(c,"SELECT","START","MENU");
+        emu_controls_init(c,w,h,(emu_display_rect_t){8,4,w-16,h-8});c->stride=stride;
         assert(c->mask_used && c->mask_used<=EMU_CONTROLS_MASK_BYTES);
         emu_touch_rect_t expected[EMU_TOUCH_COUNT];
         emu_touch_layout(expected,c->safe.width,c->safe.height,EMU_CONTROLLER_STYLE,c->safe.x,c->safe.y);
@@ -68,9 +66,20 @@ int main(void) {
             unsigned style=i*3+part,color=part==1?c->buttons[i].tint:0xffff;
             for(unsigned v=0;v<65536;++v)assert(emu_controls_blend_rgb565(c->blend[style],v)==blend(v,color,a));
         }
-        c->controller_hidden=1;assert(!emu_controls_hit(c,w/2,h/2));
+        emu_display_rect_t area=c->safe;
+        unsigned alpha=c->alpha;
+        assert(c->cached_alpha==alpha);
+        emu_controls_set_area(c,area);
+        assert(c->cached_alpha==alpha);
+        c->controller_hidden=1;
+        ++area.x;
+        int button_x=c->buttons[0].x;
+        emu_controls_set_area(c,area);
+        assert(c->buttons[0].x==button_x+1);
+        assert(c->cached_alpha!=alpha && c->alpha==alpha && c->stride==stride);
+        assert(c->controller_hidden && !emu_controls_hit(c,w/2,h/2));
         free(a);free(b);
     }
     free(c);
-    puts("PASS: nine resolutions, all configured buttons, RGB565 blends and repeated-frame bar restoration");
+    puts("PASS: nine resolutions, safe area changes, RGB565 blends and repeated-frame bar restoration");
 }

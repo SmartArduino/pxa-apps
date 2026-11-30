@@ -37,8 +37,11 @@ static size_t encode_mask_row(uint8_t *out,size_t capacity,const uint8_t *row,un
     return count;
 }
 
-void emu_controls_set_labels(emu_controls_t *c,const char *select_label,const char *start_label,const char *menu_label) {
-    if(!c->safe.width || !c->safe.height)c->safe=(emu_display_rect_t){0,0,c->width,c->height};
+void emu_controls_set_area(emu_controls_t *c,emu_display_rect_t safe) {
+    if(!safe.width || !safe.height)safe=(emu_display_rect_t){0,0,c->width,c->height};
+    if(c->mask_used && c->safe.x==safe.x && c->safe.y==safe.y &&
+       c->safe.width==safe.width && c->safe.height==safe.height)return;
+    c->safe=safe;
     emu_touch_rect_t rects[EMU_TOUCH_COUNT];
     unsigned q=emu_touch_layout(rects,c->safe.width,c->safe.height,EMU_CONTROLLER_STYLE,c->safe.x,c->safe.y);
     unsigned scale=(q+32768)>>16;if(!scale)scale=1;
@@ -47,9 +50,9 @@ void emu_controls_set_labels(emu_controls_t *c,const char *select_label,const ch
         {0,0,0,0,EMU_PAD_RIGHT,0,">",0},
         {0,0,0,0,EMU_PAD_UP,0,"^",0},
         {0,0,0,0,EMU_PAD_DOWN,0,"v",0},
-        {0,0,0,0,EMU_PAD_SELECT,0,select_label,0},
-        {0,0,0,0,EMU_PAD_START,0,start_label,0},
-        {0,0,0,0,0,0,menu_label,0},
+        {0,0,0,0,EMU_PAD_SELECT,0,"SELECT",0},
+        {0,0,0,0,EMU_PAD_START,0,"START",0},
+        {0,0,0,0,0,0,"MENU",0},
         {0,0,0,0,EMU_PAD_B,0x6808,"B",0},
         {0,0,0,0,EMU_PAD_A,0x980b,"A",0},
         {0,0,0,0,EMU_PAD_X,0x180b,"X",0},
@@ -105,10 +108,10 @@ void emu_controls_set_labels(emu_controls_t *c,const char *select_label,const ch
         }
     }
 }
-void emu_controls_init(emu_controls_t *c,unsigned width,unsigned height) {
-    memset(c,0,sizeof(*c));c->width=width;c->height=height;c->stride=width;c->alpha=3;
-    c->safe=(emu_display_rect_t){0,0,width,height};
-    emu_controls_set_labels(c,"SELECT","START","MENU");
+void emu_controls_init(emu_controls_t *c,unsigned width,unsigned height,emu_display_rect_t safe) {
+    c->width=width;c->height=height;c->stride=width;c->alpha=3;
+    c->controller_hidden=0;c->cached_pressed=0;c->mask_used=0;
+    emu_controls_set_area(c,safe);
 }
 unsigned emu_controls_cycle(emu_controls_t *c) {
     c->alpha=c->alpha==3?2:(c->alpha==2?5:(c->alpha==5?0:3));return c->alpha;

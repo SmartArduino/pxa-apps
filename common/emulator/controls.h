@@ -33,8 +33,8 @@ static inline uint16_t emu_controls_blend_rgb565(emu_control_blend_t blend,uint1
     uint32_t packed=(emu_controls_pack_rgb565(background)*blend.inverse_alpha+blend.bias)>>3;
     return (uint16_t)((packed&0xf81fu)|((packed>>16)&0x07e0u));
 }
-void emu_controls_init(emu_controls_t *c,unsigned width,unsigned height);
-void emu_controls_set_labels(emu_controls_t *c,const char *select_label,const char *start_label,const char *menu_label);
+void emu_controls_init(emu_controls_t *c,unsigned width,unsigned height,emu_display_rect_t safe);
+void emu_controls_set_area(emu_controls_t *c,emu_display_rect_t safe);
 unsigned emu_controls_cycle(emu_controls_t *c);
 int emu_controls_visible(const emu_controls_t *c);
 int emu_controls_use_controller(const emu_controls_t *c);

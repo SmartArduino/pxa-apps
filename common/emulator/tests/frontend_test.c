@@ -116,7 +116,7 @@ static void test_save_baseline(const char *path) {
 #include "display_resize_contract.h"
 int main(int argc,char **argv){
  assert(argc==2);test_save_baseline(argv[1]);
- emu_controls_init(&controls,320,240);mode=PLAYING;background=0;release_input();
+ emu_controls_init(&controls,320,240,(emu_display_rect_t){0,0,320,240});mode=PLAYING;background=0;release_input();
  test_audio_fast_write();
  test_display_buffer_registration();
  test_pending_render();

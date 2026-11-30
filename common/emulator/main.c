@@ -1221,8 +1221,6 @@ static void pointer(const pxa_ui_pointer_data_t *p) {
 }
 
 static void update_locale(void) {
-    /* Match the NES game overlay. System i18n/fonts remain on cold menus. */
-    emu_controls_set_labels(&controls,"SELECT","START","MENU");clear_frames=3;
     redraw = 1;
     emu_port_log("EMU LOCALE %s", i18n.locale);
 }
@@ -1232,7 +1230,7 @@ static void frontend_reset_video(void) {
     unsigned fit=video_renderer.fit;
     pending_buffer=-1;render_pending=0;surface_stride=0;clear_frames=3;
     emu_video_deinit(&video_renderer);
-    emu_controls_init(&controls,width,height);controls.safe=menu_area;
+    emu_controls_init(&controls,width,height,menu_area);
     controls.controller_hidden=hidden;
     emu_video_init_display(&video_renderer,width,height,menu_area,display_corner_radii,fit);
 }
@@ -1264,8 +1262,7 @@ int32_t pxa_app_start(const uint8_t *config, uint32_t size) {
         !pxa_ui_set_rgba(&tx, 1, PXA_UI_PROPERTY_BACKGROUND, 0) ||
         !pxa_ui_set_event_mask(&tx, 1, PXA_UI_EVENT_MASK_POINTER | PXA_UI_EVENT_MASK_CONTROLLER_STATE) ||
         !pxa_ui_transaction_commit(&tx)) return PXA_STATUS_INTERNAL;
-    emu_controls_init(&controls, width, height);
-    controls.safe = menu_area;
+    emu_controls_init(&controls,width,height,menu_area);
     update_locale();
     emu_video_init_display(&video_renderer,width,height,menu_area,display_corner_radii,1);
 #if EMU_HAS_INDEXED_VIDEO
@@ -1363,7 +1360,7 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
         if (!system_menu_supported && register_display_buffers())
             return PXA_STATUS_INTERNAL;
         release_input();
-        controls.safe = menu_area;
+        emu_controls_set_area(&controls,menu_area);
         update_locale();
         unsigned fit=video_renderer.fit;
         emu_video_deinit(&video_renderer);
