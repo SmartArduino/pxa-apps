@@ -58,15 +58,17 @@ static void reset(void) {
 static void touch_controls(void) {
     reset();mode=PLAYING;release_input();surface=0;
     pxa_ui_pointer_data_t p={0};p.phase=PXA_POINTER_DOWN;p.x=160;p.y=90;
-    pointer(&p);assert(mode==PLAYING && !touches[0]);
+    pointer(&p);assert(mode==PLAYING && !game_input.touches[0]);
     gb_control_button_t *r=&controls.buttons[GB_CONTROL_RIGHT],*a=&controls.buttons[GB_CONTROL_A];
     p.x=r->x+r->w/2;p.y=r->y+r->h/2;pointer(&p);
-    assert(touches[0]==GB_PAD_RIGHT);
+    assert(game_input.touches[0]==GB_PAD_RIGHT);
     p.pointer_id=1;p.x=a->x+a->w/2;p.y=a->y+a->h/2;pointer(&p);
-    assert(touches[0]==GB_PAD_RIGHT && touches[1]==GB_PAD_A);
+    assert(game_input.touches[0]==GB_PAD_RIGHT && game_input.touches[1]==GB_PAD_A);
     p.pointer_id=0;p.phase=PXA_POINTER_UP;pointer(&p);
-    assert(!touches[0] && touches[1]==GB_PAD_A);
-    p.pointer_id=1;pointer(&p);assert(!touches[1]);
+    assert(!game_input.touches[0] && game_input.touches[1]==GB_PAD_A);
+    p.pointer_id=1;pointer(&p);assert(!game_input.touches[1]);
+    assert(emu_frame_consume(&game_input).player1 == (GB_PAD_RIGHT | GB_PAD_A));
+    assert(!emu_frame_consume(&game_input).player1);
     controls.controller_hidden=1;p.phase=PXA_POINTER_DOWN;p.x=160;p.y=90;
     pointer(&p);assert(mode==PLAYING && !controls.controller_hidden);
     gb_control_button_t *m=&controls.buttons[GB_CONTROL_MENU];
@@ -158,7 +160,7 @@ int main(int argc,char **argv) {
     controller(0,1);controller(PXA_CONTROLLER_RIGHT,1);assert(menu_focus==MENU_FOCUS_IMPORT);
     controller(0,1);controller(PXA_CONTROLLER_RIGHT,1);assert(menu_focus==MENU_FOCUS_EXIT);
     controller(0,1);controller(PXA_CONTROLLER_A,1);assert(exit_requested==1);
-    assert(!pad[0]);exit_tick();assert(exit_requested==2);
+    assert(!game_input.pad[0]);exit_tick();assert(exit_requested==2);
     controller(0,0);assert(!controls.controller_hidden);
     reset();count=20;selected=0;
     controller(PXA_CONTROLLER_DOWN,1);assert(selected==1 && menu_repeat_at);

@@ -1,5 +1,6 @@
 /* GB/GBC frontend. GPL-2.0-or-later; gnuboy remains GPL-2.0-or-later. */
 #include "core.h"
+#include "../common/emulator/frame_input.h"
 #include "audio.h"
 #include "audio_fifo.h"
 #include "gb_profile.h"
@@ -88,7 +89,7 @@ static unsigned rom_paged;
 static uint32_t rom_stream_crc;
 static uint32_t saved_crc, pending_save_crc;
 static unsigned save_baseline_valid;
-static uint8_t pad[2], touches[16];
+static emu_frame_input_t game_input;
 static uint8_t controller_previous[2], controller_connected[2];
 static uint32_t controller_raw_previous[2];
 static unsigned pause_selected, pause_top, exit_requested;
@@ -132,8 +133,7 @@ static void close_handle(uint64_t *h) {
 }
 
 static void release_input(void) {
-    memset(pad, 0, sizeof(pad));
-    memset(touches, 0, sizeof(touches));
+    memset(&game_input, 0, sizeof(game_input));
 }
 
 /* Surface pixels and the Host Canvas share the screen. Hide the last game
@@ -384,7 +384,7 @@ static void paint(unsigned i, int game) {
     uint16_t *out = frames + (size_t) i * frame_pixels;
     if (game) {
         uint64_t began = micros();
-        unsigned pressed=pad[0]|pad[1];for(unsigned n=0;n<16;++n)pressed|=touches[n];
+        const unsigned pressed = game_input.pad[0] | game_input.pad[1] | emu_frame_touch_held(&game_input);
         unsigned signature=pressed|(controls.alpha<<16)|(controls.controller_hidden<<24);
         unsigned changed=control_signature[i]^signature;
         unsigned force=(clear_frames&(1u<<i)) || (changed&0xffff0000u);
@@ -788,8 +788,8 @@ static __attribute__((noinline)) void tick(uint64_t now) {
          * already has an internal PPU target, so acquire after emulation. */
         int native_view=video_renderer.view_width==GB_VIDEO_WIDTH && video_renderer.view_height==GB_VIDEO_HEIGHT;
         int index=draw_due && native_view?acquire():-1;
-        uint8_t p = pad[0] | pad[1];
-        for (unsigned i = 0; i < 16; ++i) p |= touches[i];
+        const emu_frame_controls_t sampled = emu_frame_consume(&game_input);
+        uint8_t p = (uint8_t)(sampled.player1 | sampled.player2);
         /* The hardware cannot report opposing directions at once. */
         if ((p & (GB_PAD_LEFT | GB_PAD_RIGHT)) == (GB_PAD_LEFT | GB_PAD_RIGHT)) p &= ~GB_PAD_LEFT;
         if ((p & (GB_PAD_UP | GB_PAD_DOWN)) == (GB_PAD_UP | GB_PAD_DOWN)) p &= ~GB_PAD_UP;
@@ -943,8 +943,9 @@ static uint16_t map_buttons(uint32_t b) {
 }
 
 static void pointer(const pxa_ui_pointer_data_t *p) {
-    if (p->pointer_id >= 16 || background) return;
-    touches[p->pointer_id] = 0;
+    if (p->pointer_id >= EMU_TOUCH_CONTACTS || background) return;
+    if (p->phase == PXA_POINTER_UP || p->phase == PXA_POINTER_CANCEL || mode != PLAYING)
+        emu_frame_set_touch(&game_input, p->pointer_id, 0, mode == PLAYING && p->phase == PXA_POINTER_UP);
     menu_repeat_buttons=0;menu_repeat_at=0;
     if (p->phase == PXA_POINTER_CANCEL) { drag_active = 0; return; }
     /* UI pointers are dp, while the Surface extents are pixels. Undo the UI
@@ -956,10 +957,11 @@ static void pointer(const pxa_ui_pointer_data_t *p) {
         if(controls.controller_hidden && p->phase==PXA_POINTER_DOWN){controls.controller_hidden=0;clear_frames=3;}
         int bit = gb_controls_hit(&controls, x, y);
         if (bit < 0) {
+            emu_frame_set_touch(&game_input, p->pointer_id, 0, false);
             if (p->phase == PXA_POINTER_DOWN) pause_game();
             return;
         }
-        touches[p->pointer_id] = (uint8_t) bit;
+        emu_frame_set_touch(&game_input, p->pointer_id, (uint16_t)bit, false);
         return;
     }
     if (x < (int) menu_area.x || y < (int) menu_area.y ||
@@ -1135,9 +1137,9 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             controller_raw_previous[c.controller] = c.connected ? c.buttons : 0;
             controller_previous[c.controller] = b;
             controller_connected[c.controller] = c.connected;
-            if (background) { pad[c.controller] = 0; return PXA_EVENT_HANDLED; }
+            if (background) { emu_frame_clear_pad(&game_input, c.controller); return PXA_EVENT_HANDLED; }
             if(c.connected && c.buttons && !controls.controller_hidden) {
-                controls.controller_hidden=1;memset(touches,0,sizeof(touches));clear_frames=3;
+                controls.controller_hidden=1;emu_frame_clear_touch(&game_input);clear_frames=3;
             } else if(!controller_connected[0] && !controller_connected[1] && controls.controller_hidden) {
                 controls.controller_hidden=0;clear_frames=3;
             }
@@ -1153,10 +1155,11 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             }
             if(mode!=PLAYING) {
                 menu_controller_event(c.controller,pressed,c.connected?c.buttons:0);
-                pad[c.controller]=0;
+                emu_frame_clear_pad(&game_input, c.controller);
                 return PXA_EVENT_HANDLED;
             }
-            pad[c.controller] = background ? 0 : b;
+            if (c.connected) emu_frame_set_pad(&game_input, c.controller, b);
+            else emu_frame_clear_pad(&game_input, c.controller);
         }
         return PXA_EVENT_HANDLED;
     }

@@ -1,5 +1,6 @@
 /* PXA NES frontend. GPL-2.0-or-later. */
 #include "core.h"
+#include "../common/emulator/frame_input.h"
 #ifndef NES_APP_VERSION
 #define NES_APP_VERSION "development"
 #endif
@@ -75,7 +76,7 @@ static uint8_t rom_crc_header[16];
 static uint32_t rom_stream_crc;
 static uint32_t saved_crc, pending_save_crc;
 static unsigned save_baseline_valid;
-static uint8_t pad[2], touches[16];
+static emu_frame_input_t game_input;
 static uint8_t controller_previous[2],controller_connected[2];
 static uint32_t controller_raw_previous[2];
 enum { PAUSE_TOP=68, PAUSE_PITCH=30, PAUSE_CHOICES=7 };
@@ -100,7 +101,7 @@ void nes_port_log(const char *format, ...) {
 }
 static void fail(const char *s) { snprintf(message,sizeof(message),"%s",s);mode=ERROR_SCREEN;redraw=1;nes_port_log("NES ERROR %s",s); }
 static void close_handle(uint64_t *h) { if(*h)pxa_close_handle(*h);*h=0; }
-static void release_input(void) { memset(pad,0,sizeof(pad));memset(touches,0,sizeof(touches)); }
+static void release_input(void) { memset(&game_input, 0, sizeof(game_input)); }
 /* Surface pixels and Host Canvas share the screen. Hide the last game
  * frame while the Host menu is active; change this only at transitions. */
 static unsigned surface_visible;
@@ -329,7 +330,7 @@ static __attribute__((noinline)) void paint(unsigned i,int game) {
     buffer_mode[i]=game?PLAYING:mode;
     if(game) {
         uint64_t began=micros();
-        uint8_t pressed=pad[0];for(unsigned t=0;t<16;++t)pressed|=touches[t];
+        const uint8_t pressed = (uint8_t)(game_input.pad[0] | emu_frame_touch_held(&game_input));
         const uint8_t *v=nes_core_video();
         nes_video_render(&video_renderer,out,i,v,NES_VIDEO_PITCH,&controls,pressed);
         paint_pixels+=video_renderer.painted_pixels;
@@ -538,9 +539,10 @@ static __attribute__((noinline)) void tick(uint64_t now) {
         int index=draw?acquire():-1;
         if(draw && index<0){++skip_buffer;pacer.buffer_limited=1;}
         draw=index>=0;
-        uint8_t p=pad[0];for(unsigned i=0;i<16;++i)p|=touches[i];
+        const emu_frame_controls_t sampled = emu_frame_consume(&game_input);
+        uint8_t p = (uint8_t)sampled.player1;
         if((p&0x30)==0x30)p&=~0x30;if((p&0xc0)==0xc0)p&=~0xc0;
-        uint64_t t=micros();nes_core_frame(draw,p,pad[1]);
+        uint64_t t=micros();nes_core_frame(draw, p, (uint8_t)sampled.player2);
         if(nes_core_rom_cache()->error){rom_loaded=0;close_handle(&audio);fail("ROM read failed; check storage and reopen game");break;}
         uint64_t core_elapsed=micros()-t;
         cpu_us+=core_elapsed;if(draw)core_draw_us+=core_elapsed;else core_skip_us+=core_elapsed;
@@ -632,8 +634,9 @@ static uint8_t map_buttons(uint32_t b) {
         ((b&PXA_CONTROLLER_UP)?16:0)|((b&PXA_CONTROLLER_DOWN)?32:0)|((b&PXA_CONTROLLER_LEFT)?64:0)|((b&PXA_CONTROLLER_RIGHT)?128:0);
 }
 static void pointer(const pxa_ui_pointer_data_t *p) {
-    if(p->pointer_id>=16 || background)return;
-    touches[p->pointer_id]=0;
+    if(p->pointer_id>=EMU_TOUCH_CONTACTS || background)return;
+    if (p->phase == PXA_POINTER_UP || p->phase == PXA_POINTER_CANCEL || mode != PLAYING)
+        emu_frame_set_touch(&game_input, p->pointer_id, 0, mode == PLAYING && p->phase == PXA_POINTER_UP);
     if(p->phase==PXA_POINTER_CANCEL){drag_active=0;return;}
     /* UI pointers are dp, while the Surface and environment extents are pixels.
      * Undo UI density before converting panel pixels to our smaller canvas. */
@@ -646,8 +649,13 @@ static void pointer(const pxa_ui_pointer_data_t *p) {
     if(mode==PLAYING) {
         if(p->phase==PXA_POINTER_UP)return;
         int bit=nes_controls_hit(&controls,x,y);
-        if(bit<0){if(p->phase==PXA_POINTER_DOWN)pause_game();return;}
-        touches[p->pointer_id]=bit;return;
+        if (bit < 0) {
+            emu_frame_set_touch(&game_input, p->pointer_id, 0, false);
+            if (p->phase == PXA_POINTER_DOWN) pause_game();
+            return;
+        }
+        emu_frame_set_touch(&game_input, p->pointer_id, (uint16_t)bit, false);
+        return;
     }
     if(x<(int)menu_area.x || y<(int)menu_area.y ||
        x>=(int)(menu_area.x+menu_area.width) || y>=(int)(menu_area.y+menu_area.height))return;
@@ -770,9 +778,9 @@ int32_t pxa_app_on_event(const uint8_t *data,uint32_t size) {
             uint8_t b=map_buttons(buttons),previous=controller_previous[c.controller];
             uint32_t pressed=buttons&~controller_raw_previous[c.controller];controller_raw_previous[c.controller]=buttons;
             controller_previous[c.controller]=b;controller_connected[c.controller]=c.connected;
-            if(background){pad[c.controller]=0;return PXA_EVENT_HANDLED;}
+            if(background){emu_frame_clear_pad(&game_input, c.controller);return PXA_EVENT_HANDLED;}
             if(!background && c.connected && c.buttons && nes_controls_use_controller(&controls)) {
-                memset(touches,0,sizeof(touches));nes_port_log("NES CONTROLS source=controller player=%u visible=0",c.controller+1);
+                emu_frame_clear_touch(&game_input);nes_port_log("NES CONTROLS source=controller player=%u visible=0",c.controller+1);
             }
             if(!controller_connected[0] && !controller_connected[1] && nes_controls_use_touch(&controls))
                 nes_port_log("NES CONTROLS source=disconnect visible=%u",nes_controls_visible(&controls));
@@ -782,9 +790,10 @@ int32_t pxa_app_on_event(const uint8_t *data,uint32_t size) {
             if((b&12)==12 && (previous&12)!=12 && mode==PLAYING){pause_game();return PXA_EVENT_HANDLED;}
             if(mode!=PLAYING) {
                 menu_controller_event(c.controller,pressed,buttons);
-                pad[c.controller]=0;return PXA_EVENT_HANDLED;
+                emu_frame_clear_pad(&game_input, c.controller);return PXA_EVENT_HANDLED;
             }
-            pad[c.controller]=background?0:b;
+            if (c.connected) emu_frame_set_pad(&game_input, c.controller, b);
+            else emu_frame_clear_pad(&game_input, c.controller);
         }return PXA_EVENT_HANDLED;
     }
     uint8_t life;if(pxa_lifecycle_parse(&e,&life)) {

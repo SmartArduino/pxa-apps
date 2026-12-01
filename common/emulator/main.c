@@ -1,5 +1,6 @@
 /* PXA console frontend. GPL-2.0-or-later; derived from the GB/GBC frontend. */
 #include "core.h"
+#include "frame_input.h"
 #include "audio.h"
 #include "audio_fifo.h"
 #include "emu_profile.h"
@@ -116,7 +117,7 @@ static uint64_t rom_load_started;
 static uint32_t rom_stream_crc;
 static uint32_t saved_crc, pending_save_crc;
 static unsigned save_baseline_valid;
-static uint16_t pad[2], touches[16];
+static emu_frame_input_t game_input;
 static uint16_t controller_previous[2];
 static uint8_t controller_connected[2],menu_chord[2];
 static uint32_t controller_raw_previous[2];
@@ -178,8 +179,7 @@ static void close_rom_source(void) {
 static void release_input(void) {
     pause_pointer = 0;
     menu_pointer_reset();
-    memset(pad, 0, sizeof(pad));
-    memset(touches, 0, sizeof(touches));
+    memset(&game_input, 0, sizeof(game_input));
 }
 
 /* Surface pixels and the Host Canvas share the screen. Hide the last game
@@ -565,7 +565,7 @@ static void paint(unsigned i, int game) {
     uint16_t *out = frames + (size_t) i * frame_pixels;
     if (game) {
         uint64_t began = micros();
-        unsigned pressed=pad[0]|pad[1];for(unsigned n=0;n<16;++n)pressed|=touches[n];
+        const unsigned pressed = game_input.pad[0] | game_input.pad[1] | emu_frame_touch_held(&game_input);
         unsigned signature=(emu_controls_visible(&controls)?pressed:0)|(controls.alpha<<16)|(controls.controller_hidden<<24);
         unsigned changed=control_signature[i]^signature;
         unsigned force=(clear_frames&(1u<<i)) || (changed>>16);
@@ -1127,15 +1127,15 @@ static __attribute__((noinline)) void tick(uint64_t now) {
          * frames separately before deciding that simulation is too slow. */
         /* Render to the core's native buffer while the prior LCD DMA runs.
          * Dynamic hires/overscan geometry is resolved before Surface painting. */
-        uint16_t p=pad[0];
-        for(unsigned i=0;i<16;++i)p|=touches[i];
+        const emu_frame_controls_t sampled = emu_frame_consume(&game_input);
+        uint16_t p = sampled.player1;
         if((p&(EMU_PAD_LEFT|EMU_PAD_RIGHT))==(EMU_PAD_LEFT|EMU_PAD_RIGHT))p&=~EMU_PAD_LEFT;
         if((p&(EMU_PAD_UP|EMU_PAD_DOWN))==(EMU_PAD_UP|EMU_PAD_DOWN))p&=~EMU_PAD_UP;
         uint64_t t=micros();
 #if EMU_HAS_INDEXED_VIDEO
         emu_core_set_indexed_output(raster_context != 0);
 #endif
-        emu_core_frame_render(p,pad[1],draw_due);
+        emu_core_frame_render(p, sampled.player2, draw_due);
         if(emu_core_rom_cache()->error){rom_loaded=0;close_handle(&audio);emu_core_close();close_rom_source();fail("ROM read failed; check storage and reopen game");break;}
         if(draw_due) {
             unsigned old_w=video_renderer.view_width,old_h=video_renderer.view_height;
@@ -1397,9 +1397,10 @@ static uint16_t map_buttons(uint32_t b) {
 }
 
 static void pointer(const pxa_ui_pointer_data_t *p) {
-    if (p->pointer_id >= 16 || background) return;
+    if (p->pointer_id >= EMU_TOUCH_CONTACTS || background) return;
     const unsigned id = p->pointer_id + 1;
-    touches[p->pointer_id] = 0;
+    if (p->phase == PXA_POINTER_UP || p->phase == PXA_POINTER_CANCEL || mode != PLAYING)
+        emu_frame_set_touch(&game_input, p->pointer_id, 0, mode == PLAYING && p->phase == PXA_POINTER_UP);
     menu_repeat_buttons=0;menu_repeat_at=0;
     if (p->phase == PXA_POINTER_CANCEL) {
         if (pause_pointer == id) pause_pointer = 0;
@@ -1423,10 +1424,11 @@ static void pointer(const pxa_ui_pointer_data_t *p) {
         }
         if (p->phase == PXA_POINTER_UP) return;
         if (bit < 0) {
+            emu_frame_set_touch(&game_input, p->pointer_id, 0, false);
             if (p->phase == PXA_POINTER_DOWN && !pause_pointer) pause_pointer = id;
             return;
         }
-        touches[p->pointer_id] = (uint16_t)bit;
+        emu_frame_set_touch(&game_input, p->pointer_id, (uint16_t)bit, false);
         return;
     }
     /* An up outside the safe area still has to disarm its captured action. */
@@ -1609,9 +1611,9 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             controller_raw_previous[c.controller] = c.connected ? c.buttons : 0;
             controller_previous[c.controller] = b;
             controller_connected[c.controller] = c.connected;
-            if (background) { pad[c.controller] = 0; return PXA_EVENT_HANDLED; }
+            if (background) { emu_frame_clear_pad(&game_input, c.controller); return PXA_EVENT_HANDLED; }
             if(c.connected && c.buttons && !controls.controller_hidden) {
-                controls.controller_hidden=1;memset(touches,0,sizeof(touches));clear_frames=3;
+                controls.controller_hidden=1;emu_frame_clear_touch(&game_input);clear_frames=3;
             } else if(!controller_connected[0] && !controller_connected[1] && controls.controller_hidden) {
                 controls.controller_hidden=0;clear_frames=3;
             }
@@ -1619,18 +1621,19 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             unsigned chord=EMU_PAD_SELECT|EMU_PAD_START;
             if((b&chord)==chord && (mode==PLAYING || mode==PAUSED)){
                 if(!menu_chord[c.controller]){if(mode==PLAYING)pause_game();else pause_action(0);}
-                menu_chord[c.controller]=1;pad[c.controller]=0;return PXA_EVENT_HANDLED;
+                menu_chord[c.controller]=1;emu_frame_clear_pad(&game_input, c.controller);return PXA_EVENT_HANDLED;
             }
             if(menu_chord[c.controller]){
                 if(!(b&chord))menu_chord[c.controller]=0;
-                pad[c.controller]=0;return PXA_EVENT_HANDLED;
+                emu_frame_clear_pad(&game_input, c.controller);return PXA_EVENT_HANDLED;
             }
             if(mode!=PLAYING) {
                 menu_controller_event(c.controller,pressed,c.connected?c.buttons:0);
-                pad[c.controller]=0;
+                emu_frame_clear_pad(&game_input, c.controller);
                 return PXA_EVENT_HANDLED;
             }
-            pad[c.controller] = background ? 0 : b;
+            if (c.connected) emu_frame_set_pad(&game_input, c.controller, b);
+            else emu_frame_clear_pad(&game_input, c.controller);
         }
         return PXA_EVENT_HANDLED;
     }

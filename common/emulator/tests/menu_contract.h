@@ -3,7 +3,34 @@
 static void menu_test_press(unsigned player,uint32_t buttons) {
     menu_test_controller(player,buttons,1);menu_test_controller(player,0,1);
 }
+static void test_frame_input(void) {
+    emu_frame_input_t input = {0};
+    emu_frame_set_touch(&input, 15, 1, false);
+    emu_frame_set_touch(&input, 0, 2, false);
+    emu_frame_set_touch(&input, 0, 0, true);
+    emu_frame_set_touch(&input, 1, 4, false);
+    emu_frame_set_touch(&input, 1, 0, false);
+    emu_frame_set_pad(&input, 0, 8);
+    emu_frame_set_pad(&input, 0, 0);
+    emu_frame_set_pad(&input, 1, 16);
+    assert(emu_frame_touch_held(&input) == 1);
+    emu_frame_controls_t frame = emu_frame_consume(&input);
+    assert(frame.player1 == (1 | 2 | 8) && frame.player2 == 16);
+    emu_frame_set_touch(&input, 15, 0, true);
+    emu_frame_set_pad(&input, 1, 0);
+    frame = emu_frame_consume(&input);
+    assert(!frame.player1 && !frame.player2);
+    emu_frame_set_pad(&input, 1, 16);
+    emu_frame_set_pad(&input, 1, 0);
+    emu_frame_clear_pad(&input, 1);
+    emu_frame_set_touch(&input, 15, 1, false);
+    emu_frame_set_touch(&input, 15, 0, true);
+    emu_frame_clear_touch(&input);
+    frame = emu_frame_consume(&input);
+    assert(!frame.player1 && !frame.player2);
+}
 static void test_menu_contract(void) {
+    test_frame_input();
     menu_test_reset();
     mode=MENU;background=0;scan_pending=0;source=0;source_count[0]=9;source_count[1]=2;
     count=9;names=rom_names[0];selected=page=0;menu_focus=MENU_FOCUS_LIST;
@@ -52,6 +79,6 @@ static void test_menu_contract(void) {
 #endif
     menu_test_press(1,PXA_CONTROLLER_DOWN);assert(!pause_selected && !pause_top);
     menu_test_press(1,PXA_CONTROLLER_B);assert(mode==PLAYING);
-    assert(!menu_repeat_buttons && !pad[0] && !pad[1]);
+    assert(!menu_repeat_buttons && !game_input.pad[0] && !game_input.pad[1]);
     puts("PASS: both controllers navigate source tabs/list/footer/empty/pause; repeat takeover/release/disconnect");
 }
