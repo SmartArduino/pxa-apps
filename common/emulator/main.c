@@ -107,7 +107,7 @@ static uint8_t *rom_data, *save_data;
 static uint8_t *rom_cache_prefix;
 #endif
 static size_t rom_size, rom_used, save_size, save_used;
-enum { ROM_STREAM_READ_BYTES = 32 * 1024 };
+enum { ROM_STREAM_READ_BYTES = 32 * 1024, ROM_STREAM_MAX_CALLS = 32, ROM_STREAM_SLICE_US = 4000 };
 static unsigned rom_stream_capacity, rom_stream_calls;
 static uint32_t rom_load_generation;
 static pxa_rom_file_t rom_file;
@@ -1034,7 +1034,7 @@ static __attribute__((noinline)) void io_tick(void) {
     if (file && (rom_data || rom_paged) && mode == LOADING && !reading_save && rom_used < rom_size) {
         uint64_t started = micros();
         const size_t scratch_capacity = pxa_rom_capacity(&rom_file);
-        for (unsigned k = 0; k < 8 && micros() - started < 4000; ++k) {
+        for (unsigned k = 0; k < ROM_STREAM_MAX_CALLS && micros() - started < ROM_STREAM_SLICE_US; ++k) {
             size_t left = rom_size - rom_used;
             size_t capacity = rom_stream_capacity;
             uint8_t *out;
