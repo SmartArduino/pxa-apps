@@ -21,6 +21,6 @@ mkdir -p "$artifact_dir"
   -I"$workspace_root/extensions/peripherals/sdk/include" \
   -I"$workspace_root/extensions/peripherals/include" \
   -I"$apps_root/xiaozhi/vendor/opus/include" \
-  "$source_dir/gallery_delete_test.cpp" "$sdk_root/sdk/guest-cpp/src/runtime.cpp" \
+  "$source_dir/gallery_delete_test.cpp" "$sdk_root/sdk/guest-cpp/src/runtime.cpp" "$sdk_root/sdk/guest-cpp/src/surface.cpp" \
   -o "$artifact_dir/gallery_delete_test"
 "$artifact_dir/gallery_delete_test" "$jpeg_fixture" "$mkv_fixture"

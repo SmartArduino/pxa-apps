@@ -354,7 +354,7 @@ void background_during_photo_decode_drops_late_asset() {
 void large_photo_skips_decode_but_remains_exactly_deletable() {
     reset();
     constexpr auto limit=512u*1024u;
-    static_assert(CameraApp::viewing_jpeg_limit==limit);
+    static_assert(CameraApp::legacy_viewing_jpeg_limit==limit);
     files.at("album/photo-000005.jpg").resize(limit+1,std::byte{0x5a});
     const auto before=files;
     event_phase();camera().load_album(5,"photo-000005.jpg");

@@ -90,6 +90,28 @@ int main() {
     assert(mkv_block(block,512,2539).size==2000 && mkv_block(block,512,2539).ms==60000);
     assert(!mkv_block(block,512,2538).size);
     auto bad_block=block;bad_block[23]=std::byte{0x83};assert(!mkv_block(bad_block,512,2539).size);
+    // Mixed Annex B prefix sizes and in-band SPS/PPS from hardware IDR.
+    constexpr std::array<uint8_t,27> annex{
+        0,0,0,1,0x67,0x42,0,0x1f,0xe1,
+        0,0,1,0x68,0xce,0x06,
+        0,0,0,1,0x65,0x12,0x34,
+        0,0,1,0x06,0xf0
+    };
+    std::array<std::byte,64> access_unit{};
+    std::memcpy(access_unit.data(),annex.data(),annex.size());
+    Video avc_video=video;
+    bool key=false;
+    const auto avc_bytes=avc_sample(access_unit,annex.size(),avc_video.avc,key);
+    assert(key && avc_bytes==annex.size()+2 && avc_video.avc.size==19);
+    const auto avc_header=mkv_header(avc_video);
+    assert(avc_header[505]==std::byte{1});
+    const auto avc_tail=mkv_footer(avc_video);
+    assert(mkv_footer_info(avc_tail.data().last(64),512+video.movie_bytes+avc_tail.size).h264);
+    assert(annex_sample(std::span(access_unit).first(avc_bytes)));
+    assert(access_unit[3]==std::byte{1} && access_unit[12]==std::byte{1});
+    assert(!annex_sample(std::span(access_unit).first(3)));
+    const auto delta=mkv_block_header(1,42,100,false);
+    assert(delta[26]==std::byte{0});
     const auto hd_block=mkv_block_header(1,123456,1048576);
     assert(mkv_block(hd_block,512,512+hd_block.size()+1048576).size==1048576);
     const auto oversized_block=mkv_block_header(1,123456,1048577);

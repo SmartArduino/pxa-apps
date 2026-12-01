@@ -14,7 +14,7 @@
   ],
   "featured": false,
   "language": "zh-CN",
-  "changelog": "0.4.2：相册删除改为确认后执行，取消保留原文件；保留现有相册数据。声明完整的单指触控路径。",
+  "changelog": "0.5.0：ESPP4-A 新增横竖屏 720p 硬件 H.264 录像。相册通过 Host 视频解码与原生画面输出播放录像，兼容已有相册。",
   "icon": "assets/icon.png",
   "cover": "store/cover.png"
 }

@@ -30,6 +30,8 @@ std::optional<std::size_t> orient(std::span<const Profile> profiles, std::size_t
     for (std::size_t i = 0; i < profiles.size(); ++i) {
         const auto& candidate = profiles[i];
         if (!matches(candidate, portrait)) continue;
+        if constexpr (requires { candidate.encoding; })
+            if (candidate.encoding != source.encoding) continue;
         if (candidate.width == source.height && candidate.height == source.width &&
             candidate.quality == source.quality) return i;
         const uint64_t area = uint64_t(candidate.width) * candidate.height;

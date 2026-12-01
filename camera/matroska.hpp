@@ -69,7 +69,10 @@ inline std::array<std::byte, mkv_header_bytes> mkv_header(const Video &video) {
     vtrack.integer(0xd7, 1, 1);
     vtrack.integer(0x73c5, 1, 1);
     vtrack.integer(0x83, 1, 1);
-    vtrack.text(0x86, "V_MJPEG");
+    if (video.avc.size) {
+        vtrack.text(0x86, "V_MPEG4/ISO/AVC");
+        vtrack.element(0x63a2, std::span(video.avc.data).first(video.avc.size));
+    } else vtrack.text(0x86, "V_MJPEG");
     picture.integer(0xb0, video.size.width);
     picture.integer(0xba, video.size.height);
     vtrack.element(0xe0, picture.data());
@@ -104,10 +107,11 @@ inline std::array<std::byte, mkv_header_bytes> mkv_header(const Video &video) {
     put_be(out.bytes.data() + 492, video.elapsed_us, 8);
     put32(out.bytes.data() + 500, video.frames);
     out.bytes[504] = std::byte(video.audio);
+    out.bytes[505] = std::byte(bool(video.avc.size));
     return out.bytes;
 }
 inline std::array<std::byte, mkv_block_header_bytes> mkv_block_header(unsigned track, uint64_t ms,
-                                                                      uint32_t size) {
+                                                                      uint32_t size, bool key = true) {
     std::array<std::byte, mkv_block_header_bytes> out{};
     put_be(out.data(), 0x1f43b675, 4);
     put_be(out.data() + 4, 0x10000000u + 19 + size, 4);
@@ -117,7 +121,7 @@ inline std::array<std::byte, mkv_block_header_bytes> mkv_block_header(unsigned t
     out[18] = std::byte{0xa3};
     put_be(out.data() + 19, 0x10000000u + 4 + size, 4);
     out[23] = std::byte(0x80 + track);
-    out[26] = std::byte{0x80};
+    out[26] = key ? std::byte{0x80} : std::byte{};
     return out;
 }
 struct MkvBlock {
@@ -171,6 +175,7 @@ inline EbmlBuffer mkv_footer(const Video &video) {
     put_be(footer.data() + 44, video.elapsed_us, 8);
     put32(footer.data() + 52, video.frames);
     footer[56] = std::byte(video.audio);
+    footer[57] = std::byte(bool(video.avc.size));
     put32(footer.data() + 60, mkv_header_bytes + video.movie_bytes);
     out.raw(footer);
     return out;
@@ -190,7 +195,7 @@ inline MovieInfo mkv_footer_info(std::span<const std::byte> footer, uint64_t byt
         return {};
     MovieInfo info{end,  frames, uint32_t(std::clamp<uint64_t>(duration / frames, 1, UINT32_MAX)),
                    size, 512,    footer[56] == std::byte{1},
-                   true};
+                   true, footer[57] == std::byte{1}};
     return info;
 }
 } // namespace camera_media

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "avc.hpp"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -42,6 +43,7 @@ struct MovieInfo {
     uint32_t data = 224;
     bool audio = false;
     bool matroska = false;
+    bool h264 = false;
 };
 constexpr uint32_t avi_header_bytes = 324;
 inline MovieInfo movie_info(std::span<const std::byte> header, uint64_t file_bytes) {
@@ -85,6 +87,7 @@ struct Video {
     uint64_t elapsed_us = 0;
     uint32_t audio_samples = 0;
     bool audio = false;
+    AvcConfig avc{};
 };
 // Sequential MJPEG and optional 16 kHz mono S16LE. A fixed header also leaves
 // room for audio when no microphone is available. No growing index allocation.
