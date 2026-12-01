@@ -2,7 +2,7 @@
 
 独立的 PXA Core 2.1 应用，通过 `nj_port` 接入 nano_j2me。`upstream/` 是
 <https://github.com/lucinhu/nano_j2me.git> 的 Git submodule，固定版本由本仓库的
-Git 子模块提交记录确定，基于 0.5.7 并包含 PNG 缓冲复用优化；不应用本地上游源码补丁。
+Git 子模块提交记录确定，使用 upstream 0.5.58 发布版，不应用本地上游源码补丁。
 PXA 适配、构建选择和测试全部放在外部。菜单使用原生 Canvas 系统文字，
 悬浮按键标签与 MIDP 游戏文字通过 UI 0.10 `font-glyph` 接口复用 PXA 系统字形；
 需要配套支持该接口的 Host/固件。
