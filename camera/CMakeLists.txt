@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.20)
 project(pxa_camera LANGUAGES C CXX)
 list(APPEND CMAKE_MODULE_PATH "${PXA_CMAKE_MODULE_DIR}")
 set(PXA_COROUTINE_SLOT_BYTES 2048)
+# Capture/preview, storage, audio and an opening album may all await Host replies.
+set(PXA_COROUTINE_SLOT_COUNT 12)
 include(PxaGuest)
 include("${CMAKE_CURRENT_LIST_DIR}/../../../extensions/peripherals/sdk/Peripherals.cmake")
 # Reuse the fixed-point BSD Opus decoder already used by the recorder.

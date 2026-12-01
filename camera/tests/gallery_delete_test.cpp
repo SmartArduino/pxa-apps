@@ -34,7 +34,10 @@ struct Request {
     uint16_t service=5;
 };
 struct OpenFile { std::string path; bool directory{}; };
-std::deque<Request> pending,asset_pending;
+std::deque<Request> pending,asset_pending,camera_pending;
+std::vector<std::byte> camera_jpeg;
+size_t camera_jpeg_read{};
+uint64_t frame_handle{};
 std::vector<std::string> effects;
 std::map<std::string,std::vector<std::byte>> files;
 std::map<uint64_t,OpenFile> handles;
@@ -43,6 +46,7 @@ std::vector<std::byte> photo_fixture,video_fixture;
 uint64_t next_handle=UINT64_C(0x100000100);
 uint64_t rejected_close{};
 unsigned stat_requests{},remove_requests{},decoder_closes{};
+int32_t write_limit=int32_t(pxa::Error::would_block);
 constexpr uint64_t image_handle=UINT64_C(0x100000021);
 
 std::string request_path(const std::byte* bytes,size_t size) {
@@ -84,6 +88,12 @@ extern "C" int32_t pxa_call(uint32_t route,uint64_t token,const uint8_t* data,ui
     if(service==21 && opcode==6) {
         assert(token && data);asset_pending.push_back(Request{opcode,token,{bytes,bytes+length},{},21});return 0;
     }
+    if(service==4 && opcode==2) {
+        pending.push_back(Request{opcode,token,{},{},4});return 0;
+    }
+    if(service==ports::service_id || (service==11 && opcode==2)) {
+        camera_pending.push_back(Request{opcode,token,{bytes,bytes+length},{},service});return 0;
+    }
     if(service!=5)return 0; // Log/window/cancellation acknowledgements.
     assert(token && data);
     Request request{opcode,token,{bytes,bytes+length},{}};
@@ -100,8 +110,19 @@ extern "C" int32_t pxa_call(uint32_t route,uint64_t token,const uint8_t* data,ui
     pending.push_back(std::move(request));
     return 0;
 }
-extern "C" int32_t pxa_io(uint64_t,uint32_t,uint8_t*,uint32_t) {
-    return int32_t(pxa::Error::would_block);
+extern "C" int32_t pxa_io(uint64_t handle,uint32_t op,uint8_t* data,uint32_t length) {
+    if (op==1 && handle==frame_handle) {
+        const auto count=std::min(size_t(length),camera_jpeg.size()-camera_jpeg_read);
+        std::memcpy(data,camera_jpeg.data()+camera_jpeg_read,count);camera_jpeg_read+=count;
+        return int32_t(count);
+    }
+    if (op!=2 || !handles.contains(handle)) return int32_t(pxa::Error::would_block);
+    if (write_limit<=0) return write_limit;
+    const auto count=std::min(length,uint32_t(write_limit));
+    const auto* source=reinterpret_cast<const std::byte*>(data);
+    auto& output=files[handles.at(handle).path];
+    output.insert(output.end(),source,source+count);
+    return int32_t(count);
 }
 // Deletion tests cover decoder ownership, not Opus signal decoding. Actual
 // playback/decode remains covered by the real simulator fixture integration.
@@ -130,6 +151,12 @@ struct TestCamera:CameraApp {
     }
     void on_foreground(pxa::Context&) {}
     pxa::Result<bool> on_event(pxa::Context&,const pxa::Event&) {return false;}
+    std::string chosen_name;
+    pxa::Task<void> choose_name(bool movie) {
+        auto chosen=co_await filename(movie);
+        if (!chosen) co_return std::unexpected(chosen.error());
+        chosen_name=std::move(*chosen);co_return pxa::Result<void>{};
+    }
     pxa::Task<void> hold_playback_file() {
         auto opened=co_await context->fs().open("album/"+media_name,pxa::OpenMode::read);
         assert(opened);playback_file=std::move(*opened);co_return pxa::Result<void>{};
@@ -141,7 +168,7 @@ void event_phase() {camera().context->transport().phase(pxa::Phase::event);}
 void stop() {
     rejected_close=0;
     Runtime::stop(0);TestCamera::current=nullptr;
-    pending.clear();asset_pending.clear();handles.clear();assert(decoders.empty());
+    pending.clear();asset_pending.clear();camera_pending.clear();handles.clear();assert(decoders.empty());
 }
 void reset(std::string name="photo-000005.jpg",bool video=false,uint32_t sequence=5) {
     stop();effects.clear();stat_requests=remove_requests=decoder_closes=0;
@@ -174,6 +201,7 @@ void stat_reply(pxa::FileKind kind=pxa::FileKind::regular,std::optional<uint64_t
 }
 uint64_t opened_reply() {
     auto request=take(1);const auto flags=pxa::wire::get32(request.bytes.data()+request.bytes.size()-4);
+    if (flags&16) files[request.path].clear();
     const auto handle=next_handle++;handles.emplace(handle,OpenFile{request.path,bool(flags&64)});
     std::array<std::byte,8> bytes{};pxa::wire::put64(bytes.data(),handle);deliver(request,bytes);return handle;
 }
@@ -377,6 +405,142 @@ void deleting_last_photo_resets_empty_last_page() {
     assert(camera().page_label.get().starts_with("1 / 1") && pending.empty());
     assert(files.size()==2 && files.at("album/video-000001.mkv")==videos && remove_requests==1);
 }
+void answer_stat() {
+    auto request=take(5);
+    auto found=files.find(request.path);
+    if (found==files.end()) { deliver(request,{},pxa::Error::not_found);return; }
+    std::array<std::byte,9> body{};body[0]=std::byte{1};
+    pxa::wire::put64(body.data()+1,found->second.size());
+    deliver(request,body);
+}
+void bulk_file_numbering() {
+    reset();auto& app=camera();
+    for (unsigned i=1;i<=10000;++i) {
+        char name[40];
+        std::snprintf(name,sizeof(name),i%2 ? "album/video-%06u.mkv" : "album/video-%06u.avi",i);
+        files.try_emplace(name);
+    }
+    assert(app.context->tasks().start(app.choose_name(true)));
+    while (!pending.empty()) answer_stat();
+    assert(app.chosen_name=="album/video-010001.mkv" && stat_requests<60);
+    app.next_video=UINT32_MAX;
+    event_phase();assert(app.context->tasks().start(app.choose_name(true)));
+    while (!pending.empty()) answer_stat();
+    assert(app.chosen_name=="album/video-4294967295.mkv" && app.next_video==0);
+}
+void recording_wrap_and_backpressure() {
+    reset();auto& app=camera();(void)hold_file();
+    app.video_file=std::move(app.playback_file);
+    const auto path="album/"+app.media_name;files.at(path).clear();
+    app.recording_buffer_capacity=43;
+    app.recording_buffer=std::make_unique<std::byte[]>(43);
+    std::array<std::byte,78> input{};
+    for (unsigned i=0;i<input.size();++i) input[i]=std::byte(i);
+    auto run=[&](pxa::Task<void> task) {event_phase();assert(app.context->tasks().start(std::move(task)));};
+    run(app.write_recording(std::span(input).first(32)));
+    write_limit=7;
+    assert(app.drain_recording_chunk());assert(app.drain_recording_chunk());
+    run(app.write_recording(std::span(input).subspan(32,20)));
+    assert(app.recording_buffer_size==38);
+    write_limit=int32_t(pxa::Error::would_block);
+    run(app.write_recording(std::span(input).subspan(52)));
+    assert(app.recording_buffer_size==38 && files.at(path).size()==14);
+    write_limit=7;
+    auto advance=[&] {
+        while (!pending.empty()) {
+            auto tick=take(2);assert(tick.service==4);
+            std::array<std::byte,8> stamp{};deliver(tick,stamp);
+        }
+    };
+    advance();run(app.flush_recording());advance();
+    assert(files.at(path)==std::vector<std::byte>(input.begin(),input.end()) && !app.recording_buffer_size);
+    run(app.write_recording(std::span(input).first(3)));
+    write_limit=int32_t(pxa::Error::quota_exceeded);
+    event_phase();assert(!app.drain_recording_chunk() && app.recording_buffer_size==3);
+    assert(app.recording_write_error==pxa::Error::quota_exceeded);
+    write_limit=int32_t(pxa::Error::would_block);
+}
+void camera_reply(uint16_t service,uint16_t opcode,std::span<const std::byte> body) {
+    assert(camera_pending.size()==1);
+    auto request=std::move(camera_pending.front());camera_pending.pop_front();
+    assert(request.service==service && request.opcode==opcode);
+    deliver(request,body);
+}
+uint64_t reply_handle(uint16_t service,uint16_t opcode) {
+    const auto handle=next_handle++;std::array<std::byte,8> body{};
+    pxa::wire::put64(body.data(),handle);camera_reply(service,opcode,body);return handle;
+}
+void next_preview() {
+    std::array<std::byte,28> body{};
+    pxa::wire::put64(body.data(),next_handle++);body[8]=std::byte(pxa::AssetKind::image);body[9]=std::byte{2};
+    pxa::wire::put16(body.data()+12,2);pxa::wire::put16(body.data()+14,1);
+    pxa::wire::put32(body.data()+16,4);pxa::wire::put32(body.data()+20,4);pxa::wire::put32(body.data()+24,4);
+    camera_reply(ports::service_id,PXA_PERIPHERALS_CAMERA_PREVIEW,body);
+}
+void repeated_photo_saves_and_full_disk() {
+    reset();auto& app=camera();app.album=false;app.running=app.preview=true;
+    app.profile_count=1;app.camera_info.id=1;
+    app.profiles[0]={1,PXA_VISION_JPEG,320,240,80,65536,33333,PXA_CAMERA_PROFILE_LIVE_PHOTO};
+    assert(app.context->tasks().start(app.capture_loop(ports::Client(*app.context,11))));
+    reply_handle(11,2);
+    const auto port=reply_handle(ports::service_id,PXA_PERIPHERALS_OPEN);
+    const std::byte* reused_buffer=nullptr;
+    for (unsigned shot=0;shot<4;++shot) {
+        // The first three shots form a burst. The fourth hits a full volume.
+        if (shot==0 || shot==3) { event_phase();app.take_photo(); }
+        assert(app.photograph);next_preview();
+        camera_jpeg=photo_fixture;
+        const std::array comment={std::byte{0xff},std::byte{0xfe},std::byte{},std::byte{3},std::byte(shot)};
+        camera_jpeg.insert(camera_jpeg.begin()+2,comment.begin(),comment.end());
+        write_limit=shot==3 ? int32_t(pxa::Error::quota_exceeded) : 4096;
+        camera_jpeg_read=0;frame_handle=next_handle;
+        reply_handle(ports::service_id,PXA_PERIPHERALS_FRAME_STREAM);
+        assert(app.saving_photo && !app.photograph && app.port.handle()==port);
+        if (shot<2) { event_phase();app.take_photo(); }
+        assert(app.on_back()==pxa::BackAction::stay);
+        next_preview(); // Another frame reaches the viewfinder before the first stat reply.
+        assert(app.image && app.port.handle()==port && app.saving_photo);
+        while (!pending.empty() && pending.front().opcode==5) answer_stat();
+        assert(pending.front().path=="photo.tmp");opened_reply();
+        if (shot==3) {
+            remove_reply();
+            assert(app.preview && !app.saving_photo && !files.contains("photo.tmp"));
+            assert(app.status.get().starts_with("照片保存失败"));break;
+        }
+        auto publish=take(4);
+        auto dest_offset=4+publish.path.size();auto* dest=publish.bytes.data()+dest_offset;
+        assert(pxa::wire::get16(dest)==2);
+        std::string final(reinterpret_cast<const char*>(dest+4),pxa::wire::get16(dest+2));
+        char expected[40];std::snprintf(expected,sizeof(expected),"album/photo-%06u.jpg",6+shot);
+        assert(final==expected && files.at("photo.tmp")==camera_jpeg && !files.contains(final));
+        files[final]=std::move(files.at("photo.tmp"));files.erase("photo.tmp");deliver(publish,{});
+        if (!reused_buffer) reused_buffer=app.bytes.data();
+        assert(reused_buffer && app.bytes.data()==reused_buffer);
+        if (shot<2) {
+            assert(app.photograph && !app.saving_photo && pending.empty() && asset_pending.empty());
+            continue;
+        }
+        assert(app.saving_photo && pending.front().path==final);
+        const auto source=opened_reply();
+        auto thumbnail=std::move(asset_pending.front());asset_pending.pop_front();
+        assert(pxa::wire::get64(thumbnail.bytes.data())==source && handles.at(source).path==final);
+        assert(pxa::wire::get16(thumbnail.bytes.data()+12)==64 && pxa::wire::get16(thumbnail.bytes.data()+14)==64);
+        const auto dims=camera_media::jpeg_size(camera_jpeg);const auto asset=next_handle++;
+        std::array<std::byte,36> body{};
+        pxa::wire::put64(body.data(),asset);body[8]=std::byte(pxa::AssetKind::image);
+        pxa::wire::put16(body.data()+12,64);pxa::wire::put16(body.data()+14,48);
+        pxa::wire::put32(body.data()+16,64*2);pxa::wire::put32(body.data()+20,64*48*2);
+        pxa::wire::put32(body.data()+24,64*48*2);
+        pxa::wire::put16(body.data()+28,dims.width);pxa::wire::put16(body.data()+30,dims.height);
+        pxa::wire::put32(body.data()+32,uint32_t(camera_jpeg.size()));deliver(thumbnail,body);
+        assert(app.album_thumbnail && app.album_thumbnail->handle()==asset);
+        assert(!app.saving_photo && app.preview && files.at(final)==camera_jpeg && pending.empty());
+    }
+    app.preview=false;next_preview();
+    assert(camera_pending.empty() && app.port.handle()==port);
+    write_limit=int32_t(pxa::Error::would_block);
+}
+
 }
 
 int main(int argc,char** argv) {
@@ -393,6 +557,9 @@ int main(int argc,char** argv) {
     background_during_photo_decode_drops_late_asset();
     large_photo_skips_decode_but_remains_exactly_deletable();
     deleting_last_photo_resets_empty_last_page();
+    bulk_file_numbering();
+    recording_wrap_and_backpressure();
+    repeated_photo_saves_and_full_disk();
     stop();
-    std::puts("Camera actual gallery: cancel/back, exact confirmation, preservation, busy/stale/stat guards, paused playback close, restore identity, late background cleanup, large-file selection and empty pagination passed");
+    std::puts("Camera actual gallery: cancel/back, exact confirmation, preservation, busy/stale/stat guards, paused playback close, restore identity, late background cleanup, large-file selection and empty pagination, bulk numbering, recording ring and successive photo saves passed");
 }

@@ -16,6 +16,7 @@ mkdir -p "$artifact_dir"
 # Keep assertions active regardless of any caller's Release environment.
 # WASM import attributes have no meaning when testing the SDK on the host.
 "${CXX:-clang++}" -std=c++2c -O1 -g -UNDEBUG -Wall -Wextra -Werror \
+  -DPXA_COROUTINE_SLOT_COUNT=12 -DPXA_COROUTINE_SLOT_BYTES=2048 \
   -Wno-unknown-attributes -fsanitize=address,undefined -fno-omit-frame-pointer \
   -I"$sdk_root/sdk/guest-cpp/include" -I"$sdk_root/sdk/guest-c/include" \
   -I"$workspace_root/extensions/peripherals/sdk/include" \

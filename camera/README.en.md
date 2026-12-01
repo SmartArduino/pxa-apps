@@ -5,6 +5,8 @@ portrait 720p H.264 with optional Opus audio. MJPEG profiles remain selectable.
 The album uses Host-decoded native video surfaces when supported and can still
 open existing MJPEG recordings and photos.
 
+With Peripherals 0.11, ESPP4-A photo profiles can keep the viewfinder active while a JPEG is saved. Pressing the shutter during a save queues the next shot. The gallery shortcut uses the last saved photo in the burst. During H.264 recording the camera writes up to 32 KiB between capture events and drains the remaining bytes before publishing the movie.
+
 Camera saves photos and videos in its private `album/` directory. Existing files remain available after a normal app update.
 
 Open a photo or video, choose **删除 (Delete)**, check the complete filename, then choose **删除 (Delete)** or **取消 (Cancel)**. Only the selected file is removed. The gallery returns to its first page and refreshes its count after deletion. Cancel preserves the file.
