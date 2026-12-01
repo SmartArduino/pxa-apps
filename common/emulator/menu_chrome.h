@@ -156,9 +156,8 @@ static void draw_menu_icon(uint16_t *out, int x, int y, enum menu_icon icon, uin
     }
 }
 
-static void menu_button(uint16_t *out, menu_box_t box, enum menu_icon icon,
-                        const char *label, uint16_t fill) {
-    const uint16_t ink = fill == UI_ACCENT ? UI_ON_ACCENT : UI_INK;
+static void menu_draw_button(uint16_t *out, menu_box_t box, enum menu_icon icon,
+                             const char *label, uint16_t fill, uint16_t ink) {
     card(out, box.x, box.y, box.w, box.h, fill);
     if (label && icon == MENU_ICON_NONE) {
         menu_text(out, box.x + 5, box.y, box.w - 10, box.h, label, ink, 1);
@@ -168,4 +167,16 @@ static void menu_button(uint16_t *out, menu_box_t box, enum menu_icon icon,
     } else if (icon != MENU_ICON_NONE) {
         draw_menu_icon(out, box.x + (box.w - 12) / 2, box.y + (box.h - 12) / 2, icon, ink);
     }
+}
+
+static void menu_button(uint16_t *out, menu_box_t box, enum menu_icon icon,
+                        const char *label, uint16_t fill) {
+    menu_draw_button(out, box, icon, label, fill, fill == UI_ACCENT ? UI_ON_ACCENT : UI_INK);
+}
+
+static void menu_slot_button(uint16_t *out, unsigned index, enum menu_icon icon,
+                             const char *label, bool enabled, bool focused) {
+    const menu_box_t box = menu_slot_footer(index);
+    if (enabled) menu_button(out, box, icon, label, focused ? UI_ACCENT : UI_CARD);
+    else menu_draw_button(out, box, icon, label, UI_CARD, UI_EDGE);
 }

@@ -73,7 +73,10 @@ static __attribute__((noinline,cold)) void menu_controller_action(uint32_t press
         if(pressed&PXA_CONTROLLER_B){slot_delete_pending=0;mode=PAUSED;redraw=1;return;}
         if(pressed&PXA_CONTROLLER_X){slot_new();return;}
         if(pressed&PXA_CONTROLLER_Y){slot_delete();return;}
-        if(pressed&(PXA_CONTROLLER_UP|PXA_CONTROLLER_DOWN|PXA_CONTROLLER_LEFT|PXA_CONTROLLER_RIGHT|PXA_CONTROLLER_L|PXA_CONTROLLER_R)){slot_delete_pending=0;slot_status=UI_STATES;}
+        if(slot_delete_pending &&
+           (pressed&(PXA_CONTROLLER_UP|PXA_CONTROLLER_DOWN|PXA_CONTROLLER_LEFT|PXA_CONTROLLER_RIGHT|PXA_CONTROLLER_L|PXA_CONTROLLER_R))) {
+            slot_delete_pending=0;slot_status=UI_STATES;
+        }
         if(!slot_total && !slot_focus)slot_focus=1;
         if(pressed&PXA_CONTROLLER_UP) {
             if(slot_focus){if(slot_total)slot_focus=0;}
@@ -85,16 +88,33 @@ static __attribute__((noinline,cold)) void menu_controller_action(uint32_t press
             if(pressed&(PXA_CONTROLLER_LEFT|PXA_CONTROLLER_L))slot_selected=slot_selected>step?slot_selected-step:0;
             else if(slot_total)slot_selected=step<slot_total-1-slot_selected?slot_selected+step:slot_total-1;
         } else if(slot_focus && (pressed&(PXA_CONTROLLER_LEFT|PXA_CONTROLLER_RIGHT))) {
+#ifdef EMU_MENU_CHROME
+            if(!slot_total)slot_focus=slot_focus==3?1:3;
+            else
+#endif
             slot_focus=(pressed&PXA_CONTROLLER_RIGHT)?(slot_focus==3?1:slot_focus+1):(slot_focus==1?3:slot_focus-1);
         } else if(pressed&(PXA_CONTROLLER_A|PXA_CONTROLLER_START)) {
-            if(slot_focus==1)slot_new();else if(slot_focus==2)slot_delete();else if(slot_focus==3){slot_delete_pending=0;mode=PAUSED;}else if(slot_total)slot_load(slot_selected);
+            if(slot_focus==1)slot_new();
+            else if(slot_focus==2)slot_delete();
+            else if(slot_focus==3){slot_delete_pending=0;mode=PAUSED;}
+#ifdef EMU_MENU_CHROME
+            else if(!slot_delete_pending && slot_selection_available())slot_load(slot_selected);
+#else
+            else if(slot_total)slot_load(slot_selected);
+#endif
         }
         unsigned rows=list_rows(64,50,22);
         if(slot_selected<slot_top)slots_scroll(slot_selected);
         else if(slot_selected>=slot_top+rows)slots_scroll(slot_selected-rows+1);
 
     }
-    else if(mode==ERROR_SCREEN && (pressed&(PXA_CONTROLLER_A|PXA_CONTROLLER_B|PXA_CONTROLLER_X|PXA_CONTROLLER_START)))open_library();
+    else if(mode==ERROR_SCREEN && (pressed&(PXA_CONTROLLER_A|PXA_CONTROLLER_B|PXA_CONTROLLER_X|PXA_CONTROLLER_START))) {
+#ifdef EMU_MENU_CHROME
+        return_to_library();
+#else
+        open_library();
+#endif
+    }
     redraw=1;
 }
 static __attribute__((noinline,cold)) void menu_controller_event(unsigned controller,uint32_t pressed,uint32_t buttons) {

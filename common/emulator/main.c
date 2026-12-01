@@ -90,6 +90,8 @@ static unsigned input_scale = 1;
 static uint32_t input_density_q16 = 65536;
 static unsigned reading_save, writing_save, save_pending, save_replace_pending, scan_pending;
 static unsigned save_failed;
+static bool library_ready, library_return_pending;
+static bool snapshot_restored;
 static unsigned rom_loaded, background, redraw = 1;
 static unsigned display_divisor = 1;
 static unsigned display_game_pending;
@@ -408,7 +410,8 @@ static void paint_pause(uint16_t *out) {
 static __attribute__((noinline, cold)) void paint_menu(uint16_t *out) {
     const int w = menu_width(), h = menu_height();
     if (!menu_commands) rect(out, 0, 0, w, h, UI_BG);
-    menu_text(out, MENU_MARGIN, 7, w - 2 * MENU_MARGIN, 21, UI_TITLE, UI_INK, 1);
+    const char *title = mode != MENU && library_ready && selected < count ? names[selected] : UI_TITLE;
+    menu_text(out, MENU_MARGIN, 7, w - 2 * MENU_MARGIN, 21, title, UI_INK, 1);
     if (mode == MENU) {
         paint_library(out);
     } else if (mode == STATES) {
@@ -599,6 +602,18 @@ static int has_game_extension(const char *name, size_t size) {
     return 0;
 }
 
+static void library_scan_complete(void) {
+    source = source_count[preferred_source] ? preferred_source : (source_count[0] ? 0 : 1);
+    count = source_count[source];
+    names = rom_names[source];
+    scan_pending = 0;
+    library_ready = true;
+    page = selected = 0;
+    menu_focus = MENU_FOCUS_LIST;
+    redraw = 1;
+    emu_port_log("EMU LIBRARY flash=%u sd=%u", source_count[0], source_count[1]);
+}
+
 static void library_scan_source(unsigned which) {
     source = which;
     names = rom_names[source];
@@ -613,29 +628,18 @@ static void library_scan_source(unsigned which) {
         if (!source) {
             library_scan_source(1);
         } else {
-            scan_pending = 0;
-            source = preferred_source;
-            count = source_count[source];
-            names = rom_names[source];
-            redraw = 1;
+            library_scan_complete();
         }
     }
 }
 
 static void library_scanned(void) {
-    menu_focus=0;
     if (directory == media) directory = 0;
     else close_handle(&directory);
     emu_rom_names_sort(names, count);
     source_count[source] = count;
     if (!source) { library_scan_source(1); return; }
-    source = source_count[preferred_source] ? preferred_source : (source_count[0] ? 0 : 1);
-    count = source_count[source];
-    names = rom_names[source];
-    scan_pending = 0;
-    page = selected = 0;
-    redraw = 1;
-    emu_port_log("EMU LIBRARY flash=%u sd=%u", source_count[0], source_count[1]);
+    library_scan_complete();
 }
 
 static void open_library(void) {
@@ -649,6 +653,7 @@ static void open_library(void) {
     preferred_source = source > 1 ? 0 : source;
     source_count[0] = source_count[1] = 0;
     count = page = selected = 0;
+    library_ready = false;
     scan_pending = 1;menu_focus=0;menu_repeat_buttons=0;menu_repeat_at=0;
     mode = MENU;
     display_game_pending = 0;
@@ -663,7 +668,7 @@ static void open_library(void) {
 static void start_save(void) {
     if (!rom_loaded || save_pending || writing_save || save_replace_pending) return;
     size_t size = emu_core_save_size();
-    if (!size) return;
+    if (!size) { snapshot_restored = false; return; }
     uint8_t *copy = realloc(save_data, size);
     if (!copy) {
         save_failed = 1;
@@ -673,8 +678,15 @@ static void start_save(void) {
     }
     save_data = copy;
     if(!emu_core_save_export(save_data,size)){save_failed=1;redraw=1;return;}
+    snapshot_restored = false;
     uint32_t crc=emu_port_crc32(0,save_data,size);
-    if(save_baseline_valid && crc==saved_crc)return;
+    if (save_baseline_valid && crc == saved_crc) {
+        if (save_failed) {
+            save_failed = 0;
+            redraw = 1;
+        }
+        return;
+    }
     save_size = size;
     save_used = 0;
     pending_save_crc = crc;
@@ -688,6 +700,42 @@ static void start_save(void) {
         redraw = 1;
         emu_port_log("EMU SRAM open rejected %d", r);
     }
+}
+
+static void library_return_tick(void) {
+    if (!library_return_pending) return;
+    if (mode == PAUSED || mode == ERROR_SCREEN) {
+        if (save_pending || writing_save || save_replace_pending || reading_save) return;
+        if (!save_failed) {
+            emu_core_close();
+            close_rom_source();
+            close_handle(&file);
+            free(rom_data);
+            free(save_data);
+            rom_data = save_data = NULL;
+            rom_loaded = save_baseline_valid = 0;
+            emu_audio_fifo_clear(&audio_fifo);
+            display_game_pending = render_pending = 0;
+            release_input();
+            if (!library_ready) {
+                open_library();
+            } else {
+                mode = MENU;
+                menu_focus = MENU_FOCUS_LIST;
+                redraw = 1;
+            }
+        }
+    }
+    library_return_pending = false;
+}
+
+static void return_to_library(void) {
+    if (exit_requested) return;
+    library_return_pending = true;
+    /* Pause already checked the cartridge unless a snapshot has since
+     * restored different save memory or that check needs a retry. */
+    if (snapshot_restored || save_failed) start_save();
+    library_return_tick();
 }
 
 /* Opening a cartridge is the baseline, including its erased battery bytes
@@ -794,6 +842,7 @@ static void select_rom(unsigned n) {
     emu_core_close();
     close_rom_source();
     rom_loaded = 0;
+    snapshot_restored = false;
     free(rom_data);
     rom_data = NULL;
     rom_size = rom_used = 0;
@@ -1014,6 +1063,7 @@ static __attribute__((noinline)) void tick(uint64_t now) {
     exit_tick();
     if (background) return;
     if (mode != PLAYING) {
+        library_return_tick();
         slots_tick();
         menu_controller_repeat(now);
         if (redraw) {
@@ -1128,13 +1178,15 @@ static void pause_game(void) {
 static void pause_action(unsigned choice) {
     if (choice == 0) {
         if (!menu_dismiss()) return;
+        library_return_pending = false;
         clear_frames=3;
         mode = PLAYING;
         (void)pxa_window_keep_screen_on(1);
         emu_schedule_reset(&schedule);
     } else if (choice == 1) {
-        open_library();
+        return_to_library();
     } else if (choice == 2) {
+        library_return_pending = false;
 #ifdef PXA_EMU_NATIVE_GBA
         if (emu_gba_native_active()) {
             const char *notice = pxa_i18n_cstr(&i18n, PXA_MSG_UI_CORE_CARTRIDGE_SAVES);
@@ -1164,6 +1216,7 @@ static void pause_action(unsigned choice) {
 
 static void request_exit(void) {
     if(slot_phase)return;
+    library_return_pending = false;
     exit_requested = 1;
     release_input();
     start_save();
@@ -1206,8 +1259,12 @@ static enum menu_action menu_action_at(int x, int y) {
     if (mode == PAUSED && menu_hit(menu_resume_box(), x, y)) return MENU_ACTION_RESUME;
     if (mode == ERROR_SCREEN && menu_hit(menu_retry_box(), x, y)) return MENU_ACTION_RETRY;
     if (mode == STATES && !slot_phase) {
-        for (unsigned i = 0; i < 4; ++i)
-            if (menu_hit(menu_slot_footer(i), x, y)) return MENU_ACTION_FIRST + i;
+        for (unsigned i = 0; i < 4; ++i) {
+            if (!menu_hit(menu_slot_footer(i), x, y)) continue;
+            if (i == 1 && slot_delete_pending) return MENU_ACTION_NONE;
+            if ((i == 1 || i == 2) && !slot_selection_available()) return MENU_ACTION_NONE;
+            return MENU_ACTION_FIRST + i;
+        }
     }
     if (mode == MENU && !scan_pending && !import_pending) {
         if (!count && menu_hit(menu_empty_import_box(), x, y)) return MENU_ACTION_SECOND;
@@ -1231,7 +1288,7 @@ static void menu_run_action(enum menu_action action) {
     if (action == MENU_ACTION_RESUME) {
         pause_action(0);
     } else if (action == MENU_ACTION_RETRY) {
-        open_library();
+        return_to_library();
     } else if (action == MENU_ACTION_FLASH || action == MENU_ACTION_MEDIA) {
         const unsigned chosen = action - MENU_ACTION_FLASH;
         if (source != chosen) {
@@ -1558,6 +1615,7 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
         if (mode == PLAYING) pause_game();
         else if (mode == PAUSED) pause_action(0);
         else if (mode == MENU) { if (audio_preferences.saving || save_pending || writing_save || save_replace_pending) request_exit(); else return 0; }
+        else if (mode == ERROR_SCREEN) return_to_library();
         else open_library();
         return PXA_EVENT_HANDLED;
     }

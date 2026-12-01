@@ -11,8 +11,19 @@ static size_t slot_bytes,slot_used;
 static char slot_names[SLOT_CACHE][64],slot_path[64],slot_tmp[72],slot_prefix[16];
 static const char *slot_status;
 static unsigned list_rows(unsigned top,unsigned bottom,unsigned pitch) {
-    unsigned h=menu_height();return h>top+bottom?(h-top-bottom)/pitch:1;
+    const unsigned h = menu_height();
+    const unsigned rows = h > top + bottom ? (h - top - bottom) / pitch : 0;
+    return rows ? rows : 1;
 }
+#ifdef EMU_MENU_CHROME
+static bool slot_selection_available(void) {
+    return !slot_phase && slot_selected < slot_total &&
+           slot_selected >= slot_base && slot_selected - slot_base < slot_cached &&
+           slot_selected >= slot_top &&
+           slot_selected - slot_top < list_rows(MENU_LIST_TOP, MENU_SLOTS_BOTTOM - MENU_LIST_TOP,
+                                               MENU_LIST_PITCH);
+}
+#endif
 static __attribute__((noinline,cold)) void slot_cleanup(void) {close_handle(&slot_file);free(slot_data);slot_data=NULL;slot_phase=0;}
 static __attribute__((noinline,cold)) void slot_error(const char *why) {
     unsigned partial=slot_phase==3 || slot_phase==4;
@@ -57,7 +68,11 @@ static __attribute__((noinline,cold)) void slot_new(void) {
     if(r)slot_error("Cannot create snapshot");
 }
 static __attribute__((noinline,cold)) void slot_delete(void) {
+#ifdef EMU_MENU_CHROME
+    if (!slot_selection_available()) return;
+#else
     if(slot_phase || !slot_total || slot_selected<slot_base || slot_selected-slot_base>=slot_cached)return;
+#endif
     if(!slot_delete_pending){slot_delete_pending=1;slot_status=UI_DELETE_CONFIRM;redraw=1;return;}
     snprintf(slot_path,sizeof(slot_path),"states/%s",slot_names[slot_selected-slot_base]);
     slot_delete_pending=0;slot_phase=8;slot_status=UI_LOADING;redraw=1;
@@ -163,8 +178,9 @@ static void slot_date(const char *name, char date[32]) {
 static __attribute__((noinline,cold)) void paint_slots(uint16_t *out) {
     const int w = menu_width();
     const unsigned rows = list_rows(MENU_LIST_TOP, MENU_SLOTS_BOTTOM - MENU_LIST_TOP, MENU_LIST_PITCH);
+    const bool available = slot_selection_available();
     menu_text(out, MENU_MARGIN, 34, w - 2 * MENU_MARGIN, 24,
-              slot_status && !slot_delete_pending ? slot_status : UI_STATES, slot_failed ? UI_DANGER : UI_INK, 1);
+              slot_status ? slot_status : UI_STATES, slot_failed || slot_delete_pending ? UI_DANGER : UI_INK, 1);
     for (unsigned row = 0; row < rows; ++row) {
         const uint64_t index = slot_top + row;
         if (index >= slot_total || index < slot_base || index - slot_base >= slot_cached) break;
@@ -177,17 +193,15 @@ static __attribute__((noinline,cold)) void paint_slots(uint16_t *out) {
         menu_text(out, MENU_MARGIN + 8, y, 35, 20, number, focused ? UI_ACCENT : UI_MUTED, 0);
         menu_text(out, MENU_MARGIN + 47, y, w - 2 * MENU_MARGIN - 55, 20, date, UI_INK, 0);
     }
-    if (slot_delete_pending)
-        menu_text(out, MENU_MARGIN, menu_height() - 15, w - 2 * MENU_MARGIN, 14,
-                  UI_DELETE_CONFIRM, UI_DANGER, 1);
     if (slot_total <= UINT32_MAX)
         scroll_bar(out, slot_top, rows, slot_total, MENU_LIST_TOP, rows * MENU_LIST_PITCH - 2);
-    menu_button(out, menu_slot_footer(0), MENU_ICON_SAVE, UI_NEW_STATE, slot_focus == 1 ? UI_ACCENT : UI_CARD);
-    menu_button(out, menu_slot_footer(1), MENU_ICON_PLAY, NULL,
-                slot_total && !slot_focus && !slot_delete_pending ? UI_ACCENT : UI_CARD);
-    menu_button(out, menu_slot_footer(2), MENU_ICON_DELETE, NULL,
-                slot_delete_pending ? UI_DANGER : slot_focus == 2 ? UI_ACCENT : UI_CARD);
-    menu_button(out, menu_slot_footer(3), MENU_ICON_BACK, NULL, slot_focus == 3 ? UI_ACCENT : UI_CARD);
+    menu_slot_button(out, 0, MENU_ICON_SAVE, UI_NEW_STATE, !slot_phase, slot_focus == 1);
+    menu_slot_button(out, 1, MENU_ICON_PLAY, NULL, available && !slot_delete_pending, !slot_focus);
+    if (slot_delete_pending)
+        menu_draw_button(out, menu_slot_footer(2), MENU_ICON_DELETE, NULL, UI_CARD, UI_DANGER);
+    else
+        menu_slot_button(out, 2, MENU_ICON_DELETE, NULL, available, slot_focus == 2);
+    menu_slot_button(out, 3, MENU_ICON_BACK, NULL, !slot_phase, slot_focus == 3);
 }
 #else
 static __attribute__((noinline,cold)) void paint_slots(uint16_t *out) {

@@ -253,13 +253,20 @@ static void test_save_baseline(const char *path) {
  if(size) {
   remember_save_baseline();assert(save_baseline_valid && save_data);uint32_t baseline=saved_crc;
   unsigned before=control_calls;start_save();assert(!save_pending && control_calls==before);
+  save_failed=1;start_save();assert(!save_failed && !save_pending && control_calls==before);
   save_baseline_valid=0;start_save();assert(save_pending);save_pending=0;
   remember_save_baseline();before=control_calls;
   uint8_t *changed=malloc(size);assert(changed && emu_core_save_export(changed,size));
   changed[size/2]^=0x5a;assert(emu_core_save_import(changed,size));free(changed);
   start_save();assert(save_pending && control_calls>before && saved_crc==baseline && pending_save_crc!=baseline);
-  /* A failed/incomplete write must not acknowledge the modified progress. */
-  save_pending=0;before=control_calls;start_save();assert(save_pending && control_calls>before && saved_crc==baseline);
+  /* Returning after a snapshot restore must save the modified cartridge,
+   * even though the user has not resumed gameplay. */
+  save_pending=0;before=control_calls;
+  mode=PAUSED;snapshot_restored=true;
+  pause_action(1);
+  assert(mode==PAUSED && library_return_pending && !snapshot_restored);
+  assert(save_pending && control_calls>before && saved_crc==baseline);
+  library_return_pending=false;
  }
  save_pending=rom_loaded=0;free(save_data);save_data=NULL;emu_core_close();free(rom);
 }
@@ -327,14 +334,29 @@ static void test_menu_pointer_contract(void) {
 
     mode = STATES;
     slot_phase = slot_selected = slot_delete_pending = 0;
-    slot_total = slot_cached = 2;
     slot_top = slot_base = 0;
+    slot_total = slot_cached = 0;
+    tap_menu_box(menu_slot_footer(1), PXA_POINTER_DOWN);
+    tap_menu_box(menu_slot_footer(1), PXA_POINTER_UP);
+    tap_menu_box(menu_slot_footer(2), PXA_POINTER_DOWN);
+    tap_menu_box(menu_slot_footer(2), PXA_POINTER_UP);
+    assert(!slot_selection_available() && !slot_phase && !slot_delete_pending);
+    slot_focus = 1;
+    menu_controller_action(PXA_CONTROLLER_RIGHT);
+    assert(slot_focus == 3);
+    menu_controller_action(PXA_CONTROLLER_LEFT);
+    assert(slot_focus == 1);
+
+    slot_total = slot_cached = 2;
     const menu_box_t second_slot = {MENU_MARGIN + 8, MENU_LIST_TOP + MENU_LIST_PITCH, 100, 20};
     tap_menu_box(second_slot, PXA_POINTER_DOWN);
     tap_menu_box(second_slot, PXA_POINTER_UP);
     assert(slot_selected == 1 && !slot_phase);
     tap_menu_box(menu_slot_footer(2), PXA_POINTER_DOWN);
     tap_menu_box(menu_slot_footer(2), PXA_POINTER_UP);
+    assert(slot_delete_pending && !slot_phase);
+    tap_menu_box(menu_slot_footer(1), PXA_POINTER_DOWN);
+    tap_menu_box(menu_slot_footer(1), PXA_POINTER_UP);
     assert(slot_delete_pending && !slot_phase);
     const menu_box_t first_slot = {MENU_MARGIN + 8, MENU_LIST_TOP, 100, 20};
     tap_menu_box(first_slot, PXA_POINTER_DOWN);
@@ -360,6 +382,57 @@ static void test_menu_pointer_contract(void) {
     assert(mode == PAUSED && !pause_pointer);
     controls.alpha = 3;
     puts("PASS: bounded UTF-8 text, button release, touch selection and hidden-controls pause");
+}
+
+static void test_library_return(void) {
+    library_ready = true;
+    mode = PAUSED;
+    source = 1;
+    count = source_count[1] = 100;
+    page = 59;
+    selected = 61;
+    media = 81;
+    rom_data = malloc(256);
+    save_data = malloc(512);
+    assert(rom_data && save_data);
+    rom_loaded = save_pending = 1;
+    redraw = reading_save = writing_save = save_replace_pending = save_failed = 0;
+
+    pause_action(1);
+    assert(mode == PAUSED && library_return_pending && rom_data && save_data);
+    save_pending = 0;
+    save_replace_pending = 1;
+    library_return_tick();
+    assert(mode == PAUSED && library_return_pending);
+    save_replace_pending = 0;
+    save_failed = 1;
+    library_return_tick();
+    assert(mode == PAUSED && !library_return_pending && rom_data && save_data);
+    save_failed = 0;
+
+    pause_action(1);
+    assert(mode == MENU && !library_return_pending && !scan_pending && redraw);
+    assert(!rom_loaded && !rom_data && !save_data && media == 81);
+    assert(source == 1 && count == 100 && page == 59 && selected == 61);
+
+    const int x = MENU_MARGIN + 25, y = MENU_LIST_TOP + 5;
+    pxa_ui_pointer_data_t p = {.phase = PXA_POINTER_DOWN};
+    redraw = 0;
+    menu_pointer(&p, x, y);
+    p.phase = PXA_POINTER_MOVE;
+    menu_pointer(&p, x, y - 9);
+    assert(!redraw && page == 59);
+    menu_pointer(&p, x, y - MENU_LIST_PITCH);
+    assert(redraw && page == 60);
+    redraw = 0;
+    p.phase = PXA_POINTER_UP;
+    menu_pointer(&p, x, y - MENU_LIST_PITCH);
+    assert(!redraw && mode == MENU && selected == 61);
+
+    library_ready = false;
+    media = 0;
+    count = source_count[1] = 0;
+    puts("PASS: returning preserves the library viewport and waits for a successful save");
 }
 
 int main(int argc,char **argv){
@@ -395,6 +468,7 @@ int main(int argc,char **argv){
  puts("PASS: 12 gamepad buttons, independent players, auto hide, menu chord and multi-touch");
  test_menu_pointer_contract();
  test_import_contract();
+ test_library_return();
  test_display_resize_contract();
  test_game_surface_on_demand();
 }
