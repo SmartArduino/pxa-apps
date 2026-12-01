@@ -41,7 +41,9 @@ static int md_state_pack(md_state_stream_t *s,unsigned save) {
     return PicoStateFP(s,save,md_state_read,md_state_write,md_state_eof,md_state_seek);
 }
 static uint32_t md_state_layout(void) {
-    return 0x10000000u ^ (uint32_t)sizeof(Pico.m) ^ ((uint32_t)sizeof(Pico.video)<<8) ^ ((uint32_t)sizeof(void*)<<24) ^ (uint32_t)MD_STATE_META;
+    /* Snapshots made before SVP detection have no coprocessor state. */
+    const uint32_t hardware = (PicoIn.AHW & PAHW_SVP) ? 0x30000000u : 0x10000000u;
+    return hardware ^ (uint32_t)sizeof(Pico.m) ^ ((uint32_t)sizeof(Pico.video)<<8) ^ ((uint32_t)sizeof(void*)<<24) ^ (uint32_t)MD_STATE_META;
 }
 size_t emu_state_size(void) {
     if(!loaded)return 0;md_state_stream_t s={NULL,SIZE_MAX,0,0};

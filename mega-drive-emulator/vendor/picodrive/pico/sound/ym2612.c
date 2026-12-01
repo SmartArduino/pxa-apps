@@ -1828,6 +1828,9 @@ void YM2612ResetChip_(void)
 {
 	int i;
 
+	/* A silent first render can reuse the working context before any channel runs. */
+	memset(&crct, 0, sizeof(crct));
+
 	memset(ym2612.REGS, 0, sizeof(ym2612.REGS));
 
 	set_timers( 0x30 ); /* mode 0 , timer reset */

@@ -13,8 +13,8 @@
     0
   ],
   "id": "pxa-mega-drive",
-  "version": "0.1.15",
-  "release_sequence": 19,
+  "version": "0.1.16",
+  "release_sequence": 20,
   "name": "Mega Drive Emulator",
   "description": "Mega Drive Emulator for PXA with SD/flash library, audio and touch/gamepad controls",
   "build": {

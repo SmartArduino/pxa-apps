@@ -33,6 +33,54 @@ static uint32_t run(void){
     return crc;
 }
 
+#ifdef EMU_PAGING_MD
+static void assert_svp_mapping(void) {
+    assert((PicoIn.AHW & PAHW_SVP) && svp && PicoDmaHook);
+    assert(svp->iram_rom[0x900] == 0x12);
+    unsigned short *base = NULL;
+    u32 mask = 0;
+    assert(PicoDmaHook(0x20000, 2, &base, &mask) == 0x1fffe);
+    assert(base && mask == 0x1ffff);
+    assert(base[mask >> 1] == 0x3c4d && base[0] == 0x5e6f);
+}
+
+static void test_md_svp(const uint8_t *header) {
+    const size_t cartridge_size = 2u * 1024 * 1024;
+    uint8_t *data = calloc(1, EMU_ROM_CAPACITY(cartridge_size));
+    uint8_t *resident = malloc(EMU_ROM_CAPACITY(cartridge_size));
+    assert(data && resident);
+    memcpy(data, header, 0x200);
+    memcpy(data + 0x150, "Virtua Racing", 13);
+    memcpy(resident, data, EMU_ROM_CAPACITY(cartridge_size));
+    assert(!emu_core_load(resident, cartridge_size));
+    assert(!(PicoIn.AHW & PAHW_SVP) && !svp);
+    emu_core_close();
+
+    memcpy(data + 0x810, "OHMP", 4);
+    data[0x901] = 0x12;
+    data[0x3fffe] = 0x3c;
+    data[0x3ffff] = 0x4d;
+    data[0x20000] = 0x5e;
+    data[0x20001] = 0x6f;
+    memcpy(resident, data, EMU_ROM_CAPACITY(cartridge_size));
+    assert(!emu_core_load(resident, cartridge_size));
+    assert_svp_mapping();
+    emu_core_close();
+    assert(!svp);
+
+    memcpy(data + 0x150, "VIRTUA RACING", 13);
+    image_t image = {data, cartridge_size, 0, 0};
+    rom_source_t source = {&image, read_image, cartridge_size, rom_crc32(0, data, cartridge_size)};
+    assert(!emu_core_load_source(&source, 128 * 1024));
+    assert_svp_mapping();
+    assert(!emu_core_rom_cache()->error);
+    emu_core_close();
+    assert(!svp);
+    free(resident);
+    free(data);
+}
+#endif
+
 #ifdef EMU_PAGING_SNES
 static uint32_t hdma_trace(void){
     extern uint8_t *HDMAMemPointers[8],*HDMABasePointers[8];
@@ -178,7 +226,9 @@ int main(int argc,char **argv){
     emu_core_close();free(data);
     size_t large_size=8u*1024*1024;data=malloc(large_size);assert(data);
     for(unsigned bank=0;bank<16;++bank)memset(data+bank*0x80000,bank,0x80000);
-    memcpy(data,plain,n);free(plain);
+    memcpy(data,plain,n);
+    test_md_svp(plain);
+    free(plain);
     image=(image_t){data,large_size,0,0};source=(rom_source_t){&image,read_image,large_size,rom_crc32(0,data,large_size)};
     assert(!emu_core_load_source(&source,512*1024));
     extern void carthw_ssf2_write8(unsigned,unsigned);
