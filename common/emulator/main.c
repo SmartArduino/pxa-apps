@@ -84,6 +84,7 @@ static unsigned reading_save, writing_save, save_pending, save_replace_pending, 
 static unsigned save_failed;
 static unsigned rom_loaded, background, redraw = 1;
 static unsigned display_divisor = 1;
+static unsigned display_game_pending;
 static char **rom_names[2], **names;
 static unsigned name_capacity[2], scan_errors;
 static unsigned source_count[2], preferred_source;
@@ -599,6 +600,7 @@ static void open_library(void) {
     count = page = selected = 0;
     scan_pending = 1;menu_focus=0;menu_repeat_buttons=0;menu_repeat_at=0;
     mode = MENU;
+    display_game_pending = 0;
     render_pending=0;
     redraw = 1;
     library_scan_source(0);
@@ -653,10 +655,18 @@ static void remember_save_baseline(void) {
     }
 }
 
+static int ensure_display_surface(void);
+
 static void game_ready(void) {
+    reading_save = 0;
+    if (!surface) {
+        if (ensure_display_surface()) fail("Cannot create game display");
+        else display_game_pending = 1;
+        return;
+    }
+    display_game_pending = 0;
     remember_save_baseline();
     emu_core_set_audio_enabled(audio!=0);
-    reading_save = 0;
     rom_loaded = 1;
     if (register_display_buffers()) { fail("Cannot allocate game display"); return; }
     if (!menu_dismiss()) { fail("Cannot dismiss menu"); return; }
@@ -739,6 +749,8 @@ static void select_rom(unsigned n) {
     rom_paged = 0;
     selected = n;
     mode = LOADING;
+    display_game_pending = 0;
+    if (ensure_display_surface()) { fail("Cannot create game display"); return; }
     (void)pxa_window_keep_screen_on(1);
     rom_load_started = micros();
     redraw = 1;
@@ -1238,6 +1250,11 @@ static void frontend_reset_video(void) {
 #include "surface_resize.h"
 #undef frontend_display_canvas
 
+static int ensure_display_surface(void) {
+    if (surface || display_surface_pending) return PXA_STATUS_OK;
+    return request_display_surface();
+}
+
 int32_t pxa_app_start(const uint8_t *config, uint32_t size) {
     pxa_i18n_init_from_start_config(&i18n, &pxa_app_i18n_bundle, config, size);
     pxa_ui_environment_t env = {0};
@@ -1268,8 +1285,12 @@ int32_t pxa_app_start(const uint8_t *config, uint32_t size) {
 #if EMU_HAS_INDEXED_VIDEO
     pxa_game_render_create_raster(T_RASTER,256);
 #endif
-    int r=request_display_surface();if(r)return r;
-    r = pxa_clock_set_period(16);
+    /* The retained library can draw while the Host applies landscape. */
+    if (!system_menu_supported) {
+        int status = ensure_display_surface();
+        if (status) return status;
+    }
+    int r = pxa_clock_set_period(16);
     if (r) return r;
     pxa_clock_limits(T_LIMITS);
     pxa_fs_request_path(PXA_FS_MAKE_DIRECTORY, T_MKDIR, "roms", 4);
@@ -1354,20 +1375,22 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
     pxa_ui_environment_t env;
     if (pxa_ui_parse_environment_event(&e, &env)) {
         int resized=display_environment_changed(&env);
-        if(resized)return resized<0?resized:PXA_EVENT_HANDLED;
-        input_density_q16 = env.density_q16;
-        menu_environment(&env);
-        if (!system_menu_supported && register_display_buffers())
+        if (resized < 0) return resized;
+        if (!resized) {
+            input_density_q16 = env.density_q16 ? env.density_q16 : 65536;
+            menu_environment(&env);
+            release_input();
+            emu_controls_set_area(&controls,menu_area);
+            update_locale();
+            unsigned fit=video_renderer.fit;
+            emu_video_deinit(&video_renderer);
+            emu_video_init_display(&video_renderer,width,height,menu_area,display_corner_radii,fit);
+            emu_video_set_stride(&video_renderer,surface_stride?surface_stride:width);
+            clear_frames=3;
+            redraw = 1;
+        }
+        if (!system_menu_supported && (ensure_display_surface() || register_display_buffers()))
             return PXA_STATUS_INTERNAL;
-        release_input();
-        emu_controls_set_area(&controls,menu_area);
-        update_locale();
-        unsigned fit=video_renderer.fit;
-        emu_video_deinit(&video_renderer);
-        emu_video_init_display(&video_renderer,width,height,menu_area,display_corner_radii,fit);
-        emu_video_set_stride(&video_renderer,surface_stride?surface_stride:width);
-        clear_frames=3;
-        redraw = 1;
         return PXA_EVENT_HANDLED;
     }
     pxa_ui_theme_t theme;
@@ -1456,6 +1479,7 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             return PXA_STATUS_INTERNAL;
         surface_visible = !visible;
         if (!surface_visibility(visible)) return PXA_STATUS_INTERNAL;
+        if (display_game_pending && mode == LOADING) game_ready();
         return PXA_EVENT_HANDLED;
     }
     if (e.service == PXA_CLOCK_SERVICE && e.token == T_CONFIGURE) {

@@ -14,10 +14,12 @@ static int request_display_surface(void) {
 static int resize_display(const pxa_ui_environment_t *env) {
     unsigned w=env->width,h=env->height;
     if(!frontend_display_canvas(&w,&h) || (w==width && h==height))return 0;
+    const int recreate = surface != 0;
     if(surface) {int status=pxa_close_handle(surface);if(status)return status;surface=0;}
     width=w;height=h;
     input_density_q16=env->density_q16?env->density_q16:65536;
     menu_environment(env);release_input();frontend_reset_video();update_locale();redraw=1;
+    if (!recreate) return 1;
     int status=request_display_surface();
     return status?status:1;
 }

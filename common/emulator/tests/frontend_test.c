@@ -1,8 +1,16 @@
 /* Exercise actual PXA event codecs: separate pads, twelve buttons and menu chord. */
 #include "../main.c"
 #include <assert.h>
-static unsigned control_calls;
-int32_t pxa_call(uint32_t route,uint64_t token,const uint8_t *data,uint32_t size){(void)route;(void)token;(void)data;(void)size;++control_calls;return 0;}
+static unsigned control_calls, surface_creates;
+int32_t pxa_call(uint32_t route,uint64_t token,const uint8_t *data,uint32_t size) {
+    (void)token;
+    (void)data;
+    (void)size;
+    ++control_calls;
+    if ((uint16_t)route == PXA_SURFACE_SERVICE && (route >> 16) == PXA_SURFACE_CREATE)
+        ++surface_creates;
+    return 0;
+}
 static unsigned surface_ready,surface_presented,surface_registered;
 static const uint64_t audio_session = UINT64_C(1) << 32;
 static int32_t audio_result;
@@ -114,6 +122,36 @@ static void test_save_baseline(const char *path) {
 }
 #include "import_contract.h"
 #include "display_resize_contract.h"
+static void test_game_surface_on_demand(void) {
+    pxa_ui_environment_t env = {
+        .width = 480, .height = 854, .density_q16 = 65536, .features = EMU_UI_SIZED_TEXT,
+    };
+    surface = 0;
+    display_environment = env;
+    menu_environment(&env);
+    const unsigned before = surface_creates;
+    env.width = 854;
+    env.height = 480;
+    assert(display_environment_changed(&env) == 1);
+    assert(width == 854 && height == 480 && !surface && !display_surface_pending);
+    assert(surface_creates == before);
+
+    mode = LOADING;
+    reading_save = 1;
+    assert(!ensure_display_surface() && display_surface_pending);
+    assert(surface_creates == before + 1);
+    game_ready();
+    assert(mode == LOADING && display_game_pending && !reading_save && !rom_loaded);
+    assert(surface_creates == before + 1);
+    mode = MENU;
+    display_game_pending = 0;
+    assert(!display_surface_created(123) && !display_surface_pending);
+    assert(surface_creates == before + 1);
+    assert(!pxa_close_handle(surface));
+    surface = 0;
+    puts("PASS: rotated retained library needs no surface and cartridge waits for a pending display");
+}
+
 int main(int argc,char **argv){
  assert(argc==2);test_save_baseline(argv[1]);
  emu_controls_init(&controls,320,240,(emu_display_rect_t){0,0,320,240});mode=PLAYING;background=0;release_input();
@@ -146,5 +184,6 @@ int main(int argc,char **argv){
  test_menu_contract();
  puts("PASS: 12 gamepad buttons, independent players, auto hide, menu chord and multi-touch");
  test_import_contract();
-    test_display_resize_contract();
+ test_display_resize_contract();
+ test_game_surface_on_demand();
 }
