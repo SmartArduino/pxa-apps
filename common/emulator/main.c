@@ -1891,14 +1891,12 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             free(reserve);
             if(!rom_data){
                 rom_paged=1;
-                if(source && media_read_at_bytes>PXA_ROM_LEGACY_READ_BYTES) {
-                    rom_file.large_packet=malloc(PXA_FS_READ_AT_HEADER_BYTES+media_read_at_bytes);
-                    if(rom_file.large_packet)rom_file.large_capacity=media_read_at_bytes;
-                }
+                if(source && media_read_at_bytes>PXA_ROM_LEGACY_READ_BYTES)
+                    pxa_rom_allocate_packet(&rom_file,media_read_at_bytes);
 #ifdef EMU_ROM_CACHE_PREFIX_BYTES
                 /* Verify directly into the core's first bank. If allocation
                  * fails, the core can still allocate it after verification. */
-                rom_cache_prefix = malloc(EMU_ROM_CACHE_PREFIX_BYTES);
+                rom_cache_prefix = aligned_alloc(PXA_ROM_READ_ALIGNMENT, EMU_ROM_CACHE_PREFIX_BYTES);
 #endif
             }
             return PXA_EVENT_HANDLED;

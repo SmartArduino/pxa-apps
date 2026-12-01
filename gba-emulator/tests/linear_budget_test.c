@@ -25,8 +25,17 @@ int main(int argc,char **argv) {
     void *menu=calloc(1,400u*240u*2u);
     void *names_reserve=calloc(1,128u*1024u);
     assert(display && menu && names_reserve);
+    uint8_t *read_payload=pxa_rom_packet(&rom_file)+PXA_FS_READ_AT_HEADER_BYTES;
+    assert((uintptr_t)read_payload%PXA_ROM_READ_ALIGNMENT==0);
+    assert(pxa_rom_capacity(&rom_file)==PXA_ROM_LEGACY_READ_BYTES);
+    memset(read_payload,0xa5,pxa_rom_capacity(&rom_file));
+    pxa_rom_allocate_packet(&rom_file,PXA_FS_READ_AT_MAX_BYTES);
+    read_payload=pxa_rom_packet(&rom_file)+PXA_FS_READ_AT_HEADER_BYTES;
+    assert((uintptr_t)read_payload%PXA_ROM_READ_ALIGNMENT==0);
+    assert(pxa_rom_capacity(&rom_file)==PXA_FS_READ_AT_MAX_BYTES);
+    memset(read_payload,0xa5,pxa_rom_capacity(&rom_file));
     rom_source_t source={rom,read_cartridge,32u*1024u*1024u,0x12345678};
-    uint8_t *prefix=malloc(EMU_ROM_CACHE_PREFIX_BYTES);
+    uint8_t *prefix=aligned_alloc(PXA_ROM_READ_ALIGNMENT,EMU_ROM_CACHE_PREFIX_BYTES);
     assert(prefix && !read_cartridge(rom,0,prefix,EMU_ROM_CACHE_PREFIX_BYTES));
     assert(!emu_core_load_verified_source(&source,EMU_ROM_CACHE_BUDGET,prefix));
     const rom_cache_t *cache=emu_core_rom_cache();
@@ -41,6 +50,7 @@ int main(int argc,char **argv) {
         assert(!emu_state_load(state,state_bytes));
     }
     assert(!cache->error);
-    free(battery);free(state);emu_core_close();free(names_reserve);free(menu);free(display);free(rom);
+    free(battery);free(state);emu_core_close();close_rom_source();
+    free(names_reserve);free(menu);free(display);free(rom);
     puts("PASS: 32-MiB paged ROM, 2-MiB cache, 800x480 buffers, battery and snapshot rollback fit");
 }
