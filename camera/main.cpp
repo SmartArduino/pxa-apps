@@ -370,11 +370,8 @@ struct CameraApp {
         refresh();
         co_return pxa::Result<void>{};
     }
-    pxa::ImageDecodeOptions image_options() {
-        const auto display=environment.display().get();
-        return {.max_width=uint16_t(std::clamp(display.width, uint32_t(240), uint32_t(960))),
-            .max_height=uint16_t(std::clamp(display.height, uint32_t(240), uint32_t(960))),
-            .max_pixels=854*480,
+    pxa::ImageDecodeOptions image_options() const {
+        return {.max_width=320, .max_height=320, .max_pixels=102400,
             .max_encoded_bytes=viewing_jpeg_limit, .formats=pxa::ImageFormats::jpeg};
     }
     void close_microphone() {
@@ -1000,10 +997,13 @@ struct CameraApp {
     }
     pxa::Task<bool> show_photo_native(uint32_t epoch) {
         const auto header=std::min<uint64_t>(read_body.size(),media_size);
-        if (!playback_file.supports_read_at() || !header || media_size>viewing_jpeg_limit) co_return false;
-        if (auto read=co_await read_exact(playback_file,0,header); !read || !current_media(epoch))
-            co_return false;
-        const auto dimensions=camera_media::jpeg_size(std::span(read_body).first(header));
+        if (!header || media_size>viewing_jpeg_limit) co_return false;
+        // Private files can support sequential reads without advertising the
+        // scoped READ_AT feature. The newly opened viewer file is at byte 0.
+        auto received=playback_file.read(std::span(read_body).first(header));
+        if (!received || !*received || !current_media(epoch)) co_return false;
+        playback_file_position=*received;
+        const auto dimensions=camera_media::jpeg_size(std::span(read_body).first(*received));
         if (!dimensions.width || !dimensions.height) co_return false;
         camera_media::MovieInfo still{};
         still.size=dimensions;
