@@ -216,8 +216,12 @@ messages:
     source: "Delete"
     context: Remove selected snapshot with confirmation
     max_bytes: 112
+  ui.cancel:
+    source: "Cancel"
+    context: Cancel snapshot deletion
+    max_bytes: 32
   ui.delete.confirm:
-    source: "Confirm again to delete selected state"
+    source: "Delete this save state?"
     context: Snapshot deletion confirmation
     max_bytes: 112
   ui.import:

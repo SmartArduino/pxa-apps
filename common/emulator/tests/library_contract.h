@@ -40,6 +40,7 @@ static void test_library_contract(const char *extension) {
     names=NULL;source_count[1]=0;directory=media=0;scan_pending=0;
 }
 
+#ifndef EMU_LIBRARY_TEST_NO_MEDIA_TIMEOUT
 static void library_test_media_path(int32_t status, const char *path) {
     uint8_t payload[1024]={0},packet[1056];uint32_t size;
     size_t length=path?strlen(path):0;
@@ -71,3 +72,4 @@ static void test_media_path_contract(void) {
     tick(3001000);assert(!sd_media_path_pending && redraw);
     background=0;
 }
+#endif

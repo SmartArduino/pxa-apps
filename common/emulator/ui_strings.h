@@ -52,6 +52,7 @@
 
 #define UI_DELETE_STATE pxa_i18n_cstr(&i18n,PXA_MSG_UI_DELETE_STATE)
 #define UI_DELETE_CONFIRM pxa_i18n_cstr(&i18n,PXA_MSG_UI_DELETE_CONFIRM)
+#define UI_CANCEL pxa_i18n_cstr(&i18n,PXA_MSG_UI_CANCEL)
 
 #define UI_IMPORT pxa_i18n_cstr(&i18n,PXA_MSG_UI_IMPORT)
 #define UI_IMPORT_PURPOSE pxa_i18n_cstr(&i18n,PXA_MSG_UI_IMPORT_PURPOSE)

@@ -52,7 +52,8 @@ translations:
   ui.new.state: "新增存档"
 
   ui.delete.state: "删除"
-  ui.delete.confirm: "再次确认以删除选中的存档"
+  ui.cancel: "取消"
+  ui.delete.confirm: "删除这份即时存档？"
   ui.import: "导入ROM"
   ui.import.purpose: "选择游戏ROM，复制到此应用的媒体目录"
   ui.importing: "正在导入ROM…"

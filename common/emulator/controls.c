@@ -21,6 +21,16 @@ static int inside(int x,int y,int w,int h,int radius) {
     return dx*dx+dy*dy<radius*radius;
 }
 
+static bool direction_glyph(unsigned direction, unsigned x, unsigned y) {
+    static const uint8_t chevron[8] = {0, 0x0c, 0x18, 0x30, 0x30, 0x18, 0x0c, 0};
+    switch (direction) {
+    case EMU_CONTROL_LEFT: return (chevron[y] >> (7 - x)) & 1;
+    case EMU_CONTROL_RIGHT: return (chevron[y] >> x) & 1;
+    case EMU_CONTROL_UP: return (chevron[x] >> (7 - y)) & 1;
+    default: return (chevron[7 - x] >> y) & 1;
+    }
+}
+
 /* One byte per span: two bits for the mask part and six for length - 1.
  * Each row's count lets drawing skip clean rows without decoding them. */
 static size_t encode_mask_row(uint8_t *out,size_t capacity,const uint8_t *row,unsigned width) {
@@ -92,7 +102,8 @@ void emu_controls_set_area(emu_controls_t *c,emu_display_rect_t safe) {
                 for(unsigned xx=0;xx<lw;++xx) {
                     unsigned sx=xx*logical_width/lw;
                     unsigned ink;
-                    if(i==EMU_CONTROL_MENU)ink=sy>=1 && sy<=6 && (0x66 & (1u<<sx));
+                    if(i<=EMU_CONTROL_DOWN)ink=direction_glyph(i,sx,sy);
+                    else if(i==EMU_CONTROL_MENU)ink=sy>=1 && sy<=6 && (0x66 & (1u<<sx));
                     else if(small)ink=sx%6<5 && (small_letter(b->label[sx/6],sy)&(1u<<(4-sx%6)));
                     else ink=font8x8_basic[(unsigned char)b->label[0]&127][sy]&(1u<<sx);
                     int at=left+(int)xx;

@@ -348,23 +348,43 @@ static void test_menu_pointer_contract(void) {
     assert(slot_focus == 1);
 
     slot_total = slot_cached = 2;
-    const menu_box_t second_slot = {MENU_MARGIN + 8, MENU_LIST_TOP + MENU_LIST_PITCH, 100, 20};
+    const menu_box_t second_slot = {menu_margin() + 8, MENU_LIST_TOP + MENU_LIST_PITCH, 100, 20};
     tap_menu_box(second_slot, PXA_POINTER_DOWN);
     tap_menu_box(second_slot, PXA_POINTER_UP);
     assert(slot_selected == 1 && !slot_phase);
     tap_menu_box(menu_slot_footer(2), PXA_POINTER_DOWN);
     tap_menu_box(menu_slot_footer(2), PXA_POINTER_UP);
-    assert(slot_delete_pending && !slot_phase);
+    assert(slot_delete_pending && !slot_phase && slot_confirm_focus == 1);
     tap_menu_box(menu_slot_footer(1), PXA_POINTER_DOWN);
-    tap_menu_box(menu_slot_footer(1), PXA_POINTER_UP);
+    tap_menu_box(menu_slot_confirmation(1), PXA_POINTER_UP);
     assert(slot_delete_pending && !slot_phase);
-    const menu_box_t first_slot = {MENU_MARGIN + 8, MENU_LIST_TOP, 100, 20};
+    const menu_box_t first_slot = {menu_margin() + 8, MENU_LIST_TOP, 100, 20};
     tap_menu_box(first_slot, PXA_POINTER_DOWN);
     tap_menu_box(first_slot, PXA_POINTER_UP);
-    assert(!slot_selected && !slot_delete_pending && !slot_phase);
+    assert(slot_selected == 1 && slot_delete_pending && !slot_phase);
+    menu_controller_action(PXA_CONTROLLER_Y);
+    assert(slot_delete_pending && !slot_phase);
+    menu_controller_action(PXA_CONTROLLER_A);
+    assert(slot_selected == 1 && !slot_delete_pending && !slot_phase && mode == STATES);
+    tap_menu_box(menu_slot_footer(2), PXA_POINTER_DOWN);
+    tap_menu_box(menu_slot_footer(2), PXA_POINTER_UP);
+    // Repeating the original tap cannot delete. It lands inside Cancel.
+    tap_menu_box(menu_slot_footer(2), PXA_POINTER_DOWN);
+    tap_menu_box(menu_slot_footer(2), PXA_POINTER_UP);
+    assert(!slot_delete_pending && !slot_phase && mode == STATES);
+    tap_menu_box(menu_slot_footer(2), PXA_POINTER_DOWN);
+    tap_menu_box(menu_slot_footer(2), PXA_POINTER_UP);
+    menu_controller_action(PXA_CONTROLLER_LEFT);
+    assert(slot_delete_pending && !slot_phase && !slot_confirm_focus);
+    menu_controller_action(PXA_CONTROLLER_B);
+    assert(!slot_delete_pending && !slot_phase && mode == STATES);
     tap_menu_box(menu_slot_footer(3), PXA_POINTER_DOWN);
     tap_menu_box(menu_slot_footer(3), PXA_POINTER_UP);
     assert(mode == PAUSED);
+    pause_selected = PAUSE_CHOICES - 1;
+    menu_controller_action(PXA_CONTROLLER_START);
+    assert(mode == PLAYING && !exit_requested);
+    pause_game();
     tap_menu_box(menu_resume_box(), PXA_POINTER_DOWN);
     tap_menu_box(menu_resume_box(), PXA_POINTER_UP);
     assert(mode == PLAYING);
@@ -382,6 +402,49 @@ static void test_menu_pointer_contract(void) {
     assert(mode == PAUSED && !pause_pointer);
     controls.alpha = 3;
     puts("PASS: bounded UTF-8 text, button release, touch selection and hidden-controls pause");
+}
+
+static void test_menu_layout_and_sources(void) {
+    const emu_display_rect_t saved_area = menu_area;
+    const uint32_t saved_zoom = menu_zoom_q16;
+    menu_zoom_q16 = 65536;
+    for (unsigned w = 240; w <= 428; w += 188) {
+        menu_area = (emu_display_rect_t){0, 0, w, 240};
+        const menu_box_t resume = menu_resume_box();
+        assert(resume.x * 2 + resume.w == (int)w && resume.y + resume.h <= PAUSE_TOP);
+        assert(pause_rows() == PAUSE_CHOICES - 1);
+        const menu_box_t import = menu_footer(1);
+        assert(import.x * 2 + import.w == (int)w && import.w >= 100);
+        const menu_box_t remove = menu_slot_footer(2);
+        assert(menu_hit(menu_slot_confirmation(1), remove.x + remove.w / 2, remove.y + 5));
+    }
+    menu_area = (emu_display_rect_t){0, 0, 240, 240};
+    uint8_t icon_bytes[48];
+    pxa_canvas_frame_t icon_frame;
+    pxa_canvas_begin(&icon_frame, icon_bytes, sizeof(icon_bytes));
+    menu_commands = &icon_frame;
+    draw_menu_icon(NULL, 6, 6, MENU_ICON_PLAY, UI_INK);
+    menu_commands = NULL;
+    assert(icon_frame.records == 1 && icon_frame.length == 31);
+    assert(icon_bytes[0] == PXA_CANVAS_DRAW_TEXT_BOX && icon_bytes[24] == PXA_CANVAS_FONT_ICON);
+    assert(!memcmp(icon_bytes + 28, PXA_CANVAS_ICON_PLAY, 3));
+
+    source = 0;
+    source_count[0] = count = 40;
+    source_count[1] = 20;
+    selected = 16;
+    page = 14;
+    switch_library_source(1);
+    selected = 7;
+    page = 4;
+    switch_library_source(0);
+    assert(source == 0 && count == 40 && selected == 16 && page == 14);
+    switch_library_source(1);
+    assert(source == 1 && count == 20 && selected == 7 && page == 4);
+    source_count[0] = source_count[1] = count = selected = page = 0;
+    source_page[0] = source_page[1] = source_selection[0] = source_selection[1] = 0;
+    menu_zoom_q16 = saved_zoom;
+    menu_area = saved_area;
 }
 
 static void test_library_return(void) {
@@ -415,7 +478,7 @@ static void test_library_return(void) {
     assert(!rom_loaded && !rom_data && !save_data && media == 81);
     assert(source == 1 && count == 100 && page == 59 && selected == 61);
 
-    const int x = MENU_MARGIN + 25, y = MENU_LIST_TOP + 5;
+    const int x = menu_margin() + 25, y = MENU_LIST_TOP + 5;
     pxa_ui_pointer_data_t p = {.phase = PXA_POINTER_DOWN};
     redraw = 0;
     menu_pointer(&p, x, y);
@@ -467,6 +530,7 @@ int main(int argc,char **argv){
  test_menu_contract();
  puts("PASS: 12 gamepad buttons, independent players, auto hide, menu chord and multi-touch");
  test_menu_pointer_contract();
+ test_menu_layout_and_sources();
  test_import_contract();
  test_library_return();
  test_display_resize_contract();

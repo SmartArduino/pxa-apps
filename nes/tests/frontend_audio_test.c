@@ -1,6 +1,7 @@
 /* GPL-2.0-or-later: exercise the frontend through real PXA event codecs. */
 #include "../main.c"
 #include <assert.h>
+#define EMU_LIBRARY_TEST_NO_MEDIA_TIMEOUT /* NES only displays the optional reply. */
 #include "../../common/emulator/tests/library_contract.h"
 static unsigned calls[20][8],closed,io_calls;
 static uint32_t rejected_route;

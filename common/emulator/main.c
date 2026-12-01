@@ -47,7 +47,7 @@ enum { T_SURFACE = 1, T_LAYER, T_ROOT, T_DIR, T_ENTRY, T_ROM, T_SAVE_READ,
        T_LIMITS, T_CONFIGURE, T_WINDOW, T_MKDIR, T_ASSET, T_STATS, T_MEDIA_PATH, T_RASTER,
        T_MEDIA_LIMITS, T_ROM_REWIND, T_NATIVE_GBA };
 enum { MENU, LOADING, PLAYING, PAUSED, ERROR_SCREEN, STATES };
-enum { PAUSE_TOP = 68, PAUSE_PITCH = 30, PAUSE_CHOICES = 8 };
+enum { PAUSE_TOP = 85, PAUSE_PITCH = 21, PAUSE_CHOICES = 8 };
 
 static uint16_t *frames;
 static void *frames_raw;
@@ -98,6 +98,7 @@ static unsigned display_game_pending;
 static char **rom_names[2], **names;
 static unsigned name_capacity[2], scan_errors;
 static unsigned source_count[2], preferred_source;
+static unsigned source_page[2], source_selection[2];
 static char message[112];
 static char save_path[40], save_tmp[48];
 static uint8_t *rom_data, *save_data;
@@ -285,17 +286,34 @@ static void paint_slots(uint16_t *out);
 static unsigned list_rows(unsigned top,unsigned bottom,unsigned pitch);
 
 static unsigned pause_rows(void) {
-    unsigned n = (menu_height() - PAUSE_TOP - 18) / PAUSE_PITCH;
-    return n ? n : 1;
+    return list_rows(PAUSE_TOP, 8, PAUSE_PITCH);
+}
+
+static unsigned library_rows(void) {
+    return list_rows(MENU_LIST_TOP, MENU_LIBRARY_BOTTOM - MENU_LIST_TOP, MENU_LIST_PITCH);
+}
+
+static void switch_library_source(unsigned next) {
+    if (source == next || !source_count[next]) return;
+    source_page[source] = page;
+    source_selection[source] = selected;
+    source = next;
+    names = rom_names[source];
+    count = source_count[source];
+    selected = source_selection[source];
+    const unsigned rows = library_rows();
+    const unsigned max_top = count > rows ? count - rows : 0;
+    page = source_page[source] < max_top ? source_page[source] : max_top;
 }
 
 static void scroll_bar(uint16_t *out, unsigned top, unsigned rows, unsigned total,
                        unsigned y, unsigned height) {
     if (total <= rows) return;
-    rect(out, menu_width() - 18, y, 2, height, UI_EDGE);
+    const int x = menu_width() - menu_margin() + 4;
+    rect(out, x, y, 2, height, UI_EDGE);
     unsigned thumb = height * rows / total;
     if (thumb < 8) thumb = 8;
-    rect(out, menu_width() - 18, y + (height - thumb) * top / (total - rows), 2, thumb, UI_ACCENT);
+    rect(out, x, y + (height - thumb) * (uint64_t)top / (total - rows), 2, thumb, UI_ACCENT);
 }
 
 static unsigned library_source_slots(unsigned tabs) {
@@ -306,23 +324,24 @@ static unsigned library_source_slots(unsigned tabs) {
 }
 
 static menu_box_t library_tab(unsigned slots, unsigned index) {
-    const int counter = count ? 48 : 0;
-    return menu_column(MENU_MARGIN, MENU_TAB_TOP, menu_width() - 2 * MENU_MARGIN - counter,
+    const int counter = count ? 51 : 0;
+    return menu_column(menu_margin(), MENU_TAB_TOP, menu_inner_width() - counter,
                        slots, index);
 }
 
 static void paint_library(uint16_t *out) {
-    const int w = menu_width(), h = menu_height(), inner = w - 2 * MENU_MARGIN;
+    const int w = menu_width(), h = menu_height(), left = menu_margin(), inner = menu_inner_width();
     const unsigned tabs = !!source_count[0] + !!source_count[1];
     const unsigned slots = library_source_slots(tabs);
     unsigned slot = 0;
     for (unsigned n = 0; n < 2; ++n) {
         if (!source_count[n]) continue;
         const menu_box_t box = library_tab(slots, slot++);
-        menu_button(out, box, MENU_ICON_NONE, n ? UI_SD : UI_FLASH,
+        menu_button(out, box, box.w >= 69 ? (n ? MENU_ICON_CARD : MENU_ICON_STORAGE) : MENU_ICON_NONE,
+                    n ? UI_SD : UI_FLASH,
                     source == n ? UI_ACCENT : UI_CARD);
         if (source == n && menu_focus == MENU_FOCUS_SOURCE)
-            rect(out, box.x + 5, box.y + box.h - 4, box.w - 10, 2, UI_ON_ACCENT);
+            menu_focus_mark(out, box, UI_ON_ACCENT);
     }
 #ifdef PXA_EMU_NATIVE_GBA
     if (slots > tabs) {
@@ -335,83 +354,93 @@ static void paint_library(uint16_t *out) {
         char position[24];
         /* When browsing with touch the viewport may have moved away from the
          * last selection. Indicate its first visible game's position then. */
-        const unsigned visible = list_rows(MENU_LIST_TOP,
-            MENU_LIBRARY_BOTTOM - MENU_LIST_TOP, MENU_LIST_PITCH);
+        const unsigned visible = library_rows();
         const unsigned current = selected >= page && selected - page < visible ? selected : page;
-        if (count < 100) snprintf(position, sizeof(position), "%u/%u", current + 1, count);
+        if (count < 1000) snprintf(position, sizeof(position), "%u/%u", current + 1, count);
         else snprintf(position, sizeof(position), "%u", count);
-        menu_text(out, w - MENU_MARGIN - 44, MENU_TAB_TOP, 44, MENU_BAR_HEIGHT, position, UI_MUTED, 2);
+        menu_text(out, w - left - 47, MENU_TAB_TOP, 47, MENU_BAR_HEIGHT, position, UI_MUTED, 2);
         for (unsigned row = 0; row < visible && page + row < count; ++row) {
             const unsigned n = page + row;
             const int y = MENU_LIST_TOP + (int)row * MENU_LIST_PITCH;
             const bool focused = n == selected && menu_focus == MENU_FOCUS_LIST;
-            card(out, MENU_MARGIN, y, inner, 20, focused ? UI_FOCUS : UI_CARD);
-            draw_menu_icon(out, MENU_MARGIN + 7, y + 4, MENU_ICON_CARTRIDGE, focused ? UI_ACCENT : UI_MUTED);
-            menu_text(out, MENU_MARGIN + 27, y, inner - 52, 20, names[n], UI_INK, 0);
-            draw_menu_icon(out, w - MENU_MARGIN - 20, y + 4, MENU_ICON_CHEVRON, focused ? UI_ACCENT : UI_MUTED);
+            const menu_box_t box = {left, y, inner, MENU_ROW_HEIGHT};
+            const uint16_t accent = focused ? UI_ACCENT : UI_MUTED;
+            card(out, box.x, box.y, box.w, box.h, focused ? UI_FOCUS : UI_CARD);
+            if (focused) menu_focus_mark(out, box, accent);
+            draw_menu_icon(out, left + 9, y + 4, MENU_ICON_CARTRIDGE, accent);
+            menu_text_sized(out, left + 30, y, inner - 55, box.h, names[n], UI_INK, 0, false);
+            draw_menu_icon(out, w - left - 20, y + 4, MENU_ICON_CHEVRON, accent);
         }
         scroll_bar(out, page, visible, count, MENU_LIST_TOP, visible * MENU_LIST_PITCH - 2);
     } else {
-        card(out, MENU_MARGIN, 55, inner, 112, UI_CARD);
-        draw_menu_icon(out, (w - 12) / 2, 64, MENU_ICON_CARTRIDGE, UI_ACCENT);
-        if (scan_pending || import_pending) {
-            menu_text(out, MENU_MARGIN + 10, 86, inner - 20, 24,
-                      scan_pending ? UI_SCANNING : UI_IMPORTING, UI_INK, 1);
-        } else {
-            menu_button(out, menu_empty_import_box(), MENU_ICON_IMPORT, UI_IMPORT, UI_ACCENT);
+        const int top = (h - 124) / 2;
+        const bool busy = scan_pending || import_pending;
+        card(out, left, top, inner, 124, UI_CARD);
+        draw_menu_icon(out, (w - 12) / 2, top + 13, MENU_ICON_CARTRIDGE, UI_ACCENT);
+        menu_text(out, left + 10, top + 30, inner - 20, 25,
+                  scan_pending ? UI_SCANNING : (import_pending ? UI_IMPORTING : UI_NO_ROMS), UI_INK, 1);
+        if (!busy) {
+            const menu_box_t import = menu_empty_import_box();
+            menu_button(out, import, MENU_ICON_IMPORT, UI_IMPORT, UI_ACCENT);
+            if (menu_focus == MENU_FOCUS_IMPORT) menu_focus_mark(out, import, UI_ON_ACCENT);
+            menu_text(out, left + 10, top + 94, inner - 20, 20, UI_EMPTY_HELP, UI_MUTED, 1);
         }
-        menu_text(out, MENU_MARGIN + 10, 118, inner - 20, 20, UI_FLASH_PATH, UI_MUTED, 1);
-        menu_text(out, MENU_MARGIN + 10, 137, inner - 20, 20, "roms/", UI_MUTED, 1);
     }
-    const enum menu_icon icons[] = {MENU_ICON_REFRESH, MENU_ICON_IMPORT, MENU_ICON_EXIT};
+    const enum menu_icon icons[] = {MENU_ICON_REFRESH, MENU_ICON_IMPORT, MENU_ICON_CLOSE};
     const unsigned focus[] = {MENU_FOCUS_REFRESH, MENU_FOCUS_IMPORT, MENU_FOCUS_EXIT};
     for (unsigned n = 0; n < 3; ++n) {
         if (n == 1 && !count) continue;
         const bool focused = menu_focus == focus[n];
-        menu_button(out, menu_footer(n), icons[n], n == 1 ? UI_IMPORT : NULL,
+        const menu_box_t box = menu_footer(n);
+        menu_button(out, box, icons[n], n == 1 ? UI_IMPORT : NULL,
                     focused || (n == 1 && menu_focus == MENU_FOCUS_LIST) ? UI_ACCENT : UI_CARD);
+        if (focused) menu_focus_mark(out, box, UI_ON_ACCENT);
     }
     if (import_message[0])
-        menu_text(out, MENU_MARGIN, h - 14, inner, 14, import_message, UI_MUTED, 1);
+        menu_text(out, left, h - 14, inner, 14, import_message, UI_MUTED, 1);
 }
 
 static void paint_pause(uint16_t *out) {
-    const int w = menu_width();
+    const int left = menu_margin(), inner = menu_inner_width();
     const char *status = save_failed ? UI_SAVE_ERROR :
         (save_pending || writing_save || save_replace_pending ? UI_SAVING : UI_PAUSED);
-    menu_button(out, menu_resume_box(), MENU_ICON_PLAY, NULL, UI_ACCENT);
-    menu_text(out, 58, 35, w - 116, 23, status, save_failed ? UI_DANGER : UI_INK, 1);
+    const menu_box_t resume = menu_resume_box();
+    menu_button(out, resume, MENU_ICON_PLAY, UI_RESUME, UI_ACCENT);
+    if (!pause_selected) menu_focus_mark(out, resume, UI_ON_ACCENT);
+    menu_text(out, left, 30, inner, 20, status, save_failed ? UI_DANGER : UI_MUTED, 1);
     char display[112], keys[112];
     format_number(PXA_MSG_UI_DISPLAY, "frames", display_divisor, display, sizeof(display));
     if (controls.controller_hidden) snprintf(keys, sizeof(keys), "%s", UI_KEYS_AUTO);
     else if (emu_controls_visible(&controls))
         format_number(PXA_MSG_UI_KEYS_ALPHA, "opacity", controls.alpha * 100 / 8, keys, sizeof(keys));
     else snprintf(keys, sizeof(keys), "%s", UI_KEYS_OFF);
-    const char *labels[] = {UI_RESUME, UI_LIBRARY, UI_STATES,
+    const char *labels[] = {NULL, UI_LIBRARY, UI_STATES,
                             audio ? UI_SOUND_ON : (audio_requested ? UI_SOUND_STARTING : (audio_failed ? UI_SOUND_FAILED : UI_SOUND_OFF)),
                             keys, display, video_renderer.fit ? UI_SCALE_FIT : UI_SCALE_NATIVE, UI_EXIT};
-    const enum menu_icon icons[] = {MENU_ICON_PLAY, MENU_ICON_CARTRIDGE, MENU_ICON_SAVE, MENU_ICON_SOUND,
-                                    MENU_ICON_CONTROLS, MENU_ICON_DISPLAY, MENU_ICON_SCALE, MENU_ICON_EXIT};
+    const enum menu_icon icons[] = {MENU_ICON_NONE, MENU_ICON_LIBRARY, MENU_ICON_SAVE, MENU_ICON_SOUND,
+                                    MENU_ICON_CONTROLS, MENU_ICON_DISPLAY, MENU_ICON_SCALE, MENU_ICON_CLOSE};
     const unsigned rows = pause_rows();
-    for (unsigned visible = 0; visible < rows && pause_top + visible < PAUSE_CHOICES; ++visible) {
-        const unsigned row = pause_top + visible;
+    for (unsigned visible = 0; visible < rows && 1 + pause_top + visible < PAUSE_CHOICES; ++visible) {
+        const unsigned row = 1 + pause_top + visible;
         const int y = PAUSE_TOP + (int)visible * PAUSE_PITCH;
         const bool focused = row == pause_selected;
-        card(out, 32, y, w - 64, 25, focused ? UI_FOCUS : UI_CARD);
-        draw_menu_icon(out, 41, y + 6, icons[row], focused ? UI_ACCENT : UI_MUTED);
+        const menu_box_t box = {left, y, inner, PAUSE_PITCH - 2};
+        card(out, box.x, box.y, box.w, box.h, focused ? UI_FOCUS : UI_CARD);
+        if (focused) menu_focus_mark(out, box, UI_ACCENT);
+        draw_menu_icon(out, left + 9, y + 3, icons[row], focused ? UI_ACCENT : UI_MUTED);
         const bool setting = row >= 3 && row <= 6;
-        menu_text(out, 61, y, w - (setting ? 102 : 116), 25, labels[row], UI_INK, 0);
-        if (!setting) draw_menu_icon(out, w - 50, y + 6, MENU_ICON_CHEVRON,
+        menu_text(out, left + 30, y, inner - (setting ? 40 : 54), box.h, labels[row], UI_INK, 0);
+        if (!setting) draw_menu_icon(out, left + inner - 20, y + 3, MENU_ICON_CHEVRON,
                                      focused ? UI_ACCENT : UI_MUTED);
     }
-    scroll_bar(out, pause_top, rows, PAUSE_CHOICES, PAUSE_TOP, rows * PAUSE_PITCH - 6);
+    scroll_bar(out, pause_top, rows, PAUSE_CHOICES - 1, PAUSE_TOP, rows * PAUSE_PITCH - 2);
 }
 
 static __attribute__((noinline, cold)) void paint_menu(uint16_t *out) {
-    const int w = menu_width(), h = menu_height();
+    const int w = menu_width(), h = menu_height(), left = menu_margin(), inner = menu_inner_width();
     if (!menu_commands) rect(out, 0, 0, w, h, UI_BG);
     const char *title = mode != MENU && library_ready && selected < count ? names[selected] : UI_TITLE;
-    menu_text(out, MENU_MARGIN, 7, w - 2 * MENU_MARGIN, 21, title, UI_INK, 1);
+    menu_text_sized(out, left, 7, inner, 21, title, UI_INK, 1, mode == MENU);
     if (mode == MENU) {
         paint_library(out);
     } else if (mode == STATES) {
@@ -419,13 +448,13 @@ static __attribute__((noinline, cold)) void paint_menu(uint16_t *out) {
     } else if (mode == PAUSED) {
         paint_pause(out);
     } else {
-        const int top = (h - 104) / 2;
-        card(out, MENU_MARGIN, top, w - 2 * MENU_MARGIN, 104, UI_CARD);
+        const int top = (h - 112) / 2;
+        card(out, left, top, inner, 112, UI_CARD);
         draw_menu_icon(out, (w - 12) / 2, top + 13, MENU_ICON_CARTRIDGE, UI_ACCENT);
-        menu_text(out, 32, top + 31, w - 64, 23,
+        menu_text(out, left + 10, top + 31, inner - 20, 23,
                   mode == LOADING ? UI_LOADING : UI_LOAD_ERROR, UI_INK, 1);
         if (mode == ERROR_SCREEN) {
-            menu_text(out, 34, top + 57, w - 68, 20,
+            menu_text(out, left + 10, top + 54, inner - 20, 20,
                       strstr(message, "SD needs") ? UI_HOST_UNSUPPORTED : UI_ERROR_DETAIL, UI_MUTED, 1);
             menu_button(out, menu_retry_box(), MENU_ICON_BACK, UI_BACK_LIBRARY, UI_ACCENT);
         }
@@ -652,6 +681,7 @@ static void open_library(void) {
         emu_rom_names_clear(&rom_names[i],&source_count[i],&name_capacity[i]);
     preferred_source = source > 1 ? 0 : source;
     source_count[0] = source_count[1] = 0;
+    source_page[0] = source_page[1] = source_selection[0] = source_selection[1] = 0;
     count = page = selected = 0;
     library_ready = false;
     scan_pending = 1;menu_focus=0;menu_repeat_buttons=0;menu_repeat_at=0;
@@ -1241,7 +1271,8 @@ static void exit_tick(void) {
 
 enum menu_action {
     MENU_ACTION_NONE, MENU_ACTION_FIRST, MENU_ACTION_SECOND, MENU_ACTION_THIRD, MENU_ACTION_FOURTH,
-    MENU_ACTION_FLASH, MENU_ACTION_MEDIA, MENU_ACTION_CORE, MENU_ACTION_RESUME, MENU_ACTION_RETRY
+    MENU_ACTION_FLASH, MENU_ACTION_MEDIA, MENU_ACTION_CORE, MENU_ACTION_RESUME, MENU_ACTION_RETRY,
+    MENU_ACTION_CONFIRM_DELETE, MENU_ACTION_CANCEL_DELETE
 };
 
 static struct {
@@ -1259,9 +1290,13 @@ static enum menu_action menu_action_at(int x, int y) {
     if (mode == PAUSED && menu_hit(menu_resume_box(), x, y)) return MENU_ACTION_RESUME;
     if (mode == ERROR_SCREEN && menu_hit(menu_retry_box(), x, y)) return MENU_ACTION_RETRY;
     if (mode == STATES && !slot_phase) {
+        if (slot_delete_pending) {
+            if (menu_hit(menu_slot_confirmation(0), x, y)) return MENU_ACTION_CONFIRM_DELETE;
+            if (menu_hit(menu_slot_confirmation(1), x, y)) return MENU_ACTION_CANCEL_DELETE;
+            return MENU_ACTION_NONE;
+        }
         for (unsigned i = 0; i < 4; ++i) {
             if (!menu_hit(menu_slot_footer(i), x, y)) continue;
-            if (i == 1 && slot_delete_pending) return MENU_ACTION_NONE;
             if ((i == 1 || i == 2) && !slot_selection_available()) return MENU_ACTION_NONE;
             return MENU_ACTION_FIRST + i;
         }
@@ -1290,13 +1325,7 @@ static void menu_run_action(enum menu_action action) {
     } else if (action == MENU_ACTION_RETRY) {
         return_to_library();
     } else if (action == MENU_ACTION_FLASH || action == MENU_ACTION_MEDIA) {
-        const unsigned chosen = action - MENU_ACTION_FLASH;
-        if (source != chosen) {
-            source = chosen;
-            names = rom_names[source];
-            count = source_count[source];
-            page = selected = 0;
-        }
+        switch_library_source(action - MENU_ACTION_FLASH);
         menu_focus = MENU_FOCUS_SOURCE;
         redraw = 1;
 #ifdef PXA_EMU_NATIVE_GBA
@@ -1306,7 +1335,9 @@ static void menu_run_action(enum menu_action action) {
         redraw = 1;
 #endif
     } else if (mode == STATES) {
-        if (action == MENU_ACTION_FIRST) slot_new();
+        if (action == MENU_ACTION_CONFIRM_DELETE) slot_delete();
+        else if (action == MENU_ACTION_CANCEL_DELETE) slot_cancel_delete();
+        else if (action == MENU_ACTION_FIRST) slot_new();
         else if (action == MENU_ACTION_SECOND) slot_load(slot_selected);
         else if (action == MENU_ACTION_THIRD) slot_delete();
         else { slot_delete_pending = 0; mode = PAUSED; redraw = 1; }
@@ -1611,7 +1642,11 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
     if (e.service == PXA_WINDOW_SERVICE && e.opcode == PXA_WINDOW_BACK_REQUESTED) {
         if (exit_requested == 2) { exit_requested = 0; return 0; }
         if(slot_phase)return PXA_EVENT_HANDLED;
-        if(mode==STATES){mode=PAUSED;redraw=1;return PXA_EVENT_HANDLED;}
+        if (mode == STATES) {
+            if (slot_delete_pending) slot_cancel_delete();
+            else { mode = PAUSED; redraw = 1; }
+            return PXA_EVENT_HANDLED;
+        }
         if (mode == PLAYING) pause_game();
         else if (mode == PAUSED) pause_action(0);
         else if (mode == MENU) { if (audio_preferences.saving || save_pending || writing_save || save_replace_pending) request_exit(); else return 0; }

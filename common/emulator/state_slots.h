@@ -15,13 +15,27 @@ static unsigned list_rows(unsigned top,unsigned bottom,unsigned pitch) {
     const unsigned rows = h > top + bottom ? (h - top - bottom) / pitch : 0;
     return rows ? rows : 1;
 }
+static unsigned snapshot_rows(void) {
 #ifdef EMU_MENU_CHROME
+    return list_rows(MENU_LIST_TOP, MENU_SLOTS_BOTTOM - MENU_LIST_TOP, MENU_LIST_PITCH);
+#else
+    return list_rows(64, 50, 22);
+#endif
+}
+#ifdef EMU_MENU_CHROME
+static unsigned slot_confirm_focus; /* 0=delete, 1=cancel */
+
+static void slot_cancel_delete(void) {
+    slot_delete_pending = 0;
+    slot_status = UI_STATES;
+    redraw = 1;
+}
+
 static bool slot_selection_available(void) {
     return !slot_phase && slot_selected < slot_total &&
            slot_selected >= slot_base && slot_selected - slot_base < slot_cached &&
            slot_selected >= slot_top &&
-           slot_selected - slot_top < list_rows(MENU_LIST_TOP, MENU_SLOTS_BOTTOM - MENU_LIST_TOP,
-                                               MENU_LIST_PITCH);
+           slot_selected - slot_top < snapshot_rows();
 }
 #endif
 static __attribute__((noinline,cold)) void slot_cleanup(void) {close_handle(&slot_file);free(slot_data);slot_data=NULL;slot_phase=0;}
@@ -47,7 +61,7 @@ static __attribute__((noinline,cold)) void slots_open(void) {
     slots_scan();
 }
 static __attribute__((noinline,cold)) void slots_scroll(uint64_t top) {
-    unsigned rows=list_rows(64,50,22);
+    const unsigned rows = snapshot_rows();
     uint64_t max=slot_total>rows?slot_total-rows:0;if(top>max)top=max;
     if(slot_phase || slot_top==top)return;slot_top=top;redraw=1;
     if(top<slot_base || top+rows>slot_base+slot_cached)slots_scan();
@@ -73,7 +87,13 @@ static __attribute__((noinline,cold)) void slot_delete(void) {
 #else
     if(slot_phase || !slot_total || slot_selected<slot_base || slot_selected-slot_base>=slot_cached)return;
 #endif
-    if(!slot_delete_pending){slot_delete_pending=1;slot_status=UI_DELETE_CONFIRM;redraw=1;return;}
+    if(!slot_delete_pending){
+        slot_delete_pending=1;slot_status=UI_DELETE_CONFIRM;redraw=1;
+#ifdef EMU_MENU_CHROME
+        slot_confirm_focus = 1;
+#endif
+        return;
+    }
     snprintf(slot_path,sizeof(slot_path),"states/%s",slot_names[slot_selected-slot_base]);
     slot_delete_pending=0;slot_phase=8;slot_status=UI_LOADING;redraw=1;
     if(pxa_fs_request_path(PXA_FS_REMOVE,S_DELETE,slot_path,strlen(slot_path)))slot_error("Cannot remove snapshot");
@@ -176,11 +196,18 @@ static void slot_date(const char *name, char date[32]) {
 
 #ifdef EMU_MENU_CHROME
 static __attribute__((noinline,cold)) void paint_slots(uint16_t *out) {
-    const int w = menu_width();
-    const unsigned rows = list_rows(MENU_LIST_TOP, MENU_SLOTS_BOTTOM - MENU_LIST_TOP, MENU_LIST_PITCH);
+    const int w = menu_width(), left = menu_margin(), inner = menu_inner_width();
+    const unsigned rows = snapshot_rows();
     const bool available = slot_selection_available();
-    menu_text(out, MENU_MARGIN, 34, w - 2 * MENU_MARGIN, 24,
-              slot_status ? slot_status : UI_STATES, slot_failed || slot_delete_pending ? UI_DANGER : UI_INK, 1);
+    menu_text(out, left, MENU_TAB_TOP, inner, MENU_BAR_HEIGHT,
+              !slot_total && !slot_phase && !slot_failed ? UI_STATES : (slot_status ? slot_status : UI_STATES),
+              slot_failed || slot_delete_pending ? UI_DANGER : UI_INK, 1);
+    if (!slot_total && !slot_phase && !slot_failed) {
+        const int y = ((int)menu_height() - 72) / 2;
+        card(out, left, y, inner, 72, UI_CARD);
+        draw_menu_icon(out, (w - 12) / 2, y + 14, MENU_ICON_SAVE, UI_MUTED);
+        menu_text(out, left + 8, y + 34, inner - 16, 24, UI_NO_STATES, UI_MUTED, 1);
+    }
     for (unsigned row = 0; row < rows; ++row) {
         const uint64_t index = slot_top + row;
         if (index >= slot_total || index < slot_base || index - slot_base >= slot_cached) break;
@@ -188,24 +215,33 @@ static __attribute__((noinline,cold)) void paint_slots(uint16_t *out) {
         slot_date(slot_names[index - slot_base], date);
         snprintf(number, sizeof(number), "%llu", (unsigned long long)index + 1);
         const int y = MENU_LIST_TOP + (int)row * MENU_LIST_PITCH;
-        const bool focused = index == slot_selected && !slot_focus;
-        card(out, MENU_MARGIN, y, w - 2 * MENU_MARGIN, 20, focused ? UI_FOCUS : UI_CARD);
-        menu_text(out, MENU_MARGIN + 8, y, 35, 20, number, focused ? UI_ACCENT : UI_MUTED, 0);
-        menu_text(out, MENU_MARGIN + 47, y, w - 2 * MENU_MARGIN - 55, 20, date, UI_INK, 0);
+        const bool focused = index == slot_selected && (!slot_focus || slot_delete_pending);
+        const menu_box_t box = {left, y, inner, MENU_ROW_HEIGHT};
+        card(out, box.x, box.y, box.w, box.h, focused ? UI_FOCUS : UI_CARD);
+        if (focused) menu_focus_mark(out, box, slot_delete_pending ? UI_DANGER : UI_ACCENT);
+        menu_text(out, left + 8, y, 36, box.h, number, focused ? UI_ACCENT : UI_MUTED, 1);
+        menu_text(out, left + 50, y, inner - 58, box.h, date, UI_INK, 0);
     }
     if (slot_total <= UINT32_MAX)
         scroll_bar(out, slot_top, rows, slot_total, MENU_LIST_TOP, rows * MENU_LIST_PITCH - 2);
-    menu_slot_button(out, 0, MENU_ICON_SAVE, UI_NEW_STATE, !slot_phase, slot_focus == 1);
-    menu_slot_button(out, 1, MENU_ICON_PLAY, NULL, available && !slot_delete_pending, !slot_focus);
-    if (slot_delete_pending)
-        menu_draw_button(out, menu_slot_footer(2), MENU_ICON_DELETE, NULL, UI_CARD, UI_DANGER);
-    else
-        menu_slot_button(out, 2, MENU_ICON_DELETE, NULL, available, slot_focus == 2);
+    if (slot_delete_pending) {
+        const menu_box_t remove = menu_slot_confirmation(0), cancel = menu_slot_confirmation(1);
+        menu_draw_button(out, remove, MENU_ICON_DELETE, UI_DELETE_STATE,
+                         slot_confirm_focus ? UI_CARD : UI_FOCUS, UI_DANGER);
+        if (!slot_confirm_focus) menu_focus_mark(out, remove, UI_DANGER);
+        menu_button(out, cancel, MENU_ICON_CLOSE, UI_CANCEL, slot_confirm_focus ? UI_ACCENT : UI_CARD);
+        if (slot_confirm_focus) menu_focus_mark(out, cancel, UI_ON_ACCENT);
+        return;
+    }
+    menu_slot_button(out, 0, MENU_ICON_SAVE, menu_slot_footer(0).w >= 70 ? UI_NEW_STATE : NULL,
+                     !slot_phase, slot_focus == 1);
+    menu_slot_button(out, 1, MENU_ICON_PLAY, NULL, available, !slot_focus);
+    menu_slot_button(out, 2, MENU_ICON_DELETE, NULL, available, slot_focus == 2);
     menu_slot_button(out, 3, MENU_ICON_BACK, NULL, !slot_phase, slot_focus == 3);
 }
 #else
 static __attribute__((noinline,cold)) void paint_slots(uint16_t *out) {
-    unsigned w=menu_width(),h=menu_height(),rows=list_rows(64,50,22);
+    unsigned w=menu_width(),h=menu_height(),rows=snapshot_rows();
     text(out,32,36,slot_status?slot_status:UI_STATES,(slot_failed || slot_delete_pending)?UI_DANGER:UI_MUTED,32);
     for(unsigned row=0;row<rows;++row) {
         uint64_t index=slot_top+row;if(index>=slot_total || index<slot_base || index-slot_base>=slot_cached)break;

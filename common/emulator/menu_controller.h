@@ -9,12 +9,12 @@ static __attribute__((noinline,cold)) void menu_controller_action(uint32_t press
         if(!count && menu_focus==MENU_FOCUS_LIST)menu_focus=MENU_FOCUS_REFRESH;
         const unsigned has_tabs=source_count[0] || source_count[1];
         if(pressed&PXA_CONTROLLER_UP) {
-            if(menu_focus==MENU_FOCUS_SOURCE)menu_focus=MENU_FOCUS_REFRESH;
+            if(menu_focus==MENU_FOCUS_SOURCE || menu_focus==MENU_FOCUS_CORE)menu_focus=MENU_FOCUS_REFRESH;
             else if(menu_focus!=MENU_FOCUS_LIST)menu_focus=count?MENU_FOCUS_LIST:(has_tabs?MENU_FOCUS_SOURCE:MENU_FOCUS_REFRESH);
             else if(selected)--selected;
             else menu_focus=has_tabs?MENU_FOCUS_SOURCE:MENU_FOCUS_REFRESH;
         } else if(pressed&PXA_CONTROLLER_DOWN) {
-            if(menu_focus==MENU_FOCUS_SOURCE)menu_focus=count?MENU_FOCUS_LIST:MENU_FOCUS_REFRESH;
+            if(menu_focus==MENU_FOCUS_SOURCE || menu_focus==MENU_FOCUS_CORE)menu_focus=count?MENU_FOCUS_LIST:MENU_FOCUS_REFRESH;
             else if(menu_focus!=MENU_FOCUS_LIST)menu_focus=has_tabs?MENU_FOCUS_SOURCE:(count?MENU_FOCUS_LIST:MENU_FOCUS_REFRESH);
             else if(selected+1<count)++selected;
             else menu_focus=MENU_FOCUS_REFRESH;
@@ -42,9 +42,13 @@ static __attribute__((noinline,cold)) void menu_controller_action(uint32_t press
             if(menu_focus==MENU_FOCUS_LIST || menu_focus==MENU_FOCUS_SOURCE ||
                (pressed&(PXA_CONTROLLER_L|PXA_CONTROLLER_R))) {
                 unsigned next=(pressed&(PXA_CONTROLLER_RIGHT|PXA_CONTROLLER_R))?1:0;
+#ifdef EMU_MENU_CHROME
+                switch_library_source(next);
+#else
                 if(source_count[next] && source!=next) {
                     source=next;names=rom_names[source];count=source_count[source];selected=page=0;
                 }
+#endif
                 if(has_tabs)menu_focus=MENU_FOCUS_SOURCE;
             }
         } else if(pressed&(PXA_CONTROLLER_A|PXA_CONTROLLER_START)) {
@@ -57,19 +61,48 @@ static __attribute__((noinline,cold)) void menu_controller_action(uint32_t press
             else if(menu_focus==MENU_FOCUS_SOURCE)menu_focus=count?MENU_FOCUS_LIST:MENU_FOCUS_REFRESH;
             else if(count)select_rom(selected);
         }
+#ifdef EMU_MENU_CHROME
+        if (menu_focus != MENU_FOCUS_LIST || mode != MENU) { redraw = 1; return; }
+        const unsigned rows = library_rows();
+#else
         unsigned rows=(menu_height()-108)/22;if(!rows)rows=1;
+#endif
         if(selected<page)page=selected;else if(selected>=page+rows)page=selected-rows+1;
     } else if(mode==PAUSED) {
         if(pressed&PXA_CONTROLLER_UP)pause_selected=(pause_selected+PAUSE_CHOICES-1)%PAUSE_CHOICES;
         else if(pressed&PXA_CONTROLLER_DOWN)pause_selected=(pause_selected+1)%PAUSE_CHOICES;
+#ifdef EMU_MENU_CHROME
+        else if (pressed & PXA_CONTROLLER_START) pause_action(0);
+        else if (pressed & PXA_CONTROLLER_A) pause_action(pause_selected);
+#else
         else if(pressed&(PXA_CONTROLLER_A|PXA_CONTROLLER_START))pause_action(pause_selected);
+#endif
         else if(pressed&PXA_CONTROLLER_B)pause_action(0);
+#ifdef EMU_MENU_CHROME
+        if (!pause_selected) pause_top = 0;
+        else if (pause_selected <= pause_top) pause_top = pause_selected - 1;
+        else if (pause_selected - pause_top > pause_rows()) pause_top = pause_selected - pause_rows();
+#else
         if(pause_selected<pause_top)pause_top=pause_selected;
         else if(pause_selected>=pause_top+pause_rows())pause_top=pause_selected-pause_rows()+1;
+#endif
 
     }
     else if(mode==STATES) {
         if(slot_phase)return;
+#ifdef EMU_MENU_CHROME
+        if (slot_delete_pending) {
+            if (pressed & PXA_CONTROLLER_B) slot_cancel_delete();
+            else if (pressed & (PXA_CONTROLLER_LEFT | PXA_CONTROLLER_RIGHT))
+                slot_confirm_focus = (pressed & PXA_CONTROLLER_RIGHT) != 0;
+            else if (pressed & (PXA_CONTROLLER_A | PXA_CONTROLLER_START)) {
+                if (slot_confirm_focus) slot_cancel_delete();
+                else slot_delete();
+            }
+            redraw = 1;
+            return;
+        }
+#endif
         if(pressed&PXA_CONTROLLER_B){slot_delete_pending=0;mode=PAUSED;redraw=1;return;}
         if(pressed&PXA_CONTROLLER_X){slot_new();return;}
         if(pressed&PXA_CONTROLLER_Y){slot_delete();return;}
@@ -84,7 +117,7 @@ static __attribute__((noinline,cold)) void menu_controller_action(uint32_t press
         } else if(pressed&PXA_CONTROLLER_DOWN) {
             if(!slot_focus){if(slot_selected+1<slot_total)++slot_selected;else slot_focus=1;}
         } else if(!slot_focus && (pressed&(PXA_CONTROLLER_LEFT|PXA_CONTROLLER_RIGHT|PXA_CONTROLLER_L|PXA_CONTROLLER_R))) {
-            uint64_t step=list_rows(64,50,22);
+            uint64_t step=snapshot_rows();
             if(pressed&(PXA_CONTROLLER_LEFT|PXA_CONTROLLER_L))slot_selected=slot_selected>step?slot_selected-step:0;
             else if(slot_total)slot_selected=step<slot_total-1-slot_selected?slot_selected+step:slot_total-1;
         } else if(slot_focus && (pressed&(PXA_CONTROLLER_LEFT|PXA_CONTROLLER_RIGHT))) {
@@ -103,7 +136,7 @@ static __attribute__((noinline,cold)) void menu_controller_action(uint32_t press
             else if(slot_total)slot_load(slot_selected);
 #endif
         }
-        unsigned rows=list_rows(64,50,22);
+        const unsigned rows = snapshot_rows();
         if(slot_selected<slot_top)slots_scroll(slot_selected);
         else if(slot_selected>=slot_top+rows)slots_scroll(slot_selected-rows+1);
 
