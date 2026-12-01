@@ -25,7 +25,7 @@
 #include "pxa_surface.h"
 #include "pxa_game_render_compute.h"
 #if EMU_NATIVE_RGB565_SCALE
-#include "pxa_game_render_rgb565.h"
+#include "rgb565_scale.h"
 #endif
 #include "pxa_ui.h"
 #include "menu_focus.h"
@@ -530,24 +530,10 @@ static int native_resolve(uint16_t *out) {
         return 0;
     }
 #endif
-    uint8_t packet[PXA_GAME_RENDER_RGB565_HEADER_BYTES + PXA_GAME_RENDER_RGB565_COMMAND_BYTES];
-    const pxa_game_render_rgb565_header_wire_t rectangle = {
-        .magic = PXA_GAME_RENDER_RGB565_MAGIC, .version = 1, .count = 1,
-        .target_offset = (uint32_t)(uintptr_t)target,
-        .target_bytes = ((h - 1) * surface_stride + w) * 2,
-        .target_width = w, .target_height = h, .target_pitch = surface_stride * 2,
-    };
-    const pxa_game_render_rgb565_command_wire_t command = {
-        .kind = PXA_GAME_RENDER_RGB565_BLIT, .light = 255,
-        .width = w, .height = h, .source_offset = (uint32_t)(uintptr_t)source,
-        .source_bytes = ((sh - 1) * source_stride + sw) * 2,
-        .source_width = sw, .source_height = sh, .source_pitch = source_stride * 2,
-    };
-    pxa_game_render_rgb565_header_encode(packet, sizeof(packet), &rectangle);
-    pxa_game_render_rgb565_command_encode(packet + PXA_GAME_RENDER_RGB565_HEADER_BYTES,
-                                        PXA_GAME_RENDER_RGB565_COMMAND_BYTES, &command);
-    return native_blit_result(pxa_game_render_execute_rgb565(raster_context, packet,
-                                                            sizeof(packet)), sizeof(packet));
+    const int32_t result = emu_scale_rgb565_host(raster_context, source, sw, sh, source_stride,
+                                                target, w, h, surface_stride);
+    return native_blit_result(result, PXA_GAME_RENDER_RGB565_HEADER_BYTES +
+                                      PXA_GAME_RENDER_RGB565_COMMAND_BYTES);
 #else
     return 0;
 #endif

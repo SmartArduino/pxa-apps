@@ -9,6 +9,7 @@
 #include "pxa_ui.h"
 #include "pxa_canvas.h"
 #include "../common/emulator/menu_icons.h"
+#include "../common/emulator/rgb565_scale.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -41,6 +42,8 @@ static struct {
     int dirty,layout_dirty,settings_dirty,running,exiting,launch,restart;
     int memory_warning,capture,controller_hidden,pointer_owner,game_w,game_h,game_heap,game_fps,rendering,building,busy;
     uint64_t media,hash,repeat_at,stats_at;
+    uint64_t raster;
+    unsigned native_frames;
     uint16_t *game_pixels;
     char current_name[256],status[160];
 } f={.mode=LIBRARY,.pointer_owner=-1};
@@ -588,16 +591,33 @@ static void draw_menu(uint16_t *p) {
         else text(p,r,footer(i),0xffff,1);
     }
 }
+static int draw_game_host(uint16_t *target, nano_rect view) {
+    if (!f.raster || (view.w == f.game_w && view.h == f.game_h)) return 0;
+    const int32_t result = emu_scale_rgb565_host(f.raster, f.game_pixels,
+        f.game_w, f.game_h, f.game_w, target, view.w, view.h, f.video.width);
+    if (result >= 0) {
+        ++f.native_frames;
+        return 1;
+    }
+    if (result != PXA_STATUS_WOULD_BLOCK) {
+        pxa_close_handle(f.raster);
+        f.raster = 0;
+    }
+    return 0;
+}
 static void draw_game(uint16_t *p,unsigned index) {
     if(f.buffer_generation[index]!=f.generation){memset(p,0,(size_t)f.video.width*f.video.height*2);f.buffer_generation[index]=f.generation;f.buffer_game_version[index]=0;}
     nano_rect v=f.view;
     if(f.game_pixels && v.w>0 && v.h>0 && f.buffer_game_version[index]!=f.game_version) {
-        for(int y=0;y<v.h;++y) {
-            const uint16_t *src=f.game_pixels+(size_t)f.source_y[y]*f.game_w;
-            uint16_t *dest=p+(size_t)(v.y+y)*f.video.width+v.x;
-            if(v.w==f.game_w)memcpy(dest,src,(size_t)v.w*2);
-            else if(y && f.source_y[y]==f.source_y[y-1])memcpy(dest,dest-f.video.width,(size_t)v.w*2);
-            else for(int x=0;x<v.w;++x)dest[x]=src[f.source_x[x]];
+        uint16_t *target=p+(size_t)v.y*f.video.width+v.x;
+        if(!draw_game_host(target,v)) {
+            for(int y=0;y<v.h;++y) {
+                const uint16_t *src=f.game_pixels+(size_t)f.source_y[y]*f.game_w;
+                uint16_t *dest=target+(size_t)y*f.video.width;
+                if(v.w==f.game_w)memcpy(dest,src,(size_t)v.w*2);
+                else if(y && f.source_y[y]==f.source_y[y-1])memcpy(dest,dest-f.video.width,(size_t)v.w*2);
+                else for(int x=0;x<v.w;++x)dest[x]=src[f.source_x[x]];
+            }
         }
     } else if(f.game_pixels) {
         /* An idle MIDlet needs only the pixels underneath changing keys
@@ -663,9 +683,9 @@ static void draw(void) {
     if(f.pending_mode){unsigned mode=f.pending_mode-1;f.pending_mode=0;change_mode(mode);}
     uint64_t now=port_time_us();
     if(now-f.stats_at>=5000000) {
-        port_log("J2ME UI frames=%u overlay_pixels=%llu mask_rebuilds=%u mode=%u",f.frames,
-            (unsigned long long)f.controls.blended_pixels,f.controls.cache_rebuilds,f.mode);
-        f.stats_at=now;f.frames=0;f.controls.blended_pixels=0;
+        port_log("J2ME UI frames=%u overlay_pixels=%llu mask_rebuilds=%u mode=%u native=%u",f.frames,
+            (unsigned long long)f.controls.blended_pixels,f.controls.cache_rebuilds,f.mode,f.native_frames);
+        f.stats_at=now;f.frames=0;f.native_frames=0;f.controls.blended_pixels=0;
     }
 }
 static void menu_tick(void) {
@@ -711,11 +731,22 @@ int nano_frontend_begin_game(void) {
     f.restart=0;f.running=1;f.controller_hidden=f.pad_connected[0]||f.pad_connected[1];
     f.game_version=1;
     f.status[0]=0;
-    change_mode(GAME);refresh_layout();return 1;
+    change_mode(GAME);refresh_layout();
+    const uint8_t request[8] = {1};
+    const pxa_event_t *event = port_rpc(PXA_GAME_RENDER_SERVICE,
+        PXA_GAME_RENDER_CREATE_RASTER_CONTEXT, request, sizeof(request));
+    pxa_game_render_raster_result_t raster;
+    if(event && pxa_game_render_parse_raster(event,event->token,&raster) && !raster.status)
+        f.raster=raster.handle;
+    return 1;
+}
+static void release_game_pixels(void) {
+    if(f.raster){pxa_close_handle(f.raster);f.raster=0;}
+    free(f.game_pixels);f.game_pixels=NULL;f.game_w=f.game_h=0;
 }
 int nano_frontend_finish_game(int result,unsigned frames) {
     save_settings();int restart=f.restart;f.restart=0;f.running=0;
-    free(f.game_pixels);f.game_pixels=NULL;f.game_w=f.game_h=0;
+    release_game_pixels();
     if(!restart){f.settings=f.defaults;change_mode(LIBRARY);if(f.memory_warning)snprintf(f.status,sizeof(f.status),"游戏内存不足：可调整 Java 内存或降低分辨率重试");
         else if(result)snprintf(f.status,sizeof(f.status),"启动失败：可调整 Java 内存、分辨率，或检查游戏兼容性");
         else snprintf(f.status,sizeof(f.status),"游戏已结束，%u 帧",frames);}
@@ -735,7 +766,7 @@ int nano_frontend_poll(nj_event *event) {nano_frontend_cooperate();return nano_i
 int nano_frontend_in_menu(void) {return !f.running || f.mode!=GAME;}
 int nano_frontend_finished(void) {return f.exiting;}
 void nano_frontend_error(const char *message) {
-    f.running=0;free(f.game_pixels);f.game_pixels=NULL;f.game_w=f.game_h=0;
+    f.running=0;release_game_pixels();
     f.settings=f.defaults;change_mode(LIBRARY);snprintf(f.status,sizeof(f.status),"%s",message);
 }
 
