@@ -30,12 +30,24 @@ static int32_t audio_result;
 static bool accept_audio;
 static unsigned audio_writes, audio_bytes;
 static const uint8_t *audio_data;
+static const uint64_t cartridge_handle = UINT64_C(2) << 32;
+static unsigned cartridge_capacity, cartridge_reads, cartridge_bytes;
+static unsigned cartridge_short_read, cartridge_blocked;
 #if EMU_NATIVE_RGB565_SCALE
 static pxa_game_render_rgb565_header_wire_t raster_target;
 static pxa_game_render_rgb565_command_wire_t raster_source;
 static int32_t raster_result;
 #endif
 int32_t pxa_io(uint64_t handle,uint32_t operation,uint8_t *data,uint32_t size){
+ if(handle==cartridge_handle && operation==PXA_FS_IO_READ) {
+  ++cartridge_reads;
+  if(size>cartridge_capacity)return PXA_STATUS_INVALID_ARGUMENT;
+  if(cartridge_blocked)return PXA_STATUS_WOULD_BLOCK;
+  if(cartridge_short_read && size>cartridge_short_read)size=cartridge_short_read;
+  for(unsigned i=0;i<size;++i)data[i]=(uint8_t)((cartridge_bytes+i)%239u);
+  cartridge_bytes+=size;
+  return size;
+ }
 #if EMU_NATIVE_RGB565_SCALE
  if (handle == 456 && operation == PXA_GAME_RENDER_IO_EXECUTE_RGB565) {
   assert(size == PXA_GAME_RENDER_RGB565_HEADER_BYTES + PXA_GAME_RENDER_RGB565_COMMAND_BYTES);
@@ -62,6 +74,39 @@ int32_t pxa_io(uint64_t handle,uint32_t operation,uint8_t *data,uint32_t size){
   }
  }
  return PXA_STATUS_WOULD_BLOCK;
+}
+static void test_cartridge_stream(void) {
+    mode = LOADING;
+    file = cartridge_handle;
+    rom_size = ROM_STREAM_READ_BYTES * 10;
+    rom_used = rom_paged = rom_stream_calls = 0;
+    rom_stream_capacity = cartridge_capacity = ROM_STREAM_READ_BYTES;
+    rom_data = malloc(rom_size);
+    assert(rom_data);
+    test_time_us = 100000;
+    io_tick();
+    assert(rom_used == 8 * ROM_STREAM_READ_BYTES && rom_stream_calls == 8);
+    assert(cartridge_reads == 8 && cartridge_bytes == rom_used);
+
+    cartridge_blocked = 1;
+    io_tick();
+    assert(rom_used == 8 * ROM_STREAM_READ_BYTES && cartridge_reads == 9);
+    cartridge_blocked = 0;
+    cartridge_short_read = 137;
+    cartridge_capacity = PXA_ROM_LEGACY_READ_BYTES;
+    io_tick();
+    /* One rejected large call, then seven successful partial reads at the
+     * same cursor. The fallback applies for the remaining cartridge. */
+    assert(rom_stream_capacity == PXA_ROM_LEGACY_READ_BYTES);
+    assert(rom_used == 8 * ROM_STREAM_READ_BYTES + 7 * 137 &&
+           cartridge_bytes == rom_used && cartridge_reads == 17 && rom_stream_calls == 17);
+    for(size_t i=0;i<rom_used;++i)assert(rom_data[i]==(uint8_t)(i%239u));
+    free(rom_data);
+    rom_data = NULL;
+    file = 0;
+    rom_used = rom_size = 0;
+    test_time_us = 0;
+    mode = MENU;
 }
 static void test_audio_fast_write(void) {
  int16_t pcm[] = {10,20,30,40};
@@ -513,7 +558,7 @@ static void test_library_return(void) {
 }
 
 int main(int argc,char **argv){
- assert(argc==2);test_save_baseline(argv[1]);
+ assert(argc==2);test_cartridge_stream();test_save_baseline(argv[1]);
  emu_controls_init(&controls,320,240,(emu_display_rect_t){0,0,320,240});mode=PLAYING;background=0;release_input();
  test_audio_fast_write();
  test_display_buffer_registration();

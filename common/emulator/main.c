@@ -107,6 +107,8 @@ static uint8_t *rom_data, *save_data;
 static uint8_t *rom_cache_prefix;
 #endif
 static size_t rom_size, rom_used, save_size, save_used;
+enum { ROM_STREAM_READ_BYTES = 32 * 1024 };
+static unsigned rom_stream_capacity, rom_stream_calls;
 static pxa_rom_file_t rom_file;
 #ifdef PXA_EMU_NATIVE_GBA
 static bool native_available, prefer_native, native_open_pending;
@@ -816,9 +818,9 @@ static void game_ready(void) {
     if(audio)emu_audio_configure(&audio_state,audio_rate,audio_channels);
     emu_audio_fifo_clear(&audio_fifo);
     emu_video_sync(&video_renderer);
-    emu_port_log("EMU READY name=%s model=%u hz_x10000=%u bytes=%u crc=%08x sram=%u load_us=%llu",
+    emu_port_log("EMU READY name=%s model=%u hz_x10000=%u bytes=%u crc=%08x sram=%u load_us=%llu read_calls=%u",
                 names[selected], emu_core_model(), (unsigned)(UINT64_C(10000)*EMU_CLOCK_HZ/EMU_FRAME_CYCLES), (unsigned) rom_size,
-                emu_core_checksum(), (unsigned) emu_core_sram_size(), (unsigned long long)(metric_at-rom_load_started));
+                emu_core_checksum(), (unsigned) emu_core_sram_size(), (unsigned long long)(metric_at-rom_load_started), rom_stream_calls);
 }
 
 static void read_cartridge_save(void) {
@@ -883,6 +885,8 @@ static void select_rom(unsigned n) {
     free(rom_data);
     rom_data = NULL;
     rom_size = rom_used = 0;
+    rom_stream_capacity = ROM_STREAM_READ_BYTES;
+    rom_stream_calls = 0;
     rom_paged = 0;
     selected = n;
     mode = LOADING;
@@ -1005,20 +1009,33 @@ static __attribute__((noinline)) void io_tick(void) {
     if(pending_buffer>=0)present((unsigned)pending_buffer);
     if (file && (rom_data || rom_paged) && mode == LOADING && !reading_save && rom_used < rom_size) {
         uint64_t started = micros();
-        size_t capacity = rom_paged ? pxa_rom_capacity(&rom_file) : PXA_ROM_LEGACY_READ_BYTES;
+        const size_t scratch_capacity = pxa_rom_capacity(&rom_file);
         for (unsigned k = 0; k < 8 && micros() - started < 4000; ++k) {
             size_t left = rom_size - rom_used;
-            if (left > capacity) left = capacity;
-            uint8_t *out = rom_paged ? pxa_rom_packet(&rom_file)+PXA_FS_READ_AT_HEADER_BYTES : rom_data+rom_used;
+            size_t capacity = rom_stream_capacity;
+            uint8_t *out;
 #ifdef EMU_ROM_CACHE_PREFIX_BYTES
             if (rom_cache_prefix && rom_used < EMU_ROM_CACHE_PREFIX_BYTES) {
-                size_t prefix_left = EMU_ROM_CACHE_PREFIX_BYTES - rom_used;
+                const size_t prefix_left = EMU_ROM_CACHE_PREFIX_BYTES - rom_used;
                 if (left > prefix_left) left = prefix_left;
                 out = rom_cache_prefix + rom_used;
-            }
+            } else
 #endif
+            if (rom_paged) {
+                if (capacity > scratch_capacity) capacity = scratch_capacity;
+                out = pxa_rom_packet(&rom_file) + PXA_FS_READ_AT_HEADER_BYTES;
+            } else {
+                out = rom_data + rom_used;
+            }
+            if (left > capacity) left = capacity;
+            ++rom_stream_calls;
             int r = pxa_fs_read(file,out,left);
             if (r == PXA_STATUS_WOULD_BLOCK) break;
+            if ((r == PXA_STATUS_INVALID_ARGUMENT || r == PXA_STATUS_UNSUPPORTED) &&
+                left > PXA_ROM_LEGACY_READ_BYTES) {
+                rom_stream_capacity = PXA_ROM_LEGACY_READ_BYTES;
+                continue;
+            }
             if (r <= 0 || (unsigned) r > left) {
                 close_handle(&file); close_rom_source(); free(rom_data); rom_data=NULL;
                 fail("ROM read failed or truncated"); break;
@@ -1826,7 +1843,14 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             /* Try the existing direct path while protecting the core's later
              * allocations. Large files fall back without consuming all RAM. */
             void *reserve=rom_size<=EMU_ROM_DIRECT_LIMIT ? malloc(EMU_ROM_WORKSPACE_RESERVE) : NULL;
-            rom_data=reserve?calloc(1,EMU_ROM_CAPACITY(rom_size)):NULL;
+            if(reserve) {
+                const size_t capacity = EMU_ROM_CAPACITY(rom_size);
+                rom_data = capacity >= rom_size ? malloc(capacity) : NULL;
+                /* Sequential IO overwrites every cartridge byte before the
+                 * core starts. Only the writable mapper padding needs zeros. */
+                if(rom_data && capacity > rom_size)
+                    memset(rom_data + rom_size, 0, capacity - rom_size);
+            }
             free(reserve);
             if(!rom_data){
                 rom_paged=1;
