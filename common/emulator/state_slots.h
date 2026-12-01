@@ -1,6 +1,8 @@
 /* GPL-2.0-or-later. Pause-only storage, bounded listing cache, no slot limit.
  * Files become visible only after a complete write and atomic no-replace rename. */
 #define SLOT_CACHE 32u
+enum { SLOT_IO_BYTES = 32 * 1024, SLOT_IO_LEGACY_BYTES = 4096,
+       SLOT_IO_CALLS = 16, SLOT_IO_SLICE_US = 4000 };
 enum { S_DIR=200,S_ENTRY,S_WRITE,S_RENAME,S_READ,S_SIZE,S_REWIND,S_REMOVE,S_MKDIR,S_DELETE };
 static uint64_t slot_dir,slot_file,slot_total,slot_top,slot_selected,slot_base,slot_seen;
 static unsigned slot_open_pending,slot_delete_pending;
@@ -8,6 +10,7 @@ static unsigned slot_focus; /* 0=list, 1=new, 2=delete, 3=back */
 static unsigned slot_phase,slot_cached,slot_failed; /* 1=list,2=open,3=write,4=rename,5=open read,6=seek,7=read */
 static uint8_t *slot_data;
 static size_t slot_bytes,slot_used;
+static unsigned slot_io_capacity;
 static char slot_names[SLOT_CACHE][64],slot_path[64],slot_tmp[72],slot_prefix[16];
 static const char *slot_status;
 static unsigned list_rows(unsigned top,unsigned bottom,unsigned pitch) {
@@ -110,11 +113,21 @@ static __attribute__((noinline,cold)) void slots_tick(void) {
         else if(!save_pending && !writing_save && !save_replace_pending)slots_open();
     }
     if(slot_phase!=3 && slot_phase!=7)return;
-    for(unsigned n=0;n<4 && (slot_phase==3 || slot_phase==7);++n) {
-        unsigned chunk=slot_bytes-slot_used;if(chunk>4096)chunk=4096;
+    const uint64_t began = micros();
+    for (unsigned n = 0; n < SLOT_IO_CALLS && micros() - began < SLOT_IO_SLICE_US; ++n) {
+        size_t remaining = slot_bytes - slot_used;
+        unsigned chunk = remaining < slot_io_capacity ? (unsigned)remaining : slot_io_capacity;
         int r=slot_phase==3?pxa_fs_write(slot_file,slot_data+slot_used,chunk):pxa_fs_read(slot_file,slot_data+slot_used,chunk);
-        if(r==PXA_STATUS_WOULD_BLOCK)break;
-        if(r<=0 || (unsigned)r>chunk){slot_error("Snapshot I/O failed");break;}
+        if (r <= 0 || (unsigned)r > chunk) {
+            if (r == PXA_STATUS_WOULD_BLOCK) break;
+            if (chunk > SLOT_IO_LEGACY_BYTES &&
+                (r == PXA_STATUS_INVALID_ARGUMENT || r == PXA_STATUS_UNSUPPORTED)) {
+                slot_io_capacity = SLOT_IO_LEGACY_BYTES;
+                continue;
+            }
+            slot_error("Snapshot I/O failed");
+            break;
+        }
         slot_used+=r;if(slot_used!=slot_bytes)continue;
         close_handle(&slot_file);
         if(slot_phase==3) {
@@ -128,6 +141,7 @@ static __attribute__((noinline,cold)) void slots_tick(void) {
             mode=PAUSED;pause_selected=0;pause_top=0;
             slot_status=UI_STATE_LOADED;redraw=1;
         }
+        break;
     }
 }
 static __attribute__((noinline,cold)) int slots_event(const pxa_event_t *e) {
@@ -157,7 +171,7 @@ static __attribute__((noinline,cold)) int slots_event(const pxa_event_t *e) {
     } else if(e->token==S_WRITE || e->token==S_READ) {
         pxa_fs_open_result_t r;
         if(!pxa_fs_parse_open(e,e->token,&r) || r.status){slot_error("Snapshot open failed");return 1;}
-        slot_file=r.handle;slot_used=0;
+        slot_file=r.handle;slot_used=0;slot_io_capacity=SLOT_IO_BYTES;
         if(e->token==S_WRITE)slot_phase=3;
         else {slot_phase=6;if(pxa_fs_request_seek(S_SIZE,slot_file,0,PXA_FS_SEEK_END))slot_error("Snapshot size failed");}
     } else if(e->token==S_SIZE) {
