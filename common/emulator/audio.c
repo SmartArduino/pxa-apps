@@ -11,7 +11,38 @@ void emu_audio_start(emu_audio_t *a,unsigned rate,unsigned channels) {
     memset(a,0,sizeof(*a));emu_audio_configure(a,rate,channels);
     a->fade_total=a->fade_remaining=a->rate/200u;
 }
+
+static int16_t mix_mono(const int16_t *stereo) {
+    return (int16_t)(((int32_t)stereo[0] + stereo[1]) / 2);
+}
+
+static unsigned convert_mono_half_rate(emu_audio_t *a, const int16_t *src, size_t frames,
+                                       int16_t *dst, unsigned capacity) {
+    /* At 2:1 the phase alternates between selecting the preceding sample
+     * exactly and skipping it. Preserve that alignment across chunks. */
+    const size_t count = frames / 2 + ((frames & 1u) && a->phase == 0);
+    const unsigned stored = count < capacity ? (unsigned)count : capacity;
+    unsigned output = 0;
+    size_t input = 0;
+    if (stored && a->phase == 0) {
+        dst[output++] = mix_mono(a->previous);
+        input = 1;
+    }
+    for (; output < stored; ++output, input += 2)
+        dst[output] = mix_mono(src + input * 2);
+    if (frames) {
+        a->phase ^= (frames & 1u) ? 65536u : 0u;
+        a->previous[0] = src[(frames - 1) * 2];
+        a->previous[1] = src[(frames - 1) * 2 + 1];
+    }
+    return stored;
+}
+
 unsigned emu_audio_convert(emu_audio_t *a,const int16_t *src,size_t frames,int16_t *dst,unsigned capacity) {
+    if (a->channels == 1 && a->step == 2u * 65536 && a->have_previous &&
+        !a->fade_remaining && (a->phase == 0 || a->phase == 65536u))
+        return convert_mono_half_rate(a, src, frames, dst, capacity);
+
     unsigned produced=0;
     for(size_t i=0;i<frames;++i){
         const int16_t *sample=src+i*2;
