@@ -26,7 +26,7 @@ constexpr uint32_t background = 0x111820, panel = 0x1d2935, ink = 0xf1f6fb;
 constexpr uint32_t muted_ink = 0xa9bbcb, accent = 0x85e0cf, accent_ink = 0x102b27;
 enum Action : unsigned { choose = 1, up, playback, back, progress_bar, picture_tap, entry_first = 16 };
 enum class Open { none, folder, video };
-enum class Icon { back, up, play, pause, replay };
+enum class Icon { back, play, pause, replay };
 struct Entry {
     std::string name;
     uint64_t size;
@@ -132,7 +132,7 @@ private:
     void hud_text(int x, int y, int w, int h, std::string_view text,
                   uint32_t color, uint8_t role, uint8_t align = PXA_CANVAS_ALIGN_LEFT);
     void button(unsigned id, int x, int y, int w, int h, const char* label, bool primary = false);
-    void icon_button(unsigned id, int x, int y, int w, int h, Icon icon, bool primary = false);
+    void draw_chevron(int x, int y, int direction, int radius, uint32_t color);
     void draw_icon(int cx, int cy, Icon icon, uint32_t color);
     bool storage_event(const pxa_event_t& e);
 };
@@ -522,12 +522,10 @@ void App::button(unsigned id, int x, int y, int w, int h, const char* label, boo
     ui.hit(id, x, y, w, h);
 }
 
-void App::icon_button(unsigned id, int x, int y, int w, int h, Icon icon, bool primary) {
-    if (w <= 0 || h <= 0) return;
-    if (selected == id) ui.rect(x - 2, y - 2, w + 4, h + 4, accent, 9);
-    ui.rect(x, y, w, h, primary ? accent : panel, 9);
-    draw_icon(x + w / 2, y + h / 2, icon, primary ? accent_ink : ink);
-    ui.hit(id, x, y, w, h);
+void App::draw_chevron(int x, int y, int direction, int radius, uint32_t color) {
+    const int dx = direction * (radius / 2);
+    ui.line(x - dx, y - radius, x + dx, y, color, 2);
+    ui.line(x + dx, y, x - dx, y + radius, color, 2);
 }
 
 void App::draw_icon(int cx, int cy, Icon icon, uint32_t color) {
@@ -539,11 +537,6 @@ void App::draw_icon(int cx, int cy, Icon icon, uint32_t color) {
         line(-8, 0, 8, 0);
         line(-8, 0, -1, -7);
         line(-8, 0, -1, 7);
-        break;
-    case Icon::up:
-        line(0, -8, 0, 8);
-        line(0, -8, -7, -1);
-        line(0, -8, 7, -1);
         break;
     case Icon::play:
         line(-4, -7, -4, 7);
@@ -571,8 +564,13 @@ void App::draw_browser() {
     ui.text(x, 12, width - 104, "本地视频", ink, 2);
     button(choose, right - 92, 8, 92, 34, "选择目录", !root);
     ui.rect(x, path_top, width, 36, panel, 9);
-    if (!path.empty()) icon_button(up, x + 3, 55, 36, 30, Icon::up);
-    const int label_x = x + (path.empty() ? 12 : 49);
+    if (!path.empty()) {
+        if (selected == up) ui.rect(x + 2, path_top + 1, 36, 34, accent, 10);
+        ui.rect(x + 4, path_top + 3, 32, 30, 0x2b404d, 8);
+        draw_chevron(x + 20, path_top + 18, -1, 6, ink);
+        ui.hit(up, x, path_top, 42, 36);
+    }
+    const int label_x = x + (path.empty() ? 12 : 46);
     ui.text(label_x, 62, right - label_x - 10,
             path.empty() ? (root ? "已授权目录" : "SD 卡") : path.c_str(), muted_ink);
     const unsigned first_visible = std::max(first_entry, unsigned(scroll_y / row_height));
@@ -601,8 +599,7 @@ void App::draw_browser() {
             ui.rect(cx - 9, cy - 7, 8, 4, folder_color, 1);
             ui.rect(cx - 9, cy - 4, 18, 11, folder_color, 2);
             ui.text(x + 53, cy - 8, width - 86, entry.name.c_str(), ink);
-            ui.line(right - 22, cy - 4, right - 18, cy, muted_ink, 2);
-            ui.line(right - 18, cy, right - 22, cy + 4, muted_ink, 2);
+            draw_chevron(right - 20, cy, 1, 4, muted_ink);
         } else {
             ui.rect(cx - 9, cy - 7, 18, 14, video_color, 3);
             const uint32_t triangle = 0x203d3c;
