@@ -28,12 +28,25 @@ static int row_equal(const uint16_t *a,const uint16_t *b,unsigned pixels){
 static void scale_row(const emu_video_renderer_t *r,uint16_t *dst,const uint16_t *src){
     unsigned x=0;
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-    if(r->view_width==r->source_width*2u && !((uintptr_t)dst&3u)){
-        /* A 480-pixel row on ESP-Mosaico uses one store per source pixel. */
-        emu_video_word_t *out=(emu_video_word_t *)dst;
-        for(unsigned sx=0;sx<r->source_width;++sx){
-            uint32_t color=src[sx];
-            out[sx]=color|(color<<16);
+    if (r->view_width == r->source_width * 2u) {
+        if ((uintptr_t)dst & 2u) {
+            /* The 640-pixel MD picture starts at x=107 on ESPP4-A.
+             * Align after one pixel, then pair consecutive source colors. */
+            uint32_t previous = src[0];
+            dst[0] = (uint16_t)previous;
+            emu_video_word_t *out = (emu_video_word_t *)(dst + 1);
+            for (unsigned sx = 1; sx < r->source_width; ++sx) {
+                uint32_t next = src[sx];
+                *out++ = previous | (next << 16);
+                previous = next;
+            }
+            dst[r->view_width - 1] = (uint16_t)previous;
+        } else {
+            emu_video_word_t *out = (emu_video_word_t *)dst;
+            for (unsigned sx = 0; sx < r->source_width; ++sx) {
+                uint32_t color = src[sx];
+                out[sx] = color | (color << 16);
+            }
         }
         return;
     }

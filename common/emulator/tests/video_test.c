@@ -75,10 +75,10 @@ static void rounded_display_test(void){
 static void enlargement_test(unsigned numerator,unsigned denominator){
  /* Include packed rows, a four-pixel tail, odd pitches, shifted pointers,
   * and both cached buffers. Compare every output byte including padding. */
- const unsigned sizes[]={8,9,15,16,24,60,240,242,256};
+ const unsigned sizes[]={1,8,9,15,16,24,60,240,242,256,320};
  for(unsigned k=0;k<sizeof(sizes)/sizeof(*sizes);++k){
   unsigned sw=sizes[k],sh=7,w=sw*numerator/denominator,h=12;
-  if(sw>EMU_MAX_SOURCE_WIDTH || sh>EMU_MAX_SOURCE_HEIGHT)continue;
+  if(sw>EMU_MAX_SOURCE_WIDTH || sh>EMU_MAX_SOURCE_HEIGHT || w>EMU_DISPLAY_MAX_WIDTH)continue;
   for(unsigned odd=0;odd<2;++odd)for(unsigned shift=0;shift<2;++shift){
    unsigned ss=sw+odd,stride=w+odd;size_t count=stride*h+8;
    uint16_t *data=calloc(ss*sh+8,2),*out=calloc(count,2),*ref=calloc(count,2);
