@@ -15,10 +15,11 @@ static int frontend_clock_gettime(clockid_t clock, struct timespec *time) {
 #undef clock_gettime
 #include <assert.h>
 static unsigned control_calls, surface_creates;
+static uint64_t last_closed_handle;
 int32_t pxa_call(uint32_t route,uint64_t token,const uint8_t *data,uint32_t size) {
     (void)token;
-    (void)data;
-    (void)size;
+    if (route == (PXA_CORE_SERVICE | PXA_CORE_CLOSE_HANDLE << 16) && size == 8)
+        last_closed_handle = pxa_load_u64(data);
     ++control_calls;
     if ((uint16_t)route == PXA_SURFACE_SERVICE && (route >> 16) == PXA_SURFACE_CREATE)
         ++surface_creates;
@@ -107,6 +108,58 @@ static void test_cartridge_stream(void) {
     rom_used = rom_size = 0;
     test_time_us = 0;
     mode = MENU;
+}
+static int32_t cartridge_event(uint16_t service, uint16_t opcode, uint64_t token,
+                               const void *body, uint32_t size) {
+    uint8_t packet[96];
+    uint32_t written;
+    assert(pxa_build_message(packet, sizeof(packet), service, opcode, token, body, size, &written));
+    return pxa_app_on_event(packet, written);
+}
+
+static void test_cartridge_cancel(void) {
+    library_ready = true;
+    mode = LOADING;
+    rom_load_generation = 1;
+    const uint64_t old = rom_load_token(T_ROM);
+    file = cartridge_handle;
+    rom_data = malloc(512);
+    assert(rom_data);
+    reading_save = display_game_pending = 1;
+    assert(cartridge_event(PXA_WINDOW_SERVICE, PXA_WINDOW_BACK_REQUESTED, 0, NULL, 0) ==
+           PXA_EVENT_HANDLED);
+    assert(mode == MENU && library_ready && menu_focus == MENU_FOCUS_LIST);
+    assert(!file && !rom_data && !reading_save && !display_game_pending);
+    assert(last_closed_handle == cartridge_handle);
+
+    mode = LOADING;
+    ++rom_load_generation;
+    const uint64_t replacement = UINT64_C(3) << 32;
+    uint8_t open[32] = {0};
+    pxa_store_u64(open + 4, replacement);
+    open[12] = 1;
+    pxa_store_u64(open + 24, 512 * 1024);
+    assert(cartridge_event(PXA_FS_SERVICE, PXA_FS_OPEN_AT, old, open, sizeof(open)) ==
+           PXA_EVENT_HANDLED);
+    assert(!file && !rom_data && last_closed_handle == replacement);
+    pxa_store_u64(open + 4, cartridge_handle);
+    assert(cartridge_event(PXA_FS_SERVICE, PXA_FS_OPEN_AT, rom_load_token(T_ROM), open, sizeof(open)) ==
+           PXA_EVENT_HANDLED);
+    assert(file == cartridge_handle && (rom_data || rom_paged));
+    if(rom_data) {
+        const size_t capacity = EMU_ROM_CAPACITY(rom_size);
+        for(size_t i=rom_size;i<capacity;++i)assert(rom_data[i]==0);
+    }
+    const uint64_t pending_save = rom_load_token(T_SAVE_READ);
+    assert(cartridge_event(PXA_WINDOW_SERVICE, PXA_WINDOW_BACK_REQUESTED, 0, NULL, 0) ==
+           PXA_EVENT_HANDLED);
+    assert(mode == MENU && !file && !rom_data && last_closed_handle == cartridge_handle);
+    pxa_store_u64(open + 4, replacement);
+    assert(cartridge_event(PXA_FS_SERVICE, PXA_FS_OPEN, pending_save, open, 12) ==
+           PXA_EVENT_HANDLED);
+    assert(!file && !reading_save && last_closed_handle == replacement);
+    rom_used = rom_size = rom_paged = 0;
+    library_ready = false;
 }
 static void test_audio_fast_write(void) {
  int16_t pcm[] = {10,20,30,40};
@@ -558,7 +611,7 @@ static void test_library_return(void) {
 }
 
 int main(int argc,char **argv){
- assert(argc==2);test_cartridge_stream();test_save_baseline(argv[1]);
+ assert(argc==2);test_cartridge_stream();test_cartridge_cancel();test_save_baseline(argv[1]);
  emu_controls_init(&controls,320,240,(emu_display_rect_t){0,0,320,240});mode=PLAYING;background=0;release_input();
  test_audio_fast_write();
  test_display_buffer_registration();

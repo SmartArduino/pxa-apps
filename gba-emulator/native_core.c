@@ -12,7 +12,7 @@ bool emu_gba_native_available(void) {
     return pxa_control_call(PXA_NATIVE_GBA_SERVICE, PXA_NATIVE_GBA_PROBE, 0, NULL, 0) == PXA_STATUS_OK;
 }
 
-int32_t emu_gba_native_open(uint32_t token, uint64_t file, uint32_t bytes) {
+int32_t emu_gba_native_open(uint64_t token, uint64_t file, uint32_t bytes) {
     frame = malloc(sizeof(*frame));
     if (!frame) return PXA_STATUS_RESOURCE_LIMIT;
     frame->audio_frames = 0;
@@ -24,7 +24,7 @@ int32_t emu_gba_native_open(uint32_t token, uint64_t file, uint32_t bytes) {
     return result;
 }
 
-bool emu_gba_native_result(const pxa_event_t *event, uint32_t token, int32_t *result, uint64_t *handle) {
+bool emu_gba_native_result(const pxa_event_t *event, uint64_t token, int32_t *result, uint64_t *handle) {
     if (event->service != PXA_NATIVE_GBA_SERVICE || event->opcode != PXA_NATIVE_GBA_OPEN ||
         event->token != token || event->payload_size < 4) return false;
     *handle = 0;

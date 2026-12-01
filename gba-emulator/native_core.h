@@ -4,8 +4,8 @@
 #include "pxa.h"
 
 bool emu_gba_native_available(void);
-int32_t emu_gba_native_open(uint32_t token, uint64_t file, uint32_t bytes);
-bool emu_gba_native_result(const pxa_event_t *event, uint32_t token, int32_t *status, uint64_t *handle);
+int32_t emu_gba_native_open(uint64_t token, uint64_t file, uint32_t bytes);
+bool emu_gba_native_result(const pxa_event_t *event, uint64_t token, int32_t *status, uint64_t *handle);
 void emu_gba_native_accept(uint64_t handle, const pxa_event_t *event);
 extern uint64_t emu_gba_native_handle;
 static inline bool emu_gba_native_active(void) { return emu_gba_native_handle != 0; }
