@@ -14,11 +14,14 @@ static uint8_t small_letter(char c,unsigned y) {
         {31,4,4,4,4,4,4},{17,17,17,17,17,17,14}};
     const char *p=strchr(letters,c);return p?rows[p-letters][y]:0;
 }
-static int inside(int x,int y,int w,int h,int radius) {
-    if(x<0 || y<0 || x>=w || y>=h)return 0;
-    int dx=x<radius?radius-x-1:(x>=w-radius?x-(w-radius):0);
-    int dy=y<radius?radius-y-1:(y>=h-radius?y-(h-radius):0);
-    return dx*dx+dy*dy<radius*radius;
+static int rounded_inset(int y, int height, int radius) {
+    int edge = y < height - 1 - y ? y : height - 1 - y;
+    if (edge >= radius - 1) return 0;
+    int dy = radius - edge - 1;
+    int dx = radius - 1;
+    const int limit = radius * radius - dy * dy;
+    while (dx * dx >= limit) --dx;
+    return radius - 1 - dx;
 }
 
 static bool direction_glyph(unsigned direction, unsigned x, unsigned y) {
@@ -49,12 +52,11 @@ static size_t encode_mask_row(uint8_t *out,size_t capacity,const uint8_t *row,un
 
 void emu_controls_set_area(emu_controls_t *c,emu_display_rect_t safe) {
     if(!safe.width || !safe.height)safe=(emu_display_rect_t){0,0,c->width,c->height};
-    if(c->mask_used && c->safe.x==safe.x && c->safe.y==safe.y &&
+    if(c->scale_q16 && c->safe.x==safe.x && c->safe.y==safe.y &&
        c->safe.width==safe.width && c->safe.height==safe.height)return;
     c->safe=safe;
     emu_touch_rect_t rects[EMU_TOUCH_COUNT];
-    unsigned q=emu_touch_layout(rects,c->safe.width,c->safe.height,EMU_CONTROLLER_STYLE,c->safe.x,c->safe.y);
-    unsigned scale=(q+32768)>>16;if(!scale)scale=1;
+    c->scale_q16=emu_touch_layout(rects,safe.width,safe.height,EMU_CONTROLLER_STYLE,safe.x,safe.y);
     emu_control_button_t layout[EMU_CONTROLS_COUNT]={
         {0,0,0,0,EMU_PAD_LEFT,0,"<",0},
         {0,0,0,0,EMU_PAD_RIGHT,0,">",0},
@@ -76,12 +78,23 @@ void emu_controls_set_area(emu_controls_t *c,emu_display_rect_t safe) {
     const char *labels[]={"A","B","C","X","Y","Z"};
     for(unsigned n=0;n<6;++n){layout[slots[n]].bit=bits[n];layout[slots[n]].label=labels[n];layout[slots[n]].tint=0x4008;}
 #endif
-    uint8_t row[EMU_DISPLAY_MAX_WIDTH];
-    c->mask_used=0;c->cached_alpha=255;
+    c->mask_used=0;c->cached_alpha=255;c->mask_ready=false;
     for(unsigned i=0;i<EMU_CONTROLS_COUNT;++i) {
         emu_control_button_t *b=&c->buttons[i];*b=layout[i];
         b->x=rects[i].x;b->y=rects[i].y;b->w=rects[i].w;b->h=rects[i].h;
-        if(b->w<=0 || b->h<=0 || (unsigned)b->w>sizeof(row)){b->w=b->h=0;continue;}
+        if (b->w <= 0 || b->h <= 0 || (unsigned)b->w > EMU_DISPLAY_MAX_WIDTH)
+            b->w = b->h = 0;
+    }
+}
+
+static void prepare_masks(emu_controls_t *c) {
+    const unsigned q = c->scale_q16;
+    unsigned scale = (q + 32768) >> 16;
+    if (!scale) scale = 1;
+    uint8_t row[EMU_DISPLAY_MAX_WIDTH];
+    for(unsigned i=0;i<EMU_CONTROLS_COUNT;++i) {
+        emu_control_button_t *b = &c->buttons[i];
+        if (!b->w) continue;
         b->mask_offset=c->mask_used;
         int radius=emu_touch_px(i>=6?11:6,q);
         if(radius>b->w/2)radius=b->w/2;if(radius>b->h/2)radius=b->h/2;
@@ -92,10 +105,14 @@ void emu_controls_set_area(emu_controls_t *c,emu_display_rect_t safe) {
         if(lw>(unsigned)b->w-4){lw=b->w>4?b->w-4:1;lh=(logical_height*lw+logical_width-1)/logical_width;}
         int left=(b->w-(int)lw)/2,top=(b->h-(int)lh)/2;
         for(int yy=0;yy<b->h;++yy) {
-            for(int xx=0;xx<b->w;++xx) {
-                row[xx]=0;
-                if(inside(xx,yy,b->w,b->h,radius))
-                    row[xx]=inside(xx-1,yy-1,b->w-2,b->h-2,radius-1)?1:2;
+            /* Rounded corners are symmetric. Compute the border and interior
+             * spans once per row, so the first draw avoids per-pixel tests. */
+            int inset = rounded_inset(yy, b->h, radius);
+            memset(row, 0, (size_t)b->w);
+            memset(row + inset, 2, (size_t)(b->w - 2 * inset));
+            if (radius > 1 && yy > 0 && yy < b->h - 1) {
+                int inner = 1 + rounded_inset(yy - 1, b->h - 2, radius - 1);
+                memset(row + inner, 1, (size_t)(b->w - 2 * inner));
             }
             if(yy>=top && (unsigned)(yy-top)<lh) {
                 unsigned sy=(unsigned)(yy-top)*logical_height/lh;
@@ -120,10 +137,11 @@ void emu_controls_set_area(emu_controls_t *c,emu_display_rect_t safe) {
             c->mask_used+=bytes;
         }
     }
+    c->mask_ready = true;
 }
 void emu_controls_init(emu_controls_t *c,unsigned width,unsigned height,emu_display_rect_t safe) {
     c->width=width;c->height=height;c->stride=width;c->alpha=3;
-    c->controller_hidden=0;c->cached_pressed=0;c->mask_used=0;
+    c->controller_hidden=0;c->cached_pressed=0;c->scale_q16=0;
     emu_controls_set_area(c,safe);
 }
 unsigned emu_controls_cycle(emu_controls_t *c) {
@@ -133,7 +151,7 @@ int emu_controls_visible(const emu_controls_t *c){return c->alpha && !c->control
 int emu_controls_use_controller(const emu_controls_t *c){return c->controller_hidden;}
 int emu_controls_use_touch(const emu_controls_t *c){return !c->controller_hidden;}
 int emu_controls_hit(const emu_controls_t *c,int x,int y) {
-    unsigned q=emu_touch_scale(c->safe.width,c->safe.height);
+    unsigned q=c->scale_q16;
     if(c->controller_hidden || x<(int)c->safe.x || x>=(int)(c->safe.x+c->safe.width) ||
        y<(int)c->safe.y || y>=(int)(c->safe.y+c->safe.height)-emu_touch_gesture_margin(q))return 0;
     if(!c->alpha) {
@@ -197,6 +215,7 @@ void emu_controls_clear_bars_rows(const emu_controls_t *c,uint16_t *out,const em
 }
 void emu_controls_draw_rows(emu_controls_t *c,uint16_t *out,unsigned pressed,const uint8_t *dirty) {
     if(c->controller_hidden)return;
+    if (!c->mask_ready) prepare_masks(c);
     update(c,pressed);
     unsigned stride=c->stride?c->stride:c->width;
     const unsigned first=c->alpha?0:EMU_CONTROL_MENU, end=c->alpha?EMU_CONTROLS_COUNT:EMU_CONTROL_MENU+1;
