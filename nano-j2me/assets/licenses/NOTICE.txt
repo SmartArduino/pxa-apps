@@ -1,4 +1,7 @@
-nano_j2me: Copyright (c) 2026 lucinhu, MIT; see nano_j2me-MIT.txt.
+nano_j2me runtime: Copyright (c) 2026 lucinhu and nano_j2me contributors.
+See nano_j2me-MIT.txt and third-party-code-MIT.txt for code licenses and notices.
+The built-in AMR-NB decoder uses Apache-2.0 data. See AMR-Apache-2.0.txt
+and AMR-OpenCORE-NOTICE.txt for the license and upstream attributions.
 PXA application adapter and common/recrof bridge: GPL-3.0-or-later;
 see PXA-adapter-GPL-3.0.txt. These are Guest application code.
 

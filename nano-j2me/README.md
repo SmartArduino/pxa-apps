@@ -90,8 +90,8 @@ RMS 正常通过移植接口读写；被系统强制停止时不能保证 MIDlet
 已在外部 CMake 关闭。系统字库缺少的字符遵循 Host 缺字回退。接口支持 Unicode
 标量，MIDP 字形回调使用 UTF-16 单码元，非 BMP 字符仍受上游能力限制。
 
-nano_j2me 是 MIT；本适配器与复用的应用桥接代码为 GPL-3.0-or-later，
-仅链接在独立应用包中。系统、固件和 Host 不引入这些实现。
+nano_j2me 的运行时代码使用 MIT 许可，内置 AMR-NB 数据使用 Apache-2.0。
+应用适配器与复用的应用桥接代码使用 GPL-3.0-or-later，随独立应用包分发。
 版权与许可随包放在 `assets/licenses/`，完整上游许可保留于 `upstream/LICENSE`。
 上游注册表仍保留少量兼容用 Latin 位图，已核对 Liberation Mono 源字体哈希并保留
 其 OFL 许可；实际 MIDP 与悬浮标签使用系统字形提供器，菜单使用系统 Canvas 字体。
