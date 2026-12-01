@@ -15,6 +15,7 @@
 
 #define LIBRARY_CAP 128
 #define JAR_LIMIT (2u*1024u*1024u)
+#define JAR_READ_BYTES (32u*1024u)
 enum { GAME,LIBRARY,PAUSED,SETTINGS,RESOLUTION,MAPPING,BINDING,MEMORY,FPS_LIMIT };
 enum { ACTION_NONE,ACTION_SCAN,ACTION_IMPORT };
 typedef struct {char name[256];uint32_t size;} library_entry;
@@ -184,10 +185,11 @@ void *nano_frontend_read_jar(const char *name,nj_u4 *size) {
     if(file.kind!=1 || !file.size || file.size>JAR_LIMIT){pxa_close_handle(file.handle);f.busy=0;return NULL;}
     void *bytes=malloc(file.size);unsigned offset=0;
     while(bytes && offset<file.size && !f.exiting) {
-        unsigned chunk=(unsigned)(file.size-offset);if(chunk>4096)chunk=4096;
+        unsigned chunk=(unsigned)(file.size-offset);
+        if(chunk>JAR_READ_BYTES)chunk=JAR_READ_BYTES;
         int got=pxa_io(file.handle,PXA_FS_IO_READ,(uint8_t*)bytes+offset,chunk);
         if(got==PXA_STATUS_WOULD_BLOCK){port_sleep(1);continue;}
-        if(got<=0 || (uint64_t)got>file.size-offset){free(bytes);bytes=NULL;break;}
+        if(got<=0 || (unsigned)got>chunk){free(bytes);bytes=NULL;break;}
         offset+=(unsigned)got;port_poll_input();
     }
     pxa_close_handle(file.handle);if(f.exiting){free(bytes);bytes=NULL;}
