@@ -1,5 +1,6 @@
 /* PXA console profile. GPL-2.0-or-later. */
 #pragma once
+#define EMU_NATIVE_RGB565_SCALE 1
 #define EMU_APP_ID "pxa-mega-drive"
 #define EMU_SYSTEM_TAG "MD"
 #define EMU_PACER_ADAPTIVE_RESERVE 1

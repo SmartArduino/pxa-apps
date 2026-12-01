@@ -16,7 +16,21 @@ static const uint64_t audio_session = UINT64_C(1) << 32;
 static int32_t audio_result;
 static unsigned audio_writes, audio_bytes;
 static const uint8_t *audio_data;
+#if EMU_NATIVE_RGB565_SCALE
+static pxa_game_render_rgb565_header_wire_t raster_target;
+static pxa_game_render_rgb565_command_wire_t raster_source;
+static int32_t raster_result;
+#endif
 int32_t pxa_io(uint64_t handle,uint32_t operation,uint8_t *data,uint32_t size){
+#if EMU_NATIVE_RGB565_SCALE
+ if (handle == 456 && operation == PXA_GAME_RENDER_IO_EXECUTE_RGB565) {
+  assert(size == PXA_GAME_RENDER_RGB565_HEADER_BYTES + PXA_GAME_RENDER_RGB565_COMMAND_BYTES);
+  assert(pxa_game_render_rgb565_header_decode(data, size, &raster_target));
+  assert(pxa_game_render_rgb565_command_decode(data + PXA_GAME_RENDER_RGB565_HEADER_BYTES,
+                                              PXA_GAME_RENDER_RGB565_COMMAND_BYTES, &raster_source));
+  return raster_result;
+ }
+#endif
  if(handle==audio_session && operation==PXA_AUDIO_IO_WRITE){
   ++audio_writes;audio_bytes=size;audio_data=data;return audio_result;
  }
@@ -101,10 +115,44 @@ static void menu_test_reset(void) {
 #include "menu_contract.h"
 #include "theme_contract.h"
 #include "library_contract.h"
+#if EMU_NATIVE_RGB565_SCALE
+static void test_native_rgb565(void) {
+    uint16_t *pixels = calloc(854 * 480, sizeof(*pixels));
+    assert(pixels && emu_core_video());
+    surface_stride = 854;
+    emu_video_init(&video_renderer, 854, 480, (emu_display_rect_t){0, 0, 854, 480});
+    raster_context = 456;
+    raster_result = 64;
+    const unsigned before = native_frames;
+    assert(native_resolve(pixels) && native_frames == before + 1);
+    assert(raster_target.count == 1 && raster_target.target_pitch == 1708);
+    assert(raster_target.target_offset == (uint32_t)(uintptr_t)(pixels +
+        video_renderer.view_y * 854 + video_renderer.view_x));
+    assert(raster_target.target_width == video_renderer.view_width &&
+           raster_target.target_height == video_renderer.view_height);
+    assert(raster_source.source_offset == (uint32_t)(uintptr_t)emu_core_video() &&
+           raster_source.source_pitch == emu_core_info.stride * 2 &&
+           raster_source.source_width == EMU_VIDEO_WIDTH &&
+           raster_source.source_height == EMU_VIDEO_HEIGHT);
+    assert(raster_source.kind == PXA_GAME_RENDER_RGB565_BLIT &&
+           raster_source.flags == 0 && raster_source.light == 255);
+
+    raster_result = PXA_STATUS_WOULD_BLOCK;
+    assert(!native_resolve(pixels) && raster_context == 456);
+    raster_result = PXA_STATUS_UNSUPPORTED;
+    assert(!native_resolve(pixels) && !raster_context);
+    assert(!native_resolve(pixels));
+    free(pixels);
+    emu_video_deinit(&video_renderer);
+}
+#endif
 static void test_save_baseline(const char *path) {
  FILE *f=fopen(path,"rb");assert(f);fseek(f,0,SEEK_END);long bytes=ftell(f);assert(bytes>0);rewind(f);
  uint8_t *rom=malloc((size_t)bytes);assert(rom && fread(rom,1,(size_t)bytes,f)==(size_t)bytes);fclose(f);
  assert(!emu_core_load(rom,(size_t)bytes));rom_loaded=1;saved_crc=0;
+#if EMU_NATIVE_RGB565_SCALE
+ test_native_rgb565();
+#endif
  strcpy(save_path,"test.sav");strcpy(save_tmp,"test.sav.tmp");
  size_t size=emu_core_save_size();
  if(size) {

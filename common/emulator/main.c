@@ -23,6 +23,9 @@
 #include "pxa_permission.h"
 #include "pxa_surface.h"
 #include "pxa_game_render_compute.h"
+#if EMU_NATIVE_RGB565_SCALE
+#include "pxa_game_render_rgb565.h"
+#endif
 #include "pxa_ui.h"
 #include "menu_focus.h"
 #include "pxa_window.h"
@@ -69,6 +72,9 @@ static emu_video_renderer_t video_renderer;
 static emu_audio_t audio_state;
 static int16_t pcm_out[EMU_AUDIO_OUT_MAX];
 static uint64_t raster_context,native_frames,native_fallback;
+#if EMU_NATIVE_RGB565_SCALE && !EMU_HAS_INDEXED_VIDEO
+static unsigned raster_requested;
+#endif
 static uint64_t surface, media, directory, file, save_file, audio, audio_pending, permission;
 static uint64_t frame_id, metric_at, cpu_us, n_frames, n_present, skipped;
 static uint64_t paint_us, paint_frames, paint_pixels, audio_dropped;
@@ -446,28 +452,82 @@ static int paint_system_menu(void) {
     return ok;
 }
 
-/* The synchronous host borrows indices, palette and mapped Surface pixels.
- * There is no texture upload or intermediate RGB565 frame on this path. */
-static int native_resolve(uint16_t *out){
-    if(!raster_context)return 0;
-    unsigned stride=0;const uint16_t *colors=NULL;
-    const uint8_t *source=emu_core_indexed_video(&stride,&colors);
-    unsigned sw=EMU_VIDEO_WIDTH,sh=EMU_VIDEO_HEIGHT;
-    unsigned w=video_renderer.view_width,h=video_renderer.view_height;
-    if(!source || !colors || !sw || !sh || !w || !h)return 0;
-    uint16_t *target=out+(size_t)video_renderer.view_y*surface_stride+video_renderer.view_x;
-    pxa_game_render_blit_wire_t b={
-        .source_offset=(uint32_t)(uintptr_t)source,.source_bytes=(sh-1)*stride+sw,
-        .source_width=sw,.source_height=sh,.source_pitch=stride,
-        .palette_offset=(uint32_t)(uintptr_t)colors,.palette_bytes=256*2,
-        .target_offset=(uint32_t)(uintptr_t)target,.target_bytes=((h-1)*surface_stride+w)*2,
-        .target_width=w,.target_height=h,.target_pitch=surface_stride*2};
-    int result=pxa_game_render_blit_indexed_rect(raster_context,&b);
-    if(result==PXA_GAME_RENDER_BLIT_BYTES){++native_frames;video_renderer.cache_valid=0;return 1;}
+#if EMU_HAS_INDEXED_VIDEO || EMU_NATIVE_RGB565_SCALE
+static int native_blit_result(int result, int expected) {
+    if (result == expected) {
+        ++native_frames;
+        video_renderer.cache_valid = 0;
+        return 1;
+    }
     ++native_fallback;
-    if(result!=PXA_STATUS_WOULD_BLOCK){emu_port_log("EMU RASTER fallback status=%d",result);close_handle(&raster_context);emu_core_set_indexed_output(false);}
+    if (result != PXA_STATUS_WOULD_BLOCK) {
+        emu_port_log("EMU RASTER fallback status=%d", result);
+        close_handle(&raster_context);
+        emu_core_set_indexed_output(false);
+    }
     return 0;
 }
+
+/* The host borrows pixels and the mapped destination for this call.
+ * The software path still handles small copies and hosts without a raster. */
+static int native_resolve(uint16_t *out) {
+    if (!raster_context) return 0;
+    unsigned sw = EMU_VIDEO_WIDTH, sh = EMU_VIDEO_HEIGHT;
+    unsigned w = video_renderer.view_width, h = video_renderer.view_height;
+    if (!sw || !sh || !w || !h) return 0;
+    uint16_t *target = out + (size_t)video_renderer.view_y * surface_stride +
+                       video_renderer.view_x;
+#if EMU_HAS_INDEXED_VIDEO
+    unsigned stride = 0;
+    const uint16_t *colors = NULL;
+    const uint8_t *indexed = emu_core_indexed_video(&stride, &colors);
+    if (indexed && colors) {
+        pxa_game_render_blit_wire_t frame = {
+            .source_offset = (uint32_t)(uintptr_t)indexed,
+            .source_bytes = (sh - 1) * stride + sw,
+            .source_width = sw, .source_height = sh, .source_pitch = stride,
+            .palette_offset = (uint32_t)(uintptr_t)colors, .palette_bytes = 256 * 2,
+            .target_offset = (uint32_t)(uintptr_t)target,
+            .target_bytes = ((h - 1) * surface_stride + w) * 2,
+            .target_width = w, .target_height = h, .target_pitch = surface_stride * 2,
+        };
+        return native_blit_result(pxa_game_render_blit_indexed_rect(raster_context, &frame),
+                                  PXA_GAME_RENDER_BLIT_BYTES);
+    }
+#endif
+#if EMU_NATIVE_RGB565_SCALE
+    if (sw == w && sh == h) return 0;
+    const uint16_t *source = emu_core_video();
+    unsigned source_stride = emu_core_info.stride;
+    if (!source || source_stride < sw || surface_stride < w) return 0;
+    uint8_t packet[PXA_GAME_RENDER_RGB565_HEADER_BYTES + PXA_GAME_RENDER_RGB565_COMMAND_BYTES];
+    const pxa_game_render_rgb565_header_wire_t rectangle = {
+        .magic = PXA_GAME_RENDER_RGB565_MAGIC, .version = 1, .count = 1,
+        .target_offset = (uint32_t)(uintptr_t)target,
+        .target_bytes = ((h - 1) * surface_stride + w) * 2,
+        .target_width = w, .target_height = h, .target_pitch = surface_stride * 2,
+    };
+    const pxa_game_render_rgb565_command_wire_t command = {
+        .kind = PXA_GAME_RENDER_RGB565_BLIT, .light = 255,
+        .width = w, .height = h, .source_offset = (uint32_t)(uintptr_t)source,
+        .source_bytes = ((sh - 1) * source_stride + sw) * 2,
+        .source_width = sw, .source_height = sh, .source_pitch = source_stride * 2,
+    };
+    pxa_game_render_rgb565_header_encode(packet, sizeof(packet), &rectangle);
+    pxa_game_render_rgb565_command_encode(packet + PXA_GAME_RENDER_RGB565_HEADER_BYTES,
+                                        PXA_GAME_RENDER_RGB565_COMMAND_BYTES, &command);
+    return native_blit_result(pxa_game_render_execute_rgb565(raster_context, packet,
+                                                            sizeof(packet)), sizeof(packet));
+#else
+    return 0;
+#endif
+}
+#else
+static int native_resolve(uint16_t *out) {
+    (void)out;
+    return 0;
+}
+#endif
 
 static void paint(unsigned i, int game) {
     static unsigned control_signature[2];
@@ -753,6 +813,12 @@ static void select_rom(unsigned n) {
     if (ensure_display_surface()) { fail("Cannot create game display"); return; }
     (void)pxa_window_keep_screen_on(1);
     rom_load_started = micros();
+#if EMU_NATIVE_RGB565_SCALE && !EMU_HAS_INDEXED_VIDEO
+    if (!raster_requested) {
+        raster_requested = 1;
+        (void)pxa_game_render_create_raster(T_RASTER, 1);
+    }
+#endif
     redraw = 1;
     release_input();
     emu_schedule_reset(&schedule);
@@ -981,7 +1047,9 @@ static __attribute__((noinline)) void tick(uint64_t now) {
         if((p&(EMU_PAD_LEFT|EMU_PAD_RIGHT))==(EMU_PAD_LEFT|EMU_PAD_RIGHT))p&=~EMU_PAD_LEFT;
         if((p&(EMU_PAD_UP|EMU_PAD_DOWN))==(EMU_PAD_UP|EMU_PAD_DOWN))p&=~EMU_PAD_UP;
         uint64_t t=micros();
-        emu_core_set_indexed_output(raster_context!=0);
+#if EMU_HAS_INDEXED_VIDEO
+        emu_core_set_indexed_output(raster_context != 0);
+#endif
         emu_core_frame_render(p,pad[1],draw_due);
         if(emu_core_rom_cache()->error){rom_loaded=0;close_handle(&audio);emu_core_close();close_rom_source();fail("ROM read failed; check storage and reopen game");break;}
         if(draw_due) {
