@@ -14,7 +14,7 @@
   ],
   "featured": false,
   "language": "zh-CN",
-  "changelog": "0.5.0：ESPP4-A 新增横竖屏 720p 硬件 H.264 录像。相册通过 Host 视频解码与原生画面输出播放录像，兼容已有相册。",
+  "changelog": "ESPP4-A 的 720p H.264 录像支持并行预览和连续编码，并使用相机采集时间戳保存画面。",
   "icon": "assets/icon.png",
   "cover": "store/cover.png"
 }

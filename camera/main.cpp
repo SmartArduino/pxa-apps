@@ -5,6 +5,7 @@
 #include "camera_profiles.hpp"
 #include <opus.h>
 #include <pxa-ext/peripherals.hpp>
+#include <pxa_ext/vision_frame.h>
 #include <pxa/canvas.hpp>
 #include <pxa/ui_environment.hpp>
 #include <pxa/ui_layout.hpp>
@@ -138,16 +139,18 @@ struct CameraApp {
     uint32_t viewing_jpeg_limit = legacy_viewing_jpeg_limit;
     uint32_t next_photo = 1, next_video = 1, measured_frames = 0;
     uint32_t captured_audio_samples=0, recorded_frame_offset=0;
+    uint32_t recording_status_seconds=UINT32_MAX;
     bool foreground = true, discovering = false, running = false;
     bool preview = false, photograph = false, record = false, restart = false, dirty = true;
     bool native_preview = true;
+    bool fast_record_preview = false, record_preview_pending = false;
     size_t active_profile = 0;
-    uint64_t capture_us=0,storage_us=0,preview_us=0;
+    uint64_t capture_us=0,storage_us=0,preview_us=0,video_timestamp_ms=0;
     uint64_t paint_us=0;
     uint32_t paint_calls=0;
     int width = 240, height = 120;
     uint32_t density_q16=65536;
-    Clock::time_point measured_at{}, video_started{};
+    Clock::time_point measured_at{}, video_started{}, next_record_preview{};
 
     void log(std::string_view message) { (void)context->log().write(pxa::LogLevel::info, message); }
     void fail(pxa::Error error) {
@@ -312,20 +315,38 @@ struct CameraApp {
             }
         }
     }
-    pxa::Task<size_t> read_frame(ports::FrameStream source, bool h264) {
+    struct CameraFrame {
+        size_t size;
+        uint64_t capture_us;
+    };
+    pxa::Task<CameraFrame> read_frame(ports::FrameStream source, bool h264, bool with_header) {
         // Preview-only sessions do not reserve a full-resolution JPEG buffer.
         if (bytes.size() != active_frame_limit + 72) bytes.resize(active_frame_limit + 72);
         const auto deadline = Clock::now() + std::chrono::seconds(20);
+        std::array<std::byte,PXA_VISION_HEADER_BYTES> header;
+        size_t header_used = with_header ? 0 : header.size();
+        pxa_vision_frame_info_t metadata{};
         size_t received = 0;
         auto yield_at = Clock::now() + std::chrono::milliseconds(8);
-        for (;;) {
+        while (!with_header || !metadata.size || received < metadata.size) {
             std::byte extra{};
-            auto target = received < active_frame_limit ? frame_data().subspan(received, active_frame_limit-received) : std::span(&extra, 1);
+            const bool reading_header = header_used < header.size();
+            auto target = reading_header ? std::span<std::byte>(header).subspan(header_used) :
+                received < active_frame_limit ? frame_data().subspan(received, active_frame_limit-received) : std::span(&extra, 1);
             auto part = source.read(target);
             if (part) {
                 if (!*part) break;
-                if (*part > active_frame_limit - received) co_return std::unexpected(pxa::Error::limit_exceeded);
-                received += *part;
+                if (*part > target.size()) co_return std::unexpected(pxa::Error::protocol_error);
+                if (reading_header) {
+                    header_used += *part;
+                    if (header_used == header.size() &&
+                        (!pxa_vision_decode(reinterpret_cast<const uint8_t*>(header.data()), &metadata) ||
+                         metadata.format != PXA_VISION_H264 || metadata.size > active_frame_limit))
+                        co_return std::unexpected(pxa::Error::protocol_error);
+                } else {
+                    if (*part > active_frame_limit - received) co_return std::unexpected(pxa::Error::limit_exceeded);
+                    received += *part;
+                }
             } else if (part.error() != pxa::Error::would_block) {
                 co_return std::unexpected(part.error());
             }
@@ -335,12 +356,13 @@ struct CameraApp {
                 yield_at = Clock::now() + std::chrono::milliseconds(8);
             }
         }
-        if (!received) co_return std::unexpected(pxa::Error::protocol_error);
+        if (!received || (with_header && received != metadata.size))
+            co_return std::unexpected(pxa::Error::protocol_error);
         if (!h264) {
             const auto dimensions = camera_media::jpeg_size(frame_data().first(received));
             if (!dimensions.width || !dimensions.height) co_return std::unexpected(pxa::Error::protocol_error);
         }
-        co_return received;
+        co_return CameraFrame{received,metadata.monotonic_us};
     }
     pxa::Task<void> save_photo(size_t size) {
         // Retained preview pixels survive closing the sensor. Pause its DMA
@@ -455,7 +477,8 @@ struct CameraApp {
         }
         co_return pxa::Result<void>{};
     }
-    pxa::Task<void> append_video(size_t size, const ports::CameraProfile& profile) {
+    pxa::Task<void> append_video(CameraFrame frame, const ports::CameraProfile& profile) {
+        size_t size = frame.size;
         const bool h264 = profile.encoding == PXA_VISION_H264;
         const auto dimensions = h264 ? camera_media::Size{profile.width, profile.height} :
             camera_media::jpeg_size(frame_data().first(size));
@@ -487,8 +510,10 @@ struct CameraApp {
             }
             if (auto opened=co_await open_recording_sound(); !opened) co_return opened;
             const auto header=camera_media::mkv_header(video);
-            if (auto written=co_await write_all(video_file,header); !written) co_return written;
+            if (auto written=co_await write_recording(header); !written) co_return written;
             video_started=Clock::now();
+            video_timestamp_ms=0;
+            recording_status_seconds=UINT32_MAX;
             if (video.audio && record && foreground) {
                 audio_running=true;
                 if (auto task=context->tasks().start(capture_sound()); !task) { audio_running=false; co_return task; }
@@ -496,19 +521,29 @@ struct CameraApp {
         }
         if (video.size.width!=dimensions.width || video.size.height!=dimensions.height)
             co_return std::unexpected(pxa::Error::protocol_error);
-        const auto timestamp=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-video_started).count();
-        if (auto written=co_await append_sound(uint64_t(timestamp)); !written) co_return written;
-        const auto header=camera_media::mkv_block_header(1,uint64_t(timestamp),uint32_t(size),key);
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-video_started).count();
+        uint64_t timestamp = uint64_t(elapsed);
+        if (frame.capture_us) {
+            const auto origin = std::chrono::duration_cast<std::chrono::microseconds>(video_started.time_since_epoch()).count();
+            const auto capture_elapsed = frame.capture_us > uint64_t(origin) ? (frame.capture_us - uint64_t(origin))/1000 : 0;
+            timestamp = std::max(capture_elapsed, video.frames ? video_timestamp_ms + 1 : 0);
+        }
+        if (auto written=co_await append_sound(timestamp); !written) co_return written;
+        const auto header=camera_media::mkv_block_header(1,timestamp,uint32_t(size),key);
         recorded_frame_offset=camera_media::mkv_header_bytes+video.movie_bytes+camera_media::mkv_block_header_bytes;
         const uint32_t chunk_bytes=uint32_t(header.size()+size);
         if (!recording_has_space(chunk_bytes)) co_return pxa::Result<void>{};
         std::copy(header.begin(),header.end(),bytes.begin()+32-header.size());
         if (auto written=co_await write_recording(std::span(bytes).subspan(32-header.size(),chunk_bytes)); !written) co_return written;
+        video_timestamp_ms=timestamp;
         ++video.frames; video.movie_bytes+=chunk_bytes; video.max_frame=std::max(video.max_frame,uint32_t(size));
-        const auto seconds=std::chrono::duration_cast<std::chrono::seconds>(Clock::now()-video_started).count();
-        char timer[64];
-        std::snprintf(timer,sizeof(timer),"录像 %02u:%02u · %s",unsigned(seconds/60),unsigned(seconds%60),video.audio ? "有声" : "无声");
-        status.set(timer);
+        const auto seconds=uint32_t(elapsed/1000);
+        if (seconds!=recording_status_seconds) {
+            recording_status_seconds=seconds;
+            char timer[64];
+            std::snprintf(timer,sizeof(timer),"录像 %02u:%02u · %s",unsigned(seconds/60),unsigned(seconds%60),video.audio ? "有声" : "无声");
+            status.set(timer);
+        }
         co_return pxa::Result<void>{};
     }
     pxa::Task<void> finish_video() {
@@ -566,6 +601,27 @@ struct CameraApp {
         image.emplace(std::move(*decoded)); dirty=true;
         co_return pxa::Result<void>{};
     }
+    void count_preview() {
+        ++measured_frames;
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - measured_at).count();
+        if (elapsed < 5000) return;
+        log("Camera preview: frames=" + std::to_string(measured_frames) + " elapsed_ms=" + std::to_string(elapsed) +
+            " paint_us=" + std::to_string(paint_us) + " paint_calls=" + std::to_string(paint_calls));
+        measured_at = Clock::now(); measured_frames = 0; paint_us = 0; paint_calls = 0;
+    }
+    pxa::Task<void> update_record_preview(uint64_t session) {
+        const auto started = Clock::now();
+        ports::Client client(*context);
+        auto prepared = co_await client.preview(port, false);
+        record_preview_pending = false;
+        if (prepared && port.handle() == session && foreground && record && preview) {
+            image.emplace(std::move(*prepared));
+            dirty = true;
+            preview_us += std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - started).count();
+            count_preview();
+        }
+        co_return pxa::Result<void>{};
+    }
     pxa::Task<void> capture_loop(ports::Client client) {
         auto grant = co_await context->permissions().acquire(PXA_PERIPHERALS_PERMISSION, "camera.jpeg");
         if (!grant) co_return std::unexpected(grant.error());
@@ -582,6 +638,8 @@ struct CameraApp {
         }
         active_frame_limit = requested_profile.max_frame_bytes;
         const bool h264 = requested_profile.encoding == PXA_VISION_H264;
+        fast_record_preview = h264 && client.version_minor() >= 10;
+        next_record_preview = {};
         native_preview = true;
         measured_at = Clock::now(); measured_frames = 0; paint_us = 0; paint_calls = 0;
         status.set("");
@@ -594,42 +652,37 @@ struct CameraApp {
             if (!preview && !photograph && !record) break;
             uint32_t saved_offset=0,saved_size=0;
             bool photo_shown=false;
+            const bool recording_fast = record && fast_record_preview;
             if (record || photograph) {
                 const auto started=Clock::now();
-                auto frame = co_await client.frame(port);
+                auto frame = co_await client.frame(port, recording_fast);
                 if (!frame) co_return std::unexpected(frame.error());
-                auto size = co_await read_frame(std::move(*frame),h264);
-                if (!size) co_return std::unexpected(size.error());
+                auto captured = co_await read_frame(std::move(*frame),h264,recording_fast);
+                if (!captured) co_return std::unexpected(captured.error());
                 capture_us+=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-started).count();
                 if (record) {
                     const auto previous_frames=video_file ? video.frames : 0;
                     const auto writing=Clock::now();
-                    auto appended = co_await append_video(*size,requested_profile);
+                    auto appended = co_await append_video(*captured,requested_profile);
                     if (!appended) co_return appended;
                     storage_us+=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-writing).count();
-                    if (video.frames!=previous_frames) { saved_offset=recorded_frame_offset; saved_size=*size; }
+                    if (video.frames!=previous_frames) { saved_offset=recorded_frame_offset; saved_size=captured->size; }
                 }
                 if (photograph) {
                     photograph = false;
-                    auto saved = co_await save_photo(*size);
+                    auto saved = co_await save_photo(captured->size);
                     if (!saved) co_return saved;
                     photo_shown=true;
                     if (restart) break;
                 }
             }
-            if (preview && foreground) {
+            if (preview && foreground && !recording_fast) {
                 const auto showing=Clock::now();
                 if (!photo_shown) {
                     if (auto shown=co_await show_preview(client,h264 ? 0 : saved_offset,h264 ? 0 : saved_size); !shown) co_return shown;
                 }
                 preview_us+=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-showing).count();
-                ++measured_frames;
-                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - measured_at).count();
-                if (elapsed >= 5000) {
-                    log("Camera preview: frames=" + std::to_string(measured_frames) + " elapsed_ms=" + std::to_string(elapsed) +
-                        " paint_us=" + std::to_string(paint_us) + " paint_calls=" + std::to_string(paint_calls));
-                    measured_at = Clock::now(); measured_frames = 0; paint_us = 0; paint_calls = 0;
-                }
+                count_preview();
             }
         }
         co_return pxa::Result<void>{};
@@ -639,6 +692,7 @@ struct CameraApp {
         pxa::Result<void> result;
         if (!client) result = std::unexpected(client.error());
         else result = co_await capture_loop(*client);
+        fast_record_preview = false;
         port.reset(); permission.reset();
         (void)context->window().keep_screen_on(foreground);
         auto finalized = co_await finish_video();
@@ -1399,6 +1453,15 @@ struct CameraApp {
             restart = false; preview = true;
             image.reset(); dirty = true;
             start();
+        }
+        if (foreground && record && preview && port && fast_record_preview && !record_preview_pending) {
+            const auto now = Clock::now();
+            if (now >= next_record_preview) {
+                next_record_preview = now + std::chrono::milliseconds(66);
+                record_preview_pending = true;
+                if (!context->tasks().start(update_record_preview(port.handle())))
+                    record_preview_pending = false;
+            }
         }
         paint(); return updated;
     }
