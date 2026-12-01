@@ -64,14 +64,16 @@ void snes_rom_bind_maps(void){
     }
     rom_cache_unpin(&cache,2);
 }
-uint8_t *snes_rom_mapped(uint32_t address,unsigned owner){
-    unsigned block=(address>>12)&4095;
-    size_t offset=offsets[block]+(address&4095);
+static uint8_t *snes_rom_cache_pointer(size_t offset, unsigned owner) {
     /* No LRU bookkeeping or imports for a hit in ordinary data reads. */
     uint32_t index=offset<cache.source.size?cache.lookup[offset>>12]:UINT32_MAX;
     if(owner==UINT32_MAX && index!=UINT32_MAX && !cache.error)
         return cache.data+(size_t)index*4096+(offset&4095);
     return snes_rom_pointer(offset,owner);
+}
+uint8_t *snes_rom_mapped(uint32_t address,unsigned owner){
+    unsigned block=(address>>12)&4095;
+    return snes_rom_cache_pointer(offsets[block]+(address&4095),owner);
 }
 uint8_t snes_rom_dma_boundary(uint8_t **base,uint8_t bank,uint16_t off){
     if(snes_rom_paged() && ((off&4095)==0 || (off&4095)==4095)){
@@ -92,11 +94,43 @@ uint8_t *snes_rom_pinned_pointer(uint32_t address,unsigned owner){
     return S9xGetMemPointer(address);
 }
 void snes_rom_release_c4(void){if(snes_rom_active)for(unsigned i=2;i<5;++i)rom_cache_unpin(&cache,i);}
-bool snes_rom_hdma_read(uint32_t address,uint8_t *out,unsigned count){
-    for(unsigned i=0;i<count;++i){
-        uint32_t a=(address&0xff0000)|((address+i)&65535);
-        uint8_t *p=snes_rom_pinned_pointer(a,UINT32_MAX);if(!p)return false;out[i]=*p;
-    }return true;
+bool snes_rom_hdma_read(uint32_t address, uint8_t *out, unsigned count) {
+    if (count == 1) {
+        const uint8_t *source = snes_rom_pinned_pointer(address, UINT32_MAX);
+        if (!source) return false;
+        *out = *source;
+        return true;
+    }
+    const uint32_t bank = address & 0xff0000;
+    while (count) {
+        const unsigned block = (address >> MEMMAP_SHIFT) & (MEMMAP_NUM_BLOCKS - 1);
+        const unsigned within = address & (MEMMAP_BLOCK_SIZE - 1);
+        const uint8_t *base = Memory.Map[block];
+        const uint8_t *source;
+        unsigned span = MEMMAP_BLOCK_SIZE - within;
+        if (base == (uint8_t *)MAP_PAGED_ROM) {
+            const size_t offset = offsets[block] + within;
+            source = snes_rom_cache_pointer(offset, UINT32_MAX);
+            const unsigned available = MEMMAP_BLOCK_SIZE - (offset & (MEMMAP_BLOCK_SIZE - 1));
+            if (span > available) span = available;
+            if (cache.error) span = 1;
+        } else if (base >= (uint8_t *)MAP_LAST) {
+            source = base + (address & 65535);
+        } else {
+            /* Special mappings can mirror at a smaller boundary. */
+            source = S9xGetMemPointer(address);
+            if (!source) return false;
+            span = 1;
+        }
+        if (span > count) span = count;
+        if (span == 1) *out = *source;
+        else memcpy(out, source, span);
+        out += span;
+        count -= span;
+        /* HDMA wraps within the source bank, including at the last page. */
+        address = bank | ((address + span) & 65535);
+    }
+    return true;
 }
 
 void snes_rom_copy_mapped(void *output,uint32_t address,size_t bytes){
