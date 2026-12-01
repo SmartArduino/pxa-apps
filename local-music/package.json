@@ -1,0 +1,38 @@
+{
+  "format": "pxa-package-source-0.2",
+  "id": "pxa-local-music",
+  "version": "0.1.0",
+  "release_sequence": 1,
+  "name": "本地音乐",
+  "description": "浏览 SD 卡中的音乐目录，播放 MP3、WAV 和 AAC-LC 音乐。",
+  "min_sdk": [2, 1],
+  "target_sdk": [2, 1],
+  "compile_sdk": [2, 1],
+  "publisher": {"handle": "lucinhu", "display_name": "lucinhu"},
+  "build": {
+    "system": "cmake",
+    "source_dir": ".",
+    "linear_memory": {"maximum_bytes": 1048576, "pinned": false}
+  },
+  "components": [{
+    "id": "main",
+    "kind": "ui",
+    "cmake_target": "pxa_main",
+    "services": ["ui", "clock", "log", "permission", "storage", "window",
+      {"name": "fs", "min_version": [0, 3]},
+      {"name": "audio", "min_version": [0, 16]}
+    ],
+    "wasi": {"version": "preview1", "libc": "wasi-libc", "features": ["monotonic-clock", "wall-clock"]}
+  }],
+  "interaction": {
+    "schema": "pxa-app-interaction-1",
+    "profiles": [{
+      "id": "touch", "kind": "touch", "complete": true, "contacts": 1,
+      "min_width": 240, "min_height": 240, "requires": {"tap": "tap"}
+    }]
+  },
+  "permissions": [
+    {"name": "audio.playback", "scope": "media", "required": false},
+    {"name": "fs.user-directory", "scope": "read", "required": false}
+  ]
+}

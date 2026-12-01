@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(pxa_local_music LANGUAGES C CXX)
+list(APPEND CMAKE_MODULE_PATH "${PXA_CMAKE_MODULE_DIR}")
+set(PXA_COROUTINE_SLOT_BYTES 3072)
+include(PxaGuest)
+pxa_add_app(pxa_main COMPONENT_ID main SOURCES main.cpp ../common/media/decoder.cpp)
+target_link_options(pxa_main PRIVATE -Wl,-z,stack-size=32768)
