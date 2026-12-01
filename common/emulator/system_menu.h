@@ -42,19 +42,23 @@ static void menu_box(int x,int y,int w,int h,int radius,uint16_t color) {
     pxa_canvas_rect_rgba(menu_commands,xx+menu_origin(menu_area.x),yy+menu_origin(menu_area.y),menu_dp(x+w)-xx,menu_dp(y+h)-yy,
         menu_rgba(color),menu_dp(radius),0,0);
 }
-static void menu_label(int x,int y,int w,int h,const char *label,uint16_t color,unsigned align) {
-    if(w<=0 || h<=0)return;
-    size_t size=strlen(label);if(size>UINT16_MAX-24){menu_commands->failed=1;return;}
-    /* Size is native pixels; geometry is dp. Do not apply density twice. */
-    unsigned pixels=((uint64_t)14*menu_zoom_q16*menu_font_scale_q16+(UINT64_C(1)<<31))>>32;
-    unsigned limit=((uint64_t)(h-2)*menu_zoom_q16)>>16;
-    if(pixels>limit)pixels=limit;if(pixels<8)pixels=8;if(pixels>128)pixels=128;
+static unsigned menu_font_at_most(unsigned pixels) {
     /* Host retains at most 16 font sizes. A bounded family remains reusable
      * after repeated density/font-scale/window changes. */
     static const uint8_t sizes[]={8,10,12,14,16,18,20,22,24,28,32,40};
     unsigned chosen=8;
     for(unsigned i=0;i<sizeof(sizes);++i)if(sizes[i]<=pixels)chosen=sizes[i];
-    pixels=chosen;
+    return chosen;
+}
+static unsigned menu_font_pixels(unsigned h) {
+    /* Size is native pixels; geometry is dp. Do not apply density twice. */
+    const unsigned pixels = ((uint64_t)14 * menu_zoom_q16 * menu_font_scale_q16 +
+                              (UINT64_C(1) << 31)) >> 32;
+    const unsigned limit = ((uint64_t)(h - 2) * menu_zoom_q16) >> 16;
+    return menu_font_at_most(pixels > limit ? limit : pixels);
+}
+static void menu_label(int x,int y,int w,int h,const char *label,size_t size,
+                       uint16_t color,unsigned align,unsigned pixels) {
     int xx=menu_dp(x),yy=menu_dp(y);
     int ok=pxa_canvas_primitive(menu_commands,12,(uint16_t)(24+size)) &&
         pxa_put_u32(menu_commands,xx+menu_origin(menu_area.x)) && pxa_put_u32(menu_commands,yy+menu_origin(menu_area.y)) &&

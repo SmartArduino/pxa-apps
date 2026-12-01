@@ -52,7 +52,7 @@ void emu_controls_set_area(emu_controls_t *c,emu_display_rect_t safe) {
         {0,0,0,0,EMU_PAD_DOWN,0,"v",0},
         {0,0,0,0,EMU_PAD_SELECT,0,"SELECT",0},
         {0,0,0,0,EMU_PAD_START,0,"START",0},
-        {0,0,0,0,0,0,"MENU",0},
+        {0,0,0,0,0,0,"",0},
         {0,0,0,0,EMU_PAD_B,0x6808,"B",0},
         {0,0,0,0,EMU_PAD_A,0x980b,"A",0},
         {0,0,0,0,EMU_PAD_X,0x180b,"X",0},
@@ -91,8 +91,10 @@ void emu_controls_set_area(emu_controls_t *c,emu_display_rect_t safe) {
                 unsigned sy=(unsigned)(yy-top)*logical_height/lh;
                 for(unsigned xx=0;xx<lw;++xx) {
                     unsigned sx=xx*logical_width/lw;
-                    unsigned ink=small?(sx%6<5 && (small_letter(b->label[sx/6],sy)&(1u<<(4-sx%6)))):
-                        (font8x8_basic[(unsigned char)b->label[0]&127][sy]&(1u<<sx));
+                    unsigned ink;
+                    if(i==EMU_CONTROL_MENU)ink=sy>=1 && sy<=6 && (0x66 & (1u<<sx));
+                    else if(small)ink=sx%6<5 && (small_letter(b->label[sx/6],sy)&(1u<<(4-sx%6)));
+                    else ink=font8x8_basic[(unsigned char)b->label[0]&127][sy]&(1u<<sx);
                     int at=left+(int)xx;
                     if(ink && at>=0 && at<b->w)row[at]=3;
                 }
@@ -121,8 +123,12 @@ int emu_controls_use_controller(const emu_controls_t *c){return c->controller_hi
 int emu_controls_use_touch(const emu_controls_t *c){return !c->controller_hidden;}
 int emu_controls_hit(const emu_controls_t *c,int x,int y) {
     unsigned q=emu_touch_scale(c->safe.width,c->safe.height);
-    if(!emu_controls_visible(c) || x<(int)c->safe.x || x>=(int)(c->safe.x+c->safe.width) ||
+    if(c->controller_hidden || x<(int)c->safe.x || x>=(int)(c->safe.x+c->safe.width) ||
        y<(int)c->safe.y || y>=(int)(c->safe.y+c->safe.height)-emu_touch_gesture_margin(q))return 0;
+    if(!c->alpha) {
+        const emu_control_button_t *pause=&c->buttons[EMU_CONTROL_MENU];
+        return x>=pause->x && x<pause->x+pause->w && y>=pause->y && y<pause->y+pause->h ? -1 : 0;
+    }
     emu_touch_rect_t b[EMU_CONTROLS_COUNT];
     for(unsigned i=0;i<EMU_CONTROLS_COUNT;++i)b[i]=(emu_touch_rect_t){c->buttons[i].x,c->buttons[i].y,c->buttons[i].w,c->buttons[i].h};
     int target=emu_touch_target(b,EMU_CONTROLS_COUNT,x,y,q);
@@ -134,7 +140,7 @@ static void update(emu_controls_t *c,unsigned pressed) {
     for(unsigned i=0;i<EMU_CONTROLS_COUNT;++i) {
         unsigned down=(c->buttons[i].bit&pressed)!=0;
         if(c->cached_alpha==c->alpha && ((c->cached_pressed&c->buttons[i].bit)!=0)==down)continue;
-        unsigned alpha=c->alpha+(down?2:0);if(alpha>8)alpha=8;
+        unsigned alpha=(i==EMU_CONTROL_MENU && !c->alpha?3:c->alpha)+(down?2:0);if(alpha>8)alpha=8;
         for(unsigned part=1;part<=3;++part) {
             unsigned a=alpha+(part==2?1:part==3?3:0);if(a>8)a=8;
             uint16_t color=part==1?c->buttons[i].tint:0xffff;
@@ -157,9 +163,10 @@ void emu_controls_mark_pressed_rows(const emu_controls_t *c,unsigned changed,uin
     }
 }
 void emu_controls_clear_bars_rows(const emu_controls_t *c,uint16_t *out,const emu_display_rect_t *view,const uint8_t *dirty) {
-    if(!emu_controls_visible(c))return;
+    if(c->controller_hidden)return;
     unsigned stride=c->stride?c->stride:c->width;
-    for(unsigned i=0;i<EMU_CONTROLS_COUNT;++i) {
+    const unsigned first=c->alpha?0:EMU_CONTROL_MENU, end=c->alpha?EMU_CONTROLS_COUNT:EMU_CONTROL_MENU+1;
+    for(unsigned i=first;i<end;++i) {
         const emu_control_button_t *b=&c->buttons[i];
         for(int yy=0;yy<b->h;++yy) {
             int y=b->y+yy;if(y<0 || y>=(int)c->height)continue;
@@ -178,10 +185,11 @@ void emu_controls_clear_bars_rows(const emu_controls_t *c,uint16_t *out,const em
     }
 }
 void emu_controls_draw_rows(emu_controls_t *c,uint16_t *out,unsigned pressed,const uint8_t *dirty) {
-    if(!emu_controls_visible(c))return;
+    if(c->controller_hidden)return;
     update(c,pressed);
     unsigned stride=c->stride?c->stride:c->width;
-    for(unsigned i=0;i<EMU_CONTROLS_COUNT;++i) {
+    const unsigned first=c->alpha?0:EMU_CONTROL_MENU, end=c->alpha?EMU_CONTROLS_COUNT:EMU_CONTROL_MENU+1;
+    for(unsigned i=first;i<end;++i) {
         const emu_control_button_t *b=&c->buttons[i];
         const int left=b->x<0?0:b->x;
         const int right=b->x+b->w<(int)c->width?b->x+b->w:(int)c->width;

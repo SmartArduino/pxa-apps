@@ -145,16 +145,58 @@ static __attribute__((noinline,cold)) int slots_event(const pxa_event_t *e) {
     }
     return 1;
 }
+static void slot_date(const char *name, char date[32]) {
+    uint64_t stamp = 0;
+    for (unsigned n = 12; n < 28; ++n) {
+        const char c = name[n];
+        const unsigned digit = c >= '0' && c <= '9' ? c - '0' :
+            c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : 0;
+        stamp = (stamp << 4) | digit;
+    }
+    time_t seconds = stamp / 1000;
+    const struct tm *time = localtime(&seconds);
+    date[0] = '\0';
+    if (time) strftime(date, 32, "%m-%d %H:%M:%S", time);
+}
+
+#ifdef EMU_MENU_CHROME
+static __attribute__((noinline,cold)) void paint_slots(uint16_t *out) {
+    const int w = menu_width();
+    const unsigned rows = list_rows(MENU_LIST_TOP, MENU_SLOTS_BOTTOM - MENU_LIST_TOP, MENU_LIST_PITCH);
+    menu_text(out, MENU_MARGIN, 34, w - 2 * MENU_MARGIN, 24,
+              slot_status && !slot_delete_pending ? slot_status : UI_STATES, slot_failed ? UI_DANGER : UI_INK, 1);
+    for (unsigned row = 0; row < rows; ++row) {
+        const uint64_t index = slot_top + row;
+        if (index >= slot_total || index < slot_base || index - slot_base >= slot_cached) break;
+        char date[32], number[24];
+        slot_date(slot_names[index - slot_base], date);
+        snprintf(number, sizeof(number), "%llu", (unsigned long long)index + 1);
+        const int y = MENU_LIST_TOP + (int)row * MENU_LIST_PITCH;
+        const bool focused = index == slot_selected && !slot_focus;
+        card(out, MENU_MARGIN, y, w - 2 * MENU_MARGIN, 20, focused ? UI_FOCUS : UI_CARD);
+        menu_text(out, MENU_MARGIN + 8, y, 35, 20, number, focused ? UI_ACCENT : UI_MUTED, 0);
+        menu_text(out, MENU_MARGIN + 47, y, w - 2 * MENU_MARGIN - 55, 20, date, UI_INK, 0);
+    }
+    if (slot_delete_pending)
+        menu_text(out, MENU_MARGIN, menu_height() - 15, w - 2 * MENU_MARGIN, 14,
+                  UI_DELETE_CONFIRM, UI_DANGER, 1);
+    if (slot_total <= UINT32_MAX)
+        scroll_bar(out, slot_top, rows, slot_total, MENU_LIST_TOP, rows * MENU_LIST_PITCH - 2);
+    menu_button(out, menu_slot_footer(0), MENU_ICON_SAVE, UI_NEW_STATE, slot_focus == 1 ? UI_ACCENT : UI_CARD);
+    menu_button(out, menu_slot_footer(1), MENU_ICON_PLAY, NULL,
+                slot_total && !slot_focus && !slot_delete_pending ? UI_ACCENT : UI_CARD);
+    menu_button(out, menu_slot_footer(2), MENU_ICON_DELETE, NULL,
+                slot_delete_pending ? UI_DANGER : slot_focus == 2 ? UI_ACCENT : UI_CARD);
+    menu_button(out, menu_slot_footer(3), MENU_ICON_BACK, NULL, slot_focus == 3 ? UI_ACCENT : UI_CARD);
+}
+#else
 static __attribute__((noinline,cold)) void paint_slots(uint16_t *out) {
     unsigned w=menu_width(),h=menu_height(),rows=list_rows(64,50,22);
     text(out,32,36,slot_status?slot_status:UI_STATES,(slot_failed || slot_delete_pending)?UI_DANGER:UI_MUTED,32);
     for(unsigned row=0;row<rows;++row) {
         uint64_t index=slot_top+row;if(index>=slot_total || index<slot_base || index-slot_base>=slot_cached)break;
-        unsigned y=64+row*22;char label[64];const char *name=slot_names[index-slot_base];
-        uint64_t stamp=0;
-        for(unsigned n=12;n<28;++n){unsigned c=(unsigned char)name[n];unsigned digit=c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:c>='A'&&c<='F'?c-'A'+10:0;stamp=(stamp<<4)|digit;}
-        time_t seconds=stamp/1000;struct tm *tm=localtime(&seconds);char date[32]={0};
-        if(tm)snprintf(date,sizeof(date),"%02d-%02d %02d:%02d:%02d",tm->tm_mon+1,tm->tm_mday,tm->tm_hour,tm->tm_min,tm->tm_sec);
+        unsigned y=64+row*22;char label[64],date[32];
+        slot_date(slot_names[index-slot_base], date);
         snprintf(label,sizeof(label),"%llu  %s",(unsigned long long)(index+1),date);
         card(out,24,y,w-48,20,index==slot_selected && !slot_focus?UI_FOCUS:UI_CARD);
         if(menu_commands)menu_label(32,y,w-64,20,label,UI_INK,0);else text(out,32,y+2,label,UI_INK,32);
@@ -165,3 +207,4 @@ static __attribute__((noinline,cold)) void paint_slots(uint16_t *out) {
     button(out,28+bw,h-39,bw,UI_DELETE_STATE,slot_focus==2?UI_ACCENT:UI_CARD);
     button(out,32+2*bw,h-39,bw,UI_BACK,slot_focus==3?UI_ACCENT:UI_CARD);
 }
+#endif

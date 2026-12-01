@@ -1,5 +1,18 @@
 /* Exercise actual PXA event codecs: separate pads, twelve buttons and menu chord. */
+#include <stdint.h>
+#include <time.h>
+
+static uint64_t test_time_us;
+static int frontend_clock_gettime(clockid_t clock, struct timespec *time) {
+    if (!test_time_us) return clock_gettime(clock, time);
+    time->tv_sec = test_time_us / 1000000;
+    time->tv_nsec = (test_time_us % 1000000) * 1000;
+    return 0;
+}
+
+#define clock_gettime frontend_clock_gettime
 #include "../main.c"
+#undef clock_gettime
 #include <assert.h>
 static unsigned control_calls, surface_creates;
 int32_t pxa_call(uint32_t route,uint64_t token,const uint8_t *data,uint32_t size) {
@@ -11,9 +24,10 @@ int32_t pxa_call(uint32_t route,uint64_t token,const uint8_t *data,uint32_t size
         ++surface_creates;
     return 0;
 }
-static unsigned surface_ready,surface_presented,surface_registered;
+static unsigned surface_ready,surface_present_blocked,surface_presented,surface_registered;
 static const uint64_t audio_session = UINT64_C(1) << 32;
 static int32_t audio_result;
+static bool accept_audio;
 static unsigned audio_writes, audio_bytes;
 static const uint8_t *audio_data;
 #if EMU_NATIVE_RGB565_SCALE
@@ -32,7 +46,7 @@ int32_t pxa_io(uint64_t handle,uint32_t operation,uint8_t *data,uint32_t size){
  }
 #endif
  if(handle==audio_session && operation==PXA_AUDIO_IO_WRITE){
-  ++audio_writes;audio_bytes=size;audio_data=data;return audio_result;
+  ++audio_writes;audio_bytes=size;audio_data=data;return accept_audio ? (int32_t)size : audio_result;
  }
  if(handle==123 && operation==PXA_SURFACE_IO_REGISTER_BUFFERS){
   assert(size==frame_bytes*2 && ((uintptr_t)data&63)==0);
@@ -41,7 +55,11 @@ int32_t pxa_io(uint64_t handle,uint32_t operation,uint8_t *data,uint32_t size){
  }
  if(handle==123 && surface_ready){
   if(operation==PXA_SURFACE_IO_ACQUIRE){assert(size==4);data[0]=0;return 4;}
-  if(operation==PXA_SURFACE_IO_PRESENT){assert(size==16);++surface_presented;return 16;}
+  if(operation==PXA_SURFACE_IO_PRESENT){
+   assert(size==16);
+   if(surface_present_blocked)return PXA_STATUS_WOULD_BLOCK;
+   ++surface_presented;return 16;
+  }
  }
  return PXA_STATUS_WOULD_BLOCK;
 }
@@ -75,18 +93,97 @@ static void test_audio_fast_write(void) {
  assert(audio_writes==6 && audio_fifo.count==0 && audio==0 && audio_dropped==dropped+4);
  audio_failed=0;
 }
-static void test_pending_render(void){
- surface=123;pending_buffer=-1;render_pending=1;render_started=1;render_cost_us=80000;
- uint64_t old_frames=n_frames;
- for(unsigned n=0;n<3;++n){tick(1);assert(render_pending && n_frames==old_frames && !surface_presented);}
- frame_pixels=320*240;frame_bytes=frame_pixels*2;surface_stride=320;frames=calloc(2,frame_bytes);assert(frames);
- emu_core_defaults();emu_video_init(&video_renderer,320,240,(emu_display_rect_t){0,0,320,240});
- controls.controller_hidden=1;surface_ready=1;tick(1);
- assert(!render_pending && n_frames==old_frames && surface_presented==1);
- assert(flush_rendered_frame() && surface_presented==1);
- render_pending=1;pause_game();assert(!render_pending);
- free(frames);frames=NULL;emu_video_deinit(&video_renderer);surface=surface_ready=0;
- mode=PLAYING;controls.controller_hidden=0;
+static uint8_t *load_frontend_rom(const char *path) {
+    FILE *file = fopen(path, "rb");
+    assert(file && !fseek(file, 0, SEEK_END));
+    long size = ftell(file);
+    assert(size > 0);
+    rewind(file);
+    uint8_t *rom = malloc((size_t)size);
+    assert(rom && fread(rom, 1, (size_t)size, file) == (size_t)size);
+    fclose(file);
+    assert(!emu_core_load(rom, (size_t)size));
+    return rom;
+}
+
+static void test_pending_render(const char *path) {
+    uint8_t *rom = load_frontend_rom(path);
+    const uint64_t period = (UINT64_C(1000000) * EMU_FRAME_CYCLES + EMU_CLOCK_HZ - 1) / EMU_CLOCK_HZ;
+    surface = 123;
+    frame_pixels = 320 * 240;
+    frame_bytes = frame_pixels * 2;
+    surface_stride = 320;
+    frames = calloc(2, frame_bytes);
+    assert(frames);
+    emu_video_init(&video_renderer, 320, 240, (emu_display_rect_t){0, 0, 320, 240});
+    controls.controller_hidden = 1;
+    audio = audio_session;
+    audio_rate = 16000;
+    audio_channels = 1;
+    accept_audio = true;
+    emu_core_set_audio_enabled(true);
+    emu_audio_configure(&audio_state, audio_rate, audio_channels);
+
+    test_time_us = metric_at = 100000;
+    emu_schedule_reset(&schedule);
+    emu_pacer_reset(&pacer);
+    pacer.credit_q16 = pacer.interval_q16;
+    tick(test_time_us);
+    test_time_us += period;
+    tick(test_time_us);
+    assert(n_frames == 1 && render_pending && !surface_presented);
+    const unsigned writes = audio_writes;
+
+    /* A release arriving before the next game frame can still present it. */
+    test_time_us += period / 2;
+    tick(test_time_us);
+    assert(n_frames == 1 && render_pending && audio_writes == writes);
+    surface_ready = 1;
+    tick(test_time_us);
+    assert(n_frames == 1 && !render_pending && surface_presented == 1);
+
+    surface_ready = 0;
+    pacer.credit_q16 = pacer.interval_q16;
+    test_time_us += period;
+    tick(test_time_us);
+    assert(n_frames == 2 && render_pending && surface_presented == 1);
+    for (unsigned step = 3; step <= 5; ++step) {
+        test_time_us += period;
+        tick(test_time_us);
+        assert(n_frames == step && surface_presented == 1);
+        if (step == 3) assert(!render_pending);
+    }
+    assert(audio_writes >= writes + 4 && !audio_fifo.count);
+
+    /* A completed Surface buffer can also wait for the Host to accept its
+     * submission. Simulation keeps moving and the retry does not repaint. */
+    surface_ready = surface_present_blocked = 1;
+    test_time_us += period;
+    tick(test_time_us);
+    assert(n_frames == 6 && pending_buffer == 0 && surface_presented == 1);
+    const uint64_t painted = paint_frames;
+    test_time_us += period;
+    tick(test_time_us);
+    assert(n_frames == 7 && pending_buffer == 0 && paint_frames == painted);
+    surface_present_blocked = 0;
+    tick(test_time_us);
+    assert(n_frames == 7 && pending_buffer == -1 && surface_presented == 2);
+
+    render_pending = 1;
+    pause_game();
+    assert(!render_pending);
+    accept_audio = false;
+    audio = 0;
+    test_time_us = 0;
+    free(frames);
+    frames = NULL;
+    emu_video_deinit(&video_renderer);
+    emu_core_close();
+    free(rom);
+    surface = surface_ready = 0;
+    mode = PLAYING;
+    controls.controller_hidden = 0;
+    puts("PASS: display stalls retain a short-lived frame, maintain game and PCM timing, and recover");
 }
 static void test_display_buffer_registration(void) {
  surface=0;frame_bytes=320*240*2;
@@ -147,9 +244,7 @@ static void test_native_rgb565(void) {
 }
 #endif
 static void test_save_baseline(const char *path) {
- FILE *f=fopen(path,"rb");assert(f);fseek(f,0,SEEK_END);long bytes=ftell(f);assert(bytes>0);rewind(f);
- uint8_t *rom=malloc((size_t)bytes);assert(rom && fread(rom,1,(size_t)bytes,f)==(size_t)bytes);fclose(f);
- assert(!emu_core_load(rom,(size_t)bytes));rom_loaded=1;saved_crc=0;
+ uint8_t *rom=load_frontend_rom(path);rom_loaded=1;saved_crc=0;
 #if EMU_NATIVE_RGB565_SCALE
  test_native_rgb565();
 #endif
@@ -200,12 +295,79 @@ static void test_game_surface_on_demand(void) {
     puts("PASS: rotated retained library needs no surface and cartridge waits for a pending display");
 }
 
+static void tap_menu_box(menu_box_t box, unsigned phase) {
+    pxa_ui_pointer_data_t event = {.phase = phase};
+    menu_pointer(&event, box.x + box.w / 2, box.y + box.h / 2);
+}
+
+static void test_menu_pointer_contract(void) {
+    pxa_i18n_init(&i18n, &pxa_app_i18n_bundle);
+    char fitted[192];
+    assert(menu_fit_text(fitted, "超级马里奥世界", 52, false) == strlen("超级..."));
+    assert(!strcmp(fitted, "超级..."));
+    assert(menu_fit_text(fitted, "Small", 99, true) == 5 && !strcmp(fitted, "Small"));
+    assert(menu_fit_text(fitted, "Game\nBad", 99, true) == 7 && !strcmp(fitted, "Game..."));
+
+    mode = MENU;
+    count = 0;
+    scan_pending = import_pending = exit_requested = reading_save = 0;
+    file = 0;
+    menu_pointer_reset();
+    const menu_box_t import = menu_empty_import_box();
+    tap_menu_box(import, PXA_POINTER_DOWN);
+    assert(!import_pending);
+    tap_menu_box(menu_footer(2), PXA_POINTER_UP);
+    assert(!import_pending && !exit_requested);
+    const menu_box_t first = menu_footer(0);
+    assert(menu_action_at(first.x + first.w + 1, first.y + 3) == MENU_ACTION_NONE);
+    tap_menu_box(import, PXA_POINTER_DOWN);
+    tap_menu_box(import, PXA_POINTER_UP);
+    assert(import_pending && !exit_requested);
+    import_pending = 0;
+
+    mode = STATES;
+    slot_phase = slot_selected = slot_delete_pending = 0;
+    slot_total = slot_cached = 2;
+    slot_top = slot_base = 0;
+    const menu_box_t second_slot = {MENU_MARGIN + 8, MENU_LIST_TOP + MENU_LIST_PITCH, 100, 20};
+    tap_menu_box(second_slot, PXA_POINTER_DOWN);
+    tap_menu_box(second_slot, PXA_POINTER_UP);
+    assert(slot_selected == 1 && !slot_phase);
+    tap_menu_box(menu_slot_footer(2), PXA_POINTER_DOWN);
+    tap_menu_box(menu_slot_footer(2), PXA_POINTER_UP);
+    assert(slot_delete_pending && !slot_phase);
+    const menu_box_t first_slot = {MENU_MARGIN + 8, MENU_LIST_TOP, 100, 20};
+    tap_menu_box(first_slot, PXA_POINTER_DOWN);
+    tap_menu_box(first_slot, PXA_POINTER_UP);
+    assert(!slot_selected && !slot_delete_pending && !slot_phase);
+    tap_menu_box(menu_slot_footer(3), PXA_POINTER_DOWN);
+    tap_menu_box(menu_slot_footer(3), PXA_POINTER_UP);
+    assert(mode == PAUSED);
+    tap_menu_box(menu_resume_box(), PXA_POINTER_DOWN);
+    tap_menu_box(menu_resume_box(), PXA_POINTER_UP);
+    assert(mode == PLAYING);
+
+    controls.alpha = 0;
+    controls.controller_hidden = 0;
+    const emu_control_button_t *pause = &controls.buttons[EMU_CONTROL_MENU];
+    pxa_ui_pointer_data_t event = {
+        .phase = PXA_POINTER_DOWN, .x = pause->x + pause->w / 2, .y = pause->y + pause->h / 2
+    };
+    pointer(&event);
+    assert(mode == PLAYING && pause_pointer);
+    event.phase = PXA_POINTER_UP;
+    pointer(&event);
+    assert(mode == PAUSED && !pause_pointer);
+    controls.alpha = 3;
+    puts("PASS: bounded UTF-8 text, button release, touch selection and hidden-controls pause");
+}
+
 int main(int argc,char **argv){
  assert(argc==2);test_save_baseline(argv[1]);
  emu_controls_init(&controls,320,240,(emu_display_rect_t){0,0,320,240});mode=PLAYING;background=0;release_input();
  test_audio_fast_write();
  test_display_buffer_registration();
- test_pending_render();
+ test_pending_render(argv[1]);
  const uint32_t host[]={PXA_CONTROLLER_UP,PXA_CONTROLLER_DOWN,PXA_CONTROLLER_LEFT,PXA_CONTROLLER_RIGHT,
   PXA_CONTROLLER_A,PXA_CONTROLLER_B,PXA_CONTROLLER_X,PXA_CONTROLLER_Y,PXA_CONTROLLER_L,PXA_CONTROLLER_R,PXA_CONTROLLER_SELECT,PXA_CONTROLLER_START};
  const uint16_t game[]={EMU_PAD_UP,EMU_PAD_DOWN,EMU_PAD_LEFT,EMU_PAD_RIGHT,EMU_PAD_A,EMU_PAD_B,EMU_PAD_X,EMU_PAD_Y,EMU_PAD_L,EMU_PAD_R,EMU_PAD_SELECT,EMU_PAD_START};
@@ -231,6 +393,7 @@ int main(int argc,char **argv){
  test_theme_contract();
  test_menu_contract();
  puts("PASS: 12 gamepad buttons, independent players, auto hide, menu chord and multi-touch");
+ test_menu_pointer_contract();
  test_import_contract();
  test_display_resize_contract();
  test_game_surface_on_demand();
