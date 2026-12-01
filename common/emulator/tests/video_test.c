@@ -29,7 +29,7 @@ static void rounded_display_test(void){
 static void enlargement_test(unsigned numerator,unsigned denominator){
  /* Include packed rows, a four-pixel tail, odd pitches, shifted pointers,
   * and both cached buffers. Compare every output byte including padding. */
- const unsigned sizes[]={9,15,60,240,242};
+ const unsigned sizes[]={8,9,15,16,24,60,240,242,256};
  for(unsigned k=0;k<sizeof(sizes)/sizeof(*sizes);++k){
   unsigned sw=sizes[k],sh=7,w=sw*numerator/denominator,h=12;
   if(sw>EMU_MAX_SOURCE_WIDTH || sh>EMU_MAX_SOURCE_HEIGHT)continue;
@@ -105,5 +105,5 @@ int main(void){
   }
   emu_video_deinit(&r);emu_video_deinit(&r);free(c);free(out[0]);free(out[1]);free(reference);
  }
- free(source);rounded_display_test();enlargement_test(4,3);enlargement_test(3,2);enlargement_test(5,2);enlargement_test(69,40);enlargement_test(2,1);enlargement_test(3,1);puts("PASS: dynamic geometry, hires, aspect fit, two buffers, controls, strides and eight screen sizes");
+ free(source);rounded_display_test();enlargement_test(4,3);enlargement_test(3,2);enlargement_test(5,2);enlargement_test(15,8);enlargement_test(69,40);enlargement_test(2,1);enlargement_test(3,1);puts("PASS: dynamic geometry, hires, aspect fit, two buffers, controls, strides and eight screen sizes");
 }

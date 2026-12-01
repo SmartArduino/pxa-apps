@@ -6,7 +6,15 @@
  * Compare aligned RGB565 rows in native words, with exact tail bounds. Keep
  * the portable byte path for odd strides and externally supplied buffers. */
 typedef uint32_t emu_video_word_t __attribute__((__may_alias__));
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 typedef uint32_t emu_video_half_aligned_word_t __attribute__((__aligned__(2), __may_alias__));
+static inline uint32_t repeat_low_pixel(uint32_t pair) {
+    return (pair&0xffffu)|(pair<<16);
+}
+static inline uint32_t repeat_high_pixel(uint32_t pair) {
+    return (pair>>16)|(pair&0xffff0000u);
+}
+#endif
 static int row_equal(const uint16_t *a,const uint16_t *b,unsigned pixels){
     if(((uintptr_t)a|(uintptr_t)b)&3u)return !memcmp(a,b,pixels*2u);
     const emu_video_word_t *x=(const emu_video_word_t *)a,*y=(const emu_video_word_t *)b;
@@ -51,9 +59,33 @@ static void scale_row(const emu_video_renderer_t *r,uint16_t *dst,const uint16_t
         }
         return;
     }
-    /* A 256-pixel SNES row becomes 640 pixels on a 480-high landscape
-     * display. Pack abcd as aaabbcccdd. The centered output can start at
-     * odd X, so keep the destination's halfword alignment. */
+    /* A centered 640-pixel SNES row begins at an odd X on ESPP4-A.
+     * Peel the first five output pixels so the remaining groups are aligned. */
+    if(r->view_width*2u==r->source_width*5u &&
+       !((uintptr_t)src&3u) && ((uintptr_t)dst&2u)){
+        const emu_video_word_t *in=(const emu_video_word_t *)src;
+        uint32_t first=*in++;
+        dst[0]=(uint16_t)first;
+        emu_video_word_t *out=(emu_video_word_t *)(dst+1);
+        *out++=repeat_low_pixel(first);
+        *out++=repeat_high_pixel(first);
+        x=5;
+        for(;x+10<=r->view_width;x+=10,in+=2,out+=5){
+            uint32_t ab=in[0],cd=in[1];
+            out[0]=repeat_low_pixel(ab);
+            out[1]=ab;
+            out[2]=(ab>>16)|(cd<<16);
+            out[3]=repeat_low_pixel(cd);
+            out[4]=repeat_high_pixel(cd);
+        }
+        if(x<r->view_width){
+            uint32_t ab=*in;
+            out[0]=repeat_low_pixel(ab);
+            out[1]=ab;
+            dst[x+4]=(uint16_t)(ab>>16);
+        }
+        return;
+    }
     if(r->view_width*2u==r->source_width*5u){
         emu_video_half_aligned_word_t *out=(emu_video_half_aligned_word_t *)dst;
         for(unsigned sx=0;x+10<=r->view_width;x+=10,sx+=4,out+=5){
@@ -63,6 +95,32 @@ static void scale_row(const emu_video_renderer_t *r,uint16_t *dst,const uint16_t
             out[2]=b|(c<<16);
             out[3]=c|(c<<16);
             out[4]=d|(d<<16);
+        }
+    }
+    /* At 480 pixels wide, two consecutive groups of eight SNES pixels map
+     * to 30 output pixels. Pair across the shared boundary to keep all
+     * stores aligned and avoid loading the nearest-neighbor map. */
+    if(!x && r->view_width*8u==r->source_width*15u && !(((uintptr_t)src|(uintptr_t)dst)&3u)){
+        const emu_video_word_t *in=(const emu_video_word_t *)src;
+        emu_video_word_t *out=(emu_video_word_t *)dst;
+        for(;x+30<=r->view_width;x+=30,in+=8,out+=15){
+            uint32_t ab=in[0],cd=in[1],ef=in[2],gh=in[3];
+            uint32_t ij=in[4],kl=in[5],mn=in[6],op=in[7];
+            out[0]=repeat_low_pixel(ab);
+            out[1]=repeat_high_pixel(ab);
+            out[2]=repeat_low_pixel(cd);
+            out[3]=repeat_high_pixel(cd);
+            out[4]=repeat_low_pixel(ef);
+            out[5]=repeat_high_pixel(ef);
+            out[6]=repeat_low_pixel(gh);
+            out[7]=(gh>>16)|(ij<<16);
+            out[8]=ij;
+            out[9]=(ij>>16)|(kl<<16);
+            out[10]=kl;
+            out[11]=(kl>>16)|(mn<<16);
+            out[12]=mn;
+            out[13]=(mn>>16)|(op<<16);
+            out[14]=op;
         }
     }
     /* On a 480-pixel panel a 320-pixel Mega Drive row maps abcd to aabccd. */

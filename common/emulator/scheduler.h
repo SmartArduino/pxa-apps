@@ -7,14 +7,16 @@
 typedef struct { uint64_t previous, debt; } emu_schedule_t;
 static inline void emu_schedule_reset(emu_schedule_t *s) { s->previous = s->debt = 0; }
 static inline void emu_schedule_tick(emu_schedule_t *s, uint64_t now) {
-    const uint64_t cap = UINT64_C(2) * 1000000u * EMU_FRAME_CYCLES;
+    const uint64_t frame = UINT64_C(1000000) * EMU_FRAME_CYCLES;
     if (s->previous && now >= s->previous) {
         const uint64_t elapsed = now - s->previous;
-        if (elapsed > UINT32_MAX) s->debt = cap;
+        if (elapsed > UINT32_MAX) s->debt = 2 * frame;
         else {
             const uint64_t added = elapsed * EMU_CLOCK_HZ;
-            const uint64_t room = cap - s->debt;
-            s->debt += added < room ? added : room;
+            /* Two due frames can still carry a fractional remainder.
+             * Discard it only when dropping an entire overdue frame. */
+            if (added < 3 * frame - s->debt) s->debt += added;
+            else s->debt = 2 * frame;
         }
     }
     s->previous = now;

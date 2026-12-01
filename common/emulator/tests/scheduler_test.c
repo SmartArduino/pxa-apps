@@ -30,4 +30,17 @@ int main(void) {
     assert(run_due(&schedule, 110000)==0);
     assert(run_due(&schedule, 120000)==1);
     assert(run_due(&schedule, 135000)==1);
+
+    /* A drawn frame can defer the next tick for over two frame periods.
+     * Regular recovery ticks must still produce all 60 frames per second. */
+    emu_core_info.rate_num=60;
+    emu_core_info.rate_den=1;
+    emu_schedule_reset(&schedule);
+    assert(run_due(&schedule,1)==0);
+    for(uint64_t start=1;start<=1000000;start+=50000) {
+        assert(run_due(&schedule,start+35000)==2);
+        assert(run_due(&schedule,start+50000)==1);
+    }
+    assert(run_due(&schedule,1050001)==2);
+    assert(run_due(&schedule,1065001)==0);
 }
