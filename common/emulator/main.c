@@ -499,10 +499,11 @@ static int paint_system_menu(void) {
 }
 
 #if EMU_HAS_INDEXED_VIDEO || EMU_NATIVE_RGB565_SCALE
-static int native_blit_result(int result, int expected) {
+static int native_blit_result(int result, int expected, unsigned buffer) {
     if (result == expected) {
         ++native_frames;
-        video_renderer.cache_valid = 0;
+        /* The other mapped buffer still matches its software row snapshot. */
+        video_renderer.cache_valid &= ~(1u << buffer);
         return 1;
     }
     ++native_fallback;
@@ -516,7 +517,7 @@ static int native_blit_result(int result, int expected) {
 
 /* The host borrows pixels and the mapped destination for this call.
  * The software path still handles small copies and hosts without a raster. */
-static int native_resolve(uint16_t *out) {
+static int native_resolve(uint16_t *out, unsigned buffer) {
     if (!raster_context) return 0;
     unsigned sw = EMU_VIDEO_WIDTH, sh = EMU_VIDEO_HEIGHT;
     unsigned w = video_renderer.view_width, h = video_renderer.view_height;
@@ -538,7 +539,7 @@ static int native_resolve(uint16_t *out) {
             .target_width = w, .target_height = h, .target_pitch = surface_stride * 2,
         };
         return native_blit_result(pxa_game_render_blit_indexed_rect(raster_context, &frame),
-                                  PXA_GAME_RENDER_BLIT_BYTES);
+                                  PXA_GAME_RENDER_BLIT_BYTES, buffer);
     }
 #endif
 #if EMU_NATIVE_RGB565_SCALE
@@ -569,14 +570,15 @@ static int native_resolve(uint16_t *out) {
     pxa_game_render_rgb565_command_encode(packet + PXA_GAME_RENDER_RGB565_HEADER_BYTES,
                                         PXA_GAME_RENDER_RGB565_COMMAND_BYTES, &command);
     return native_blit_result(pxa_game_render_execute_rgb565(raster_context, packet,
-                                                            sizeof(packet)), sizeof(packet));
+                                                            sizeof(packet)), sizeof(packet), buffer);
 #else
     return 0;
 #endif
 }
 #else
-static int native_resolve(uint16_t *out) {
+static int native_resolve(uint16_t *out, unsigned buffer) {
     (void)out;
+    (void)buffer;
     return 0;
 }
 #endif
@@ -595,7 +597,7 @@ static void paint(unsigned i, int game) {
             memset(out,0,frame_bytes);clear_frames &= ~(1u<<i);
         }
         unsigned pixels;
-        if(!native_resolve(out)){
+        if(!native_resolve(out,i)){
             memset(dirty_rows,0,height);
             if(changed && !force)emu_controls_mark_pressed_rows(&controls,changed,dirty_rows);
             pixels=emu_video_render_cached(&video_renderer,out,emu_core_video(),i,force,dirty_rows);

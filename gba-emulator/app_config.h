@@ -1,6 +1,7 @@
 /* GPL-2.0-or-later. */
 #pragma once
 #define EMU_NATIVE_RGB565_SCALE 1
+#define EMU_ADAPTIVE_RGB565_SCALE 1
 /* CPU-heavy scenes gain little from excessive skipping. Retain a 70 ms
  * render budget instead of the shared 90 ms budget under sustained load. */
 #define EMU_PACER_VISIBLE_BUDGET_US 70000u

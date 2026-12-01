@@ -322,7 +322,9 @@ static void test_native_rgb565(void) {
     raster_context = 456;
     raster_result = 64;
     const unsigned before = native_frames;
-    assert(native_resolve(pixels) && native_frames == before + 1);
+    video_renderer.cache_valid = 3;
+    assert(native_resolve(pixels, 0) && native_frames == before + 1);
+    assert(video_renderer.cache_valid == 2);
     assert(raster_target.count == 1 && raster_target.target_pitch == 1708);
     assert(raster_target.target_offset == (uint32_t)(uintptr_t)(pixels +
         video_renderer.view_y * 854 + video_renderer.view_x));
@@ -339,17 +341,18 @@ static void test_native_rgb565(void) {
     const uint64_t previous_differential = differential_frames;
     const uint64_t previous_fallback = native_fallback;
     for (unsigned frame = 1; frame < EMU_SPARSE_FRAME_LIMIT; ++frame)
-        assert(native_resolve(pixels));
-    assert(!native_resolve(pixels) && raster_context == 456);
+        assert(native_resolve(pixels, 0));
+    assert(!native_resolve(pixels, 0) && raster_context == 456);
+    assert(video_renderer.cache_valid == 2);
     assert(differential_frames == previous_differential + 1 && native_fallback == previous_fallback);
     emu_video_set_fit(&video_renderer, video_renderer.area, video_renderer.fit);
 #endif
 
     raster_result = PXA_STATUS_WOULD_BLOCK;
-    assert(!native_resolve(pixels) && raster_context == 456);
+    assert(!native_resolve(pixels, 1) && raster_context == 456);
     raster_result = PXA_STATUS_UNSUPPORTED;
-    assert(!native_resolve(pixels) && !raster_context);
-    assert(!native_resolve(pixels));
+    assert(!native_resolve(pixels, 1) && !raster_context);
+    assert(!native_resolve(pixels, 1));
     free(pixels);
     emu_video_deinit(&video_renderer);
 }
