@@ -7,6 +7,52 @@
 #include <string.h>
 static const unsigned screens[][2]={{200,160},{296,240},{320,240},{240,320},{480,480},{800,480},{480,854},{854,480}};
 static const unsigned sources[][4]={{159,143,10,9},{257,225,4,3},{160,144,10,9},{240,160,3,2},{256,192,4,3},{256,224,4,3},{320,240,4,3},{512,478,4,3}};
+#if EMU_ADAPTIVE_RGB565_SCALE
+static void adaptive_video_test(void) {
+    enum { SW = 64, SH = 48, PITCH = 66, W = 320, H = 240 };
+    uint16_t source[PITCH * SH] = {0};
+    uint16_t *out[2] = {calloc(W * H, sizeof(uint16_t)), calloc(W * H, sizeof(uint16_t))};
+    assert(out[0] && out[1]);
+    emu_core_info.width = SW;
+    emu_core_info.height = SH;
+    emu_core_info.stride = PITCH;
+    emu_core_info.aspect_num = 4;
+    emu_core_info.aspect_den = 3;
+    emu_video_renderer_t r;
+    emu_video_init(&r, W, H, (emu_display_rect_t){0, 0, W, H});
+    for (unsigned frame = 0; frame < EMU_SPARSE_FRAME_LIMIT; ++frame)
+        assert(emu_video_prefer_native(&r, source));
+    assert(!r.previous[0] && !r.previous[1]);
+    assert(!emu_video_prefer_native(&r, source));
+    uint8_t dirty[EMU_DISPLAY_MAX_HEIGHT];
+    for (unsigned i = 0; i < 2; ++i) {
+        memset(dirty, 0, sizeof(dirty));
+        assert(emu_video_render_cached(&r, out[i], source, i, 0, dirty) == W * H);
+    }
+    /* An unsampled change still restores the corresponding rows in both buffers. */
+    source[0] = UINT16_MAX;
+    for (unsigned i = 0; i < 2; ++i) {
+        assert(!emu_video_prefer_native(&r, source));
+        memset(dirty, 0, sizeof(dirty));
+        assert(emu_video_render_cached(&r, out[i], source, i, 0, dirty) == W * (H / SH));
+        assert(out[i][0] == UINT16_MAX && out[i][W * (H / SH)] == 0);
+    }
+    memset(source, 0xac, sizeof(source));
+    assert(emu_video_prefer_native(&r, source));
+    for (unsigned frame = 1; frame < EMU_SPARSE_FRAME_LIMIT; ++frame)
+        assert(emu_video_prefer_native(&r, source));
+    assert(!emu_video_prefer_native(&r, source));
+    emu_video_set_fit(&r, r.area, r.fit);
+    assert(emu_video_prefer_native(&r, source));
+    emu_video_deinit(&r);
+    assert(!r.previous[0] && !r.previous[1]);
+    r.previous_pixels = SW * SH;
+    for (unsigned frame = 0; frame < EMU_SPARSE_FRAME_LIMIT * 2; ++frame)
+        assert(emu_video_prefer_native(&r, source));
+    free(out[0]);
+    free(out[1]);
+}
+#endif
 static void rounded_display_test(void){
  emu_core_info.width=240;emu_core_info.height=160;emu_core_info.stride=240;
  emu_core_info.aspect_num=3;emu_core_info.aspect_den=2;
@@ -58,6 +104,9 @@ static void enlargement_test(unsigned numerator,unsigned denominator){
 }
 int main(void){
  emu_core_defaults();
+#if EMU_ADAPTIVE_RGB565_SCALE
+ adaptive_video_test();
+#endif
  uint16_t *source=malloc(523u*512u*2u);assert(source);
  for(unsigned n=0;n<sizeof(screens)/sizeof(*screens);++n){
   unsigned w=screens[n][0],h=screens[n][1],stride=w+7;

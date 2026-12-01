@@ -187,6 +187,9 @@ static int visible_corners(const emu_video_renderer_t *r,emu_display_rect_t view
 
 void emu_video_set_fit(emu_video_renderer_t *r,emu_display_rect_t a,unsigned fit){
     r->cache_valid=0;r->fit=!!fit;
+#if EMU_ADAPTIVE_RGB565_SCALE
+    r->probes_valid = r->sparse_frames = 0;
+#endif
     if(!r->width || !r->height || r->width>EMU_DISPLAY_MAX_WIDTH || r->height>EMU_DISPLAY_MAX_HEIGHT){r->view_width=r->view_height=0;return;}
     if(!a.width || !a.height || a.x>=r->width || a.y>=r->height || a.width>r->width-a.x || a.height>r->height-a.y)a=(emu_display_rect_t){0,0,r->width,r->height};
     r->area=a;
@@ -205,8 +208,37 @@ void emu_video_set_fit(emu_video_renderer_t *r,emu_display_rect_t a,unsigned fit
     r->view_x=view.x;r->view_y=view.y;r->view_width=vw;r->view_height=vh;
     for(unsigned x=0;x<vw;++x)r->sx[x]=(uint64_t)x*sw/vw;
     for(unsigned y=0;y<vh;++y)r->sy[y]=(uint64_t)y*sh/vh;
+#if EMU_ADAPTIVE_RGB565_SCALE
+    for (unsigned x = 0; x < EMU_PROBE_COLS; ++x)
+        r->probe_columns[x] = (2 * x + 1) * sw / (2 * EMU_PROBE_COLS);
+    for (unsigned y = 0; y < EMU_PROBE_ROWS; ++y)
+        r->probe_rows[y] = ((2 * y + 1) * sh / (2 * EMU_PROBE_ROWS)) * r->source_stride;
+#endif
     if((size_t)sw*sh!=r->previous_pixels)emu_video_deinit(r);
 }
+
+#if EMU_ADAPTIVE_RGB565_SCALE
+bool emu_video_prefer_native(emu_video_renderer_t *r, const uint16_t *source) {
+    /* A failed snapshot allocation is recorded until the source changes. */
+    if (r->previous_pixels && !r->previous[0]) return true;
+    unsigned changes = 0;
+    for (unsigned y = 0; y < EMU_PROBE_ROWS; ++y) {
+        const uint16_t *row = source + r->probe_rows[y];
+        for (unsigned x = 0; x < EMU_PROBE_COLS; ++x) {
+            const uint16_t pixel = row[r->probe_columns[x]];
+            changes += pixel != r->probes[y][x];
+            r->probes[y][x] = pixel;
+        }
+    }
+    /* Samples choose the route only. The per-buffer row comparison still
+     * decides which pixels need restoring, including unsampled changes. */
+    if (!r->probes_valid || changes > 4) r->sparse_frames = 0;
+    else if (r->sparse_frames < EMU_SPARSE_FRAME_LIMIT) ++r->sparse_frames;
+    r->probes_valid = 1;
+    return r->sparse_frames < EMU_SPARSE_FRAME_LIMIT;
+}
+#endif
+
 void emu_video_sync(emu_video_renderer_t *r){
     if(r->source_width!=EMU_VIDEO_WIDTH || r->source_height!=EMU_VIDEO_HEIGHT ||
        r->source_stride!=emu_core_info.stride || r->aspect_num!=emu_core_info.aspect_num || r->aspect_den!=emu_core_info.aspect_den)
@@ -216,7 +248,7 @@ unsigned emu_video_render_cached(emu_video_renderer_t *r,uint16_t *out,const uin
     emu_video_sync(r);
     if(!out || !src || !dirty || buffer>1 || !r->view_width || !r->view_height)return 0;
     if(!r->previous_pixels){
-        /* The library and native blitter never use these CPU row snapshots.
+        /* Allocate row snapshots only on the software difference path.
          * On allocation failure paint uncached until the source size changes. */
         size_t pixels=(size_t)r->source_width*r->source_height;
         r->previous[0]=malloc(pixels*sizeof(*src));
@@ -252,6 +284,14 @@ void emu_video_init_display(emu_video_renderer_t *r,unsigned w,unsigned h,emu_di
 void emu_video_init(emu_video_renderer_t *r,unsigned w,unsigned h,emu_display_rect_t a){
     emu_video_init_display(r,w,h,a,NULL,1);
 }
-void emu_video_deinit(emu_video_renderer_t *r){free(r->previous[0]);free(r->previous[1]);r->previous[0]=r->previous[1]=NULL;r->previous_pixels=0;r->cache_valid=0;}
+void emu_video_deinit(emu_video_renderer_t *r){
+    free(r->previous[0]);
+    free(r->previous[1]);
+    r->previous[0] = r->previous[1] = NULL;
+    r->previous_pixels = r->cache_valid = 0;
+#if EMU_ADAPTIVE_RGB565_SCALE
+    r->probes_valid = r->sparse_frames = 0;
+#endif
+}
 void emu_video_set_stride(emu_video_renderer_t *r,unsigned stride){if(stride>=r->width){if(r->stride!=stride)r->cache_valid=0;r->stride=stride;}}
 void emu_video_render(emu_video_renderer_t *r,uint16_t *out,const uint16_t *src){uint8_t dirty[EMU_DISPLAY_MAX_HEIGHT];emu_video_render_cached(r,out,src,0,1,dirty);}

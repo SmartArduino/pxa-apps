@@ -73,7 +73,7 @@ static emu_controls_t controls;
 static emu_video_renderer_t video_renderer;
 static emu_audio_t audio_state;
 static int16_t pcm_out[EMU_AUDIO_OUT_MAX];
-static uint64_t raster_context,native_frames,native_fallback;
+static uint64_t raster_context,native_frames,native_fallback,differential_frames;
 #if EMU_NATIVE_RGB565_SCALE && !EMU_HAS_INDEXED_VIDEO
 static unsigned raster_requested;
 #endif
@@ -524,6 +524,12 @@ static int native_resolve(uint16_t *out) {
     const uint16_t *source = emu_core_video();
     unsigned source_stride = emu_core_info.stride;
     if (!source || source_stride < sw || surface_stride < w) return 0;
+#if EMU_ADAPTIVE_RGB565_SCALE
+    if (!emu_video_prefer_native(&video_renderer, source)) {
+        ++differential_frames;
+        return 0;
+    }
+#endif
     uint8_t packet[PXA_GAME_RENDER_RGB565_HEADER_BYTES + PXA_GAME_RENDER_RGB565_COMMAND_BYTES];
     const pxa_game_render_rgb565_header_wire_t rectangle = {
         .magic = PXA_GAME_RENDER_RGB565_MAGIC, .version = 1, .count = 1,
@@ -738,6 +744,7 @@ static void library_return_tick(void) {
         if (save_pending || writing_save || save_replace_pending || reading_save) return;
         if (!save_failed) {
             emu_core_close();
+            emu_video_deinit(&video_renderer);
             close_rom_source();
             close_handle(&file);
             free(rom_data);
@@ -1178,10 +1185,10 @@ static __attribute__((noinline)) void tick(uint64_t now) {
                     (unsigned long long) core_avg_us,
                     (unsigned long long) (paint_frames ? paint_us / paint_frames : 0),
                     (unsigned long long)(schedule.debt/(UINT64_C(1000000)*EMU_FRAME_CYCLES)),audio?1u:0u,emu_core_info.rate_num,emu_core_info.rate_den);
-        emu_port_log("EMU STATS wall_us=%llu skipped=%llu audio_drop=%llu model=%u keys_auto=%u fit=%u paint_pixels=%llu draw_us=%u skip_us=%u interval_q16=%u feedback=%u native=%llu native_fallback=%llu",
+        emu_port_log("EMU STATS wall_us=%llu skipped=%llu audio_drop=%llu model=%u keys_auto=%u fit=%u paint_pixels=%llu draw_us=%u skip_us=%u interval_q16=%u feedback=%u native=%llu native_fallback=%llu differential=%llu",
                     (unsigned long long)wall_now, (unsigned long long)skipped,
                     (unsigned long long)audio_dropped, emu_core_model(), controls.controller_hidden,
-                    video_renderer.fit,(unsigned long long)paint_pixels,pacer.draw_us,pacer.skip_us,pacer.interval_q16,pacer.feedback,(unsigned long long)native_frames,(unsigned long long)native_fallback);
+                    video_renderer.fit,(unsigned long long)paint_pixels,pacer.draw_us,pacer.skip_us,pacer.interval_q16,pacer.feedback,(unsigned long long)native_frames,(unsigned long long)native_fallback,(unsigned long long)differential_frames);
         if(surface) {
             uint8_t packet[80];uint32_t size;
             if(pxa_surface_build_query_state(packet,sizeof(packet),T_STATS,surface,&size))pxa_control_packet(packet,size);

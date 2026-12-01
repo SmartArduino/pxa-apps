@@ -234,6 +234,16 @@ static void test_native_rgb565(void) {
     assert(raster_source.kind == PXA_GAME_RENDER_RGB565_BLIT &&
            raster_source.flags == 0 && raster_source.light == 255);
 
+#if EMU_ADAPTIVE_RGB565_SCALE
+    const uint64_t previous_differential = differential_frames;
+    const uint64_t previous_fallback = native_fallback;
+    for (unsigned frame = 1; frame < EMU_SPARSE_FRAME_LIMIT; ++frame)
+        assert(native_resolve(pixels));
+    assert(!native_resolve(pixels) && raster_context == 456);
+    assert(differential_frames == previous_differential + 1 && native_fallback == previous_fallback);
+    emu_video_set_fit(&video_renderer, video_renderer.area, video_renderer.fit);
+#endif
+
     raster_result = PXA_STATUS_WOULD_BLOCK;
     assert(!native_resolve(pixels) && raster_context == 456);
     raster_result = PXA_STATUS_UNSUPPORTED;
@@ -457,7 +467,10 @@ static void test_library_return(void) {
     media = 81;
     rom_data = malloc(256);
     save_data = malloc(512);
-    assert(rom_data && save_data);
+    assert(!video_renderer.previous[0] && !video_renderer.previous[1]);
+    video_renderer.previous[0] = malloc(128);
+    video_renderer.previous[1] = malloc(128);
+    assert(rom_data && save_data && video_renderer.previous[0] && video_renderer.previous[1]);
     rom_loaded = save_pending = 1;
     redraw = reading_save = writing_save = save_replace_pending = save_failed = 0;
 
@@ -476,6 +489,7 @@ static void test_library_return(void) {
     pause_action(1);
     assert(mode == MENU && !library_return_pending && !scan_pending && redraw);
     assert(!rom_loaded && !rom_data && !save_data && media == 81);
+    assert(!video_renderer.previous[0] && !video_renderer.previous[1]);
     assert(source == 1 && count == 100 && page == 59 && selected == 61);
 
     const int x = menu_margin() + 25, y = MENU_LIST_TOP + 5;
