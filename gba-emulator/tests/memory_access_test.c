@@ -23,6 +23,50 @@ static u32 digest(void) {
 #undef HASH
     return crc^reg[OAM_UPDATED];
 }
+
+static void block_transfers(void) {
+    const u32 starts[] = {
+        0x02007ff8, 0x0203fffc, 0x02fffffc, 0x03000100, 0x03007ffc
+    };
+    for (unsigned i = 0; i < sizeof(starts) / sizeof(*starts); ++i) {
+        const u32 address = starts[i];
+        const u32 first = 0x15337264, second = 0x63826415;
+        reset(address, first, 0xe8a18005); /* STMIA r1!, {r0,r2,pc} */
+        reg[2] = second;
+        execute_arm_vram(10000);
+        assert(reg[1] == address + 12);
+        assert(read_memory32(address) == first);
+        assert(read_memory32(address + 4) == second);
+        assert(read_memory32(address + 8) == 0x06000008);
+
+        reset(address, 0, 0xe8b1000d); /* LDMIA r1!, {r0,r2,r3} */
+        write_memory32(address, first);
+        write_memory32(address + 4, second);
+        write_memory32(address + 8, first ^ second);
+        execute_arm_vram(10000);
+        assert(reg[1] == address + 12 && reg[0] == first && reg[2] == second);
+        assert(reg[3] == (first ^ second));
+
+        reset(address, first, 0x4760b505); /* PUSH {r0,r2,lr}; BX r12 */
+        reg[REG_CPSR] |= 0x20;
+        reg[REG_SP] = address + 12;
+        reg[REG_LR] = 0x08000001;
+        reg[2] = second;
+        execute_arm_vram(10000);
+        assert(reg[REG_SP] == address);
+        assert(read_memory32(address) == first && read_memory32(address + 4) == second);
+        assert(read_memory32(address + 8) == 0x08000001);
+
+        word(0, 0xbd05); /* POP {r0,r2,pc} */
+        reg[REG_CPSR] |= 0x20;
+        reg[REG_PC] = 0x06000000;
+        reg[0] = reg[2] = 0;
+        execute_arm_vram(10000);
+        assert(reg[REG_SP] == address + 12 && reg[REG_PC] == 0x08000000);
+        assert(reg[0] == first && reg[2] == second);
+    }
+}
+
 int main(int argc,char **argv) {
     assert(argc==2);FILE *f=fopen(argv[1],"rb");assert(f);
     u8 *rom=malloc(32768);assert(rom&&fread(rom,1,32768,f)==32768);fclose(f);
@@ -68,6 +112,7 @@ int main(int argc,char **argv) {
     reset(0x10000000,0,0xe8910001); /* LDMIA r1,{r0} */
     reg[REG_PC]+=4;u32 expected=read_memory32(reg[1]);reg[REG_PC]-=4;
     execute_arm_vram(10000);assert(reg[0]==expected);
+    block_transfers();
     emu_core_close();free(rom);
     puts("PASS: scalar stores, mirror windows, palette/OAM/VRAM lanes, unaligned reads and out-of-bus block loads");
 }

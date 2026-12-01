@@ -1096,6 +1096,40 @@ template<unsigned bits> static inline bool store_plain_memory(u32 address, u32 v
 typedef enum { AccLoad, AccStore } AccMode;
 typedef enum { AddrPreInc, AddrPreDec, AddrPostInc, AddrPostDec } AddrMode;
 
+template<AccMode mode, bool thumb>
+static inline bool transfer_wram_words(u32 address, u32 reglist, u32 count,
+                                       s32 &cycles_remaining)
+{
+#if defined(HAVE_DYNAREC) || defined(MEMORY_STATS_ANALYZE)
+  return false;
+#else
+  const unsigned region = address >> 24;
+  if (!count || (region != 2 && region != 3)) return false;
+  const u32 capacity = region == 2 ? 0x40000 : 0x8000;
+  const u32 offset = address & (capacity - 1);
+  /* A block that crosses a physical mirror or bus region must use the bus
+   * handlers for each word. Inside WRAM all words have the same wait state. */
+  if (offset + count * 4 > capacity) return false;
+  u8 *base = region == 2 ? ewram : iwram + 0x8000;
+  auto *words = (u32 *)(((uintptr_t)base + offset) & ~(uintptr_t)3);
+  cycles_remaining -= (s32)(count * ws_cyc_seq[region][1]);
+  if (mode == AccStore) fusion_write_barrier();
+
+  u32 remaining = reglist & (thumb ? 0xffu : 0x7fffu);
+  for (u32 index = 0; remaining; ++index, remaining >>= 1) {
+    if (!(remaining & 1)) continue;
+    if (mode == AccLoad) reg[index] = eswap32(*words++);
+    else *words++ = eswap32(reg[index]);
+  }
+  const unsigned last = thumb && mode == AccStore ? REG_LR : REG_PC;
+  if (reglist & (1u << last)) {
+    if (mode == AccLoad) reg[last] = eswap32(*words);
+    else *words = eswap32(reg[last] + (thumb ? 0 : 4));
+  }
+  return true;
+#endif
+}
+
 template<AccMode mode, bool writeback, bool sbit, AddrMode addr_mode>
 inline cpu_alert_type exec_arm_block_mem(u32 rn, u32 reglist, s32 &cycles_remaining) {
   cpu_alert_type cpu_alert = CPU_ALERT_NONE;
@@ -1135,8 +1169,9 @@ inline cpu_alert_type exec_arm_block_mem(u32 rn, u32 reglist, s32 &cycles_remain
 
   arm_pc_offset(4);  // Advance PC
 
-  for (u32 i = 0; i < 16; i++)  {
-    if ((reglist >> i) & 0x01) {
+  if (!transfer_wram_words<mode, false>(address, reglist, numops, cycles_remaining)) {
+    for (u32 i = 0; i < 16; i++) {
+      if (!((reglist >> i) & 0x01)) continue;
       if (mode == AccLoad) {
         load_aligned32(address, reg[i]);
       } else {
@@ -1183,28 +1218,23 @@ inline cpu_alert_type exec_thumb_block_mem(u32 rn, u32 reglist, s32 &cycles_rema
 
   thumb_pc_offset(2);  // Advance PC
 
-  if (mode == AccLoad) {
-    for (u32 i = 0; i < 8; i++)  {
-      if ((reglist >> i) & 0x01) {
+  if (!transfer_wram_words<mode, true>(address, reglist, numops, cycles_remaining)) {
+    for (u32 i = 0; i < 8; i++) {
+      if (!((reglist >> i) & 0x01)) continue;
+      if (mode == AccLoad) {
         load_aligned32(address, reg[i]);
-        address += 4;
-      }
-    }
-    if (reglist & (1 << REG_PC)) {
-      load_aligned32(address, reg[REG_PC]);
-      reg[REG_PC] &= ~0x01;
-    }
-  } else {
-    for (u32 i = 0; i < 8; i++)  {
-      if ((reglist >> i) & 0x01) {
+      } else {
         store_aligned32(address, reg[i]);
-        address += 4;
       }
+      address += 4;
     }
-    if (reglist & (1 << REG_LR)) {
+    if (mode == AccLoad && (reglist & (1 << REG_PC))) {
+      load_aligned32(address, reg[REG_PC]);
+    } else if (mode == AccStore && (reglist & (1 << REG_LR))) {
       store_aligned32(address, reg[REG_LR]);
     }
   }
+  if (mode == AccLoad && (reglist & (1 << REG_PC))) reg[REG_PC] &= ~0x01;
 
   if (!writeback_first)
     reg[rn] = endaddr;
