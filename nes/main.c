@@ -140,6 +140,8 @@ static void button(uint16_t *out,int x,int y,int w,const char *label,uint16_t co
     nes_ui_draw(out,menu_width(),menu_height(),left,y+3,label,
                 color==UI_ACCENT?UI_ON_ACCENT:UI_INK,w-10);
 }
+
+#include "../common/emulator/library_chrome.h"
 /* Legacy font fallback: scale a transient menu into the safe rectangle.
  * The temporary allocation is released before any game frame is simulated. */
 static void expand_menu(uint16_t *out,const uint16_t *source) {
@@ -235,9 +237,7 @@ static void path_lines(uint16_t *out,int y,const char *path) {
 static __attribute__((noinline,cold)) void paint_menu(uint16_t *out) {
     const unsigned w=menu_width(),h=menu_height();
     rect(out,0,0,w,h,UI_BG);
-    card(out,24,9,25,19,UI_ACCENT);
-    rect(out,29,17,9,3,UI_BG);rect(out,32,14,3,9,UI_BG);
-    rect(out,41,14,3,3,UI_BG);rect(out,39,20,3,3,UI_BG);
+    library_badge(out);
     text(out,57,11,UI_TITLE,UI_INK,24);
     if(mode==MENU) {
         unsigned visible=(h-108)/22;
@@ -260,7 +260,7 @@ static __attribute__((noinline,cold)) void paint_menu(uint16_t *out) {
             text(out,33,y+2,number,n==selected?UI_ACCENT:UI_MUTED,3);
             if(menu_commands)menu_label(60,y,w-108,20,rom_title(names[n]),UI_INK,0);
             else nes_ui_draw(out,w,h,60,y+2,rom_title(names[n]),UI_INK,w-108);
-            if(n==selected && !menu_focus)text(out,w-39,y+2,">",UI_ACCENT,1);
+            if(n==selected && !menu_focus)library_chevron(out,w-36,y+10);
         }
         if(!count) {
             text(out,32,40,scan_pending?UI_SCANNING:UI_EMPTY_HELP,UI_INK,36);
@@ -271,9 +271,11 @@ static __attribute__((noinline,cold)) void paint_menu(uint16_t *out) {
         } else scroll_bar(out,page,visible,count,64,visible*22-2);
         rect(out,24,h-45,w-48,1,UI_EDGE);
         unsigned action_width=(w-56)/3;
-        button(out,24,h-39,action_width,UI_REFRESH,menu_focus==MENU_FOCUS_REFRESH?UI_ACCENT:UI_CARD);
+        library_action(out,24,h-39,action_width,MENU_ICON_REFRESH,UI_REFRESH,
+                       menu_focus==MENU_FOCUS_REFRESH?UI_ACCENT:UI_CARD);
         button(out,28+action_width,h-39,action_width,UI_IMPORT,menu_focus==MENU_FOCUS_IMPORT?UI_ACCENT:UI_CARD);
-        button(out,32+2*action_width,h-39,action_width,UI_EXIT,menu_focus==MENU_FOCUS_EXIT?UI_ACCENT:UI_CARD);
+        library_action(out,32+2*action_width,h-39,action_width,MENU_ICON_CLOSE,UI_EXIT,
+                       menu_focus==MENU_FOCUS_EXIT?UI_ACCENT:UI_CARD);
         if(import_message[0]) {
             if(menu_commands)menu_label(24,h-15,w-48,14,import_message,UI_MUTED,0);
             else text(out,24,h-14,import_message,UI_MUTED,(w-48)/8);

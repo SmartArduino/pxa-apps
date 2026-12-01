@@ -8,6 +8,7 @@
 #include "pxa_fs_roots.h"
 #include "pxa_ui.h"
 #include "pxa_canvas.h"
+#include "../common/emulator/menu_icons.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -454,15 +455,34 @@ static void box(uint16_t *p,nano_rect r,uint16_t color) {
     int x1=nano_clamp(r.x+r.w,0,f.video.width),y1=nano_clamp(r.y+r.h,0,f.video.height);
     for(int y=y0;y<y1;++y)for(int x=x0;x<x1;++x)p[y*f.video.width+x]=color;
 }
+static void menu_card(uint16_t *p, nano_rect r, uint16_t color) {
+    if (!menu_commands) {
+        box(p, r, color);
+        return;
+    }
+    int x = menu_dp(r.x, 0), y = menu_dp(r.y, 1);
+    pxa_canvas_rect_rgba(menu_commands, x, y, menu_dp(r.x + r.w, 0) - x,
+        menu_dp(r.y + r.h, 1) - y, rgba(color), menu_dp(r.x + 4, 0) - x, 0, 0);
+}
+static void menu_icon(nano_rect r, enum menu_icon icon, uint16_t color) {
+    const int size = 26;
+    const int x = menu_dp(r.x + r.w / 2, 0);
+    const int y = menu_dp(r.y + r.h / 2, 1);
+    menu_canvas_icon(menu_commands, x - size / 2, y - size / 2, size, size, rgba(color), icon);
+}
 static void text(uint16_t *p,nano_rect r,const char *s,uint16_t color,int center) {
     if(r.w<6 || r.h<1)return;
     if(menu_commands) {
         size_t size=strlen(s);if(size>UINT16_MAX-24){menu_commands->failed=1;return;}
         unsigned pixels=system_text_pixels()*f.video.scale;
+        const unsigned height=r.h*f.video.scale;
+        if(pixels>height)pixels=height;
         static const uint8_t sizes[]={8,10,12,14,16,18,20,24,28,32,40,48,64,80,96,128};
         unsigned chosen=8;
         for(unsigned i=0;i<sizeof(sizes);++i)if(sizes[i]<=pixels)chosen=sizes[i];
-        int x=menu_dp(r.x+(center?0:5),0),y=menu_dp(r.y,1);
+        const unsigned line=(chosen*5+3)/4;
+        const int inset=height>line?(height-line)/(2*f.video.scale):0;
+        int x=menu_dp(r.x+(center?3:5),0),y=menu_dp(r.y+inset,1);
         int ok=pxa_canvas_primitive(menu_commands,12,(uint16_t)(24+size)) &&
             pxa_put_u32(menu_commands,x) && pxa_put_u32(menu_commands,y) &&
             pxa_put_u32(menu_commands,menu_dp(r.x+r.w-3,0)-x) &&
@@ -516,9 +536,17 @@ static void draw_menu(uint16_t *p) {
     box(p,(nano_rect){0,0,f.video.width,f.video.height},0x0842);
     nano_rect s=f.safe;int header=header_height(),row_h=row_height(),foot=footer_height();
     box(p,(nano_rect){s.x,s.y,s.w,header},0x10e5);
-    if(f.mode!=LIBRARY)text(p,(nano_rect){s.x+2,s.y+2,28,header-4},"<",0xffff,1);
+    if(f.mode!=LIBRARY) {
+        const nano_rect back_button={s.x,s.y,34,header};
+        if(menu_commands)menu_icon(back_button,MENU_ICON_BACK,0xffff);
+        else text(p,back_button,"<",0xffff,1);
+    }
     text(p,(nano_rect){s.x+(f.mode==LIBRARY?5:32),s.y,s.w-(f.mode==LIBRARY?58:36),header},title(),0xffff,0);
-    if(f.mode==LIBRARY)text(p,(nano_rect){s.x+s.w-52,s.y,50,header},"刷新",0x8e5f,1);
+    if(f.mode==LIBRARY) {
+        const nano_rect refresh_button={s.x+s.w-52,s.y,52,header};
+        if(menu_commands)menu_icon(refresh_button,MENU_ICON_REFRESH,0x8e5f);
+        else text(p,refresh_button,"刷新",0x8e5f,1);
+    }
     int notice=notice_height();
     if(notice) {
         char detail[320];
@@ -542,8 +570,8 @@ static void draw_menu(uint16_t *p) {
     }
     for(unsigned line=0;line<(unsigned)rows() && f.top+line<count;++line) {
         unsigned i=f.top+line;nano_rect r={s.x+4,s.y+header+(int)line*row_h+2,s.w-8,row_h-4};
-        box(p,r,i==f.focus?0x226e:0x10a3);
-        if(i==f.focus)box(p,(nano_rect){r.x,r.y,3,r.h},0x55ff);
+        menu_card(p,r,i==f.focus?0x226e:0x10a3);
+        if(i==f.focus)box(p,(nano_rect){r.x+2,r.y+4,2,r.h-8},0x55ff);
         char left[256],right[128];row_label(i,left,right);
         int right_w=*right?system_text_width(right)+10:0;
         if(right_w>r.w*3/5)right_w=r.w*3/5;
@@ -554,7 +582,10 @@ static void draw_menu(uint16_t *p) {
     if(feet)for(unsigned i=0;i<feet;++i) {
         int cell=(s.w-8)/(int)feet;
         nano_rect r={s.x+4+(int)i*cell,s.y+s.h-foot+3,cell-3,foot-6};
-        box(p,r,f.focus==count+i?0x2b54:i==0?0x226e:0x18e5);text(p,r,footer(i),0xffff,1);
+        menu_card(p,r,f.focus==count+i?0x2b54:i==0?0x226e:0x18e5);
+        if(menu_commands && f.mode==LIBRARY && i)
+            menu_icon(r,i==1?MENU_ICON_SETTINGS:MENU_ICON_CLOSE,0xffff);
+        else text(p,r,footer(i),0xffff,1);
     }
 }
 static void draw_game(uint16_t *p,unsigned index) {
