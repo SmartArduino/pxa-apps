@@ -102,6 +102,11 @@
       "name": "audio.playback",
       "required": false,
       "scope": "media"
+    },
+    {
+      "name": "fs.user-directory",
+      "required": false,
+      "scope": "read"
     }
   ],
   "icon": "assets/icon.png",

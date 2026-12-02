@@ -29,6 +29,7 @@
 #endif
 #include "pxa_ui.h"
 #include "menu_focus.h"
+#include "library_folder.h"
 #include "pxa_window.h"
 #include "../pxa_landscape.h"
 #ifdef PXA_EMU_NATIVE_GBA
@@ -96,10 +97,10 @@ static bool snapshot_restored;
 static unsigned rom_loaded, background, redraw = 1;
 static unsigned display_divisor = 1;
 static unsigned display_game_pending;
-static char **rom_names[2], **names;
-static unsigned name_capacity[2], scan_errors;
-static unsigned source_count[2], preferred_source;
-static unsigned source_page[2], source_selection[2];
+static char **rom_names[ROM_LIBRARY_SOURCES], **names;
+static unsigned name_capacity[ROM_LIBRARY_SOURCES], scan_errors;
+static unsigned source_count[ROM_LIBRARY_SOURCES], preferred_source;
+static unsigned source_page[ROM_LIBRARY_SOURCES], source_selection[ROM_LIBRARY_SOURCES];
 static char message[112];
 static char save_path[40], save_tmp[48];
 static uint8_t *rom_data, *save_data;
@@ -131,6 +132,8 @@ static unsigned audio_channels = 1;
 static unsigned audio_rate;
 static emu_audio_fifo_t audio_fifo;
 static emu_schedule_t schedule;
+
+#include "library_folder_events.h"
 
 static uint64_t micros(void) {
     struct timespec t;
@@ -316,7 +319,7 @@ static unsigned library_rows(void) {
 }
 
 static void switch_library_source(unsigned next) {
-    if (source == next || !source_count[next]) return;
+    if (source == next || !library_source_visible(next)) return;
     source_page[source] = page;
     source_selection[source] = selected;
     source = next;
@@ -353,14 +356,14 @@ static menu_box_t library_tab(unsigned slots, unsigned index) {
 
 static void paint_library(uint16_t *out) {
     const int w = menu_width(), h = menu_height(), left = menu_margin(), inner = menu_inner_width();
-    const unsigned tabs = !!source_count[0] + !!source_count[1];
+    const unsigned tabs = library_visible_sources();
     const unsigned slots = library_source_slots(tabs);
     unsigned slot = 0;
-    for (unsigned n = 0; n < 2; ++n) {
-        if (!source_count[n]) continue;
-        const menu_box_t box = library_tab(slots, slot++);
+    for (; slot < tabs; ++slot) {
+        const unsigned n = library_source_at(slot);
+        const menu_box_t box = library_tab(slots, slot);
         menu_button(out, box, box.w >= 69 ? (n ? MENU_ICON_CARD : MENU_ICON_STORAGE) : MENU_ICON_NONE,
-                    n ? UI_SD : UI_FLASH,
+                    library_source_label(n),
                     source == n ? UI_ACCENT : UI_CARD);
         if (source == n && menu_focus == MENU_FOCUS_SOURCE)
             menu_focus_mark(out, box, UI_ON_ACCENT);
@@ -402,20 +405,21 @@ static void paint_library(uint16_t *out) {
         menu_text(out, left + 10, top + 30, inner - 20, 25,
                   scan_pending ? UI_SCANNING : (import_pending ? UI_IMPORTING : UI_NO_ROMS), UI_INK, 1);
         if (!busy) {
-            const menu_box_t import = menu_empty_import_box();
-            menu_button(out, import, MENU_ICON_IMPORT, UI_IMPORT, UI_ACCENT);
-            if (menu_focus == MENU_FOCUS_IMPORT) menu_focus_mark(out, import, UI_ON_ACCENT);
+            const menu_box_t folder = menu_empty_folder_box();
+            menu_button(out, folder, MENU_ICON_LIBRARY, UI_FOLDER_CHOOSE, UI_ACCENT);
+            if (menu_focus == MENU_FOCUS_FOLDER) menu_focus_mark(out, folder, UI_ON_ACCENT);
             menu_text(out, left + 10, top + 94, inner - 20, 20, UI_EMPTY_HELP, UI_MUTED, 1);
         }
     }
-    const enum menu_icon icons[] = {MENU_ICON_REFRESH, MENU_ICON_IMPORT, MENU_ICON_CLOSE};
-    const unsigned focus[] = {MENU_FOCUS_REFRESH, MENU_FOCUS_IMPORT, MENU_FOCUS_EXIT};
-    for (unsigned n = 0; n < 3; ++n) {
-        if (n == 1 && !count) continue;
+    const enum menu_icon icons[] = {MENU_ICON_REFRESH, MENU_ICON_IMPORT, MENU_ICON_CLOSE, MENU_ICON_NONE};
+    const unsigned focus[] = {MENU_FOCUS_REFRESH, MENU_FOCUS_IMPORT, MENU_FOCUS_EXIT, MENU_FOCUS_FOLDER};
+    const char *labels[] = {NULL, UI_IMPORT, NULL, UI_FOLDER_CHOOSE};
+    for (unsigned n = 0; n < 4; ++n) {
+        if (n == 3 && !count) continue;
         const bool focused = menu_focus == focus[n];
-        const menu_box_t box = menu_footer(n);
-        menu_button(out, box, icons[n], n == 1 ? UI_IMPORT : NULL,
-                    focused || (n == 1 && menu_focus == MENU_FOCUS_LIST) ? UI_ACCENT : UI_CARD);
+        const menu_box_t box = menu_footer(n, count != 0);
+        menu_button(out, box, icons[n], labels[n],
+                    focused || (n == 3 && menu_focus == MENU_FOCUS_LIST) ? UI_ACCENT : UI_CARD);
         if (focused) menu_focus_mark(out, box, UI_ON_ACCENT);
     }
     if (import_message[0])
@@ -666,15 +670,16 @@ static int has_game_extension(const char *name, size_t size) {
 }
 
 static void library_scan_complete(void) {
-    source = source_count[preferred_source] ? preferred_source : (source_count[0] ? 0 : 1);
+    source = library_default_source();
     count = source_count[source];
     names = rom_names[source];
     scan_pending = 0;
     library_ready = true;
     page = selected = 0;
-    menu_focus = MENU_FOCUS_LIST;
+    menu_focus = count ? MENU_FOCUS_LIST : MENU_FOCUS_FOLDER;
     redraw = 1;
-    emu_port_log("EMU LIBRARY flash=%u sd=%u", source_count[0], source_count[1]);
+    emu_port_log("EMU LIBRARY flash=%u sd=%u folder=%u", source_count[0], source_count[1],
+                 source_count[ROM_LIBRARY_FOLDER]);
 }
 
 static void library_scan_source(unsigned which) {
@@ -690,32 +695,33 @@ static void library_scan_source(unsigned which) {
         source_count[source] = 0;
         if (!source) {
             library_scan_source(1);
-        } else {
+        } else if (!library_queue_folder()) {
             library_scan_complete();
         }
     }
 }
 
 static void library_scanned(void) {
-    if (directory == media) directory = 0;
+    if (directory == media || directory == library_folder.root) directory = 0;
     else close_handle(&directory);
     emu_rom_names_sort(names, count);
     source_count[source] = count;
-    if (!source) { library_scan_source(1); return; }
+    if (source == ROM_LIBRARY_PRIVATE) { library_scan_source(ROM_LIBRARY_MEDIA); return; }
+    if (source == ROM_LIBRARY_MEDIA && library_queue_folder()) return;
     library_scan_complete();
 }
 
 static void open_library(void) {
     if(rom_loaded && (save_pending || writing_save || save_replace_pending || save_failed)){redraw=1;return;}
     if (file || reading_save || scan_pending) return;
-    if (directory == media) directory = 0;
+    if (directory == media || directory == library_folder.root) directory = 0;
     else close_handle(&directory);
     close_handle(&media);
-    for (unsigned i=0;i<2;++i)
-        emu_rom_names_clear(&rom_names[i],&source_count[i],&name_capacity[i]);
-    preferred_source = source > 1 ? 0 : source;
-    source_count[0] = source_count[1] = 0;
-    source_page[0] = source_page[1] = source_selection[0] = source_selection[1] = 0;
+    for (unsigned i = 0; i < ROM_LIBRARY_SOURCES; ++i) {
+        emu_rom_names_clear(&rom_names[i], &source_count[i], &name_capacity[i]);
+        source_page[i] = source_selection[i] = 0;
+    }
+    preferred_source = source;
     count = page = selected = 0;
     library_ready = false;
     scan_pending = 1;menu_focus=0;menu_repeat_buttons=0;menu_repeat_at=0;
@@ -785,7 +791,8 @@ static void library_return_tick(void) {
             emu_audio_fifo_clear(&audio_fifo);
             display_game_pending = render_pending = 0;
             release_input();
-            if (!library_ready) {
+            if (!library_ready || library_folder_fresh ||
+                (source == ROM_LIBRARY_FOLDER && !library_folder.root)) {
                 open_library();
             } else {
                 mode = MENU;
@@ -933,7 +940,8 @@ static void select_rom(unsigned n) {
     redraw = 1;
     release_input();
     emu_schedule_reset(&schedule);
-    int r = emu_rom_open(rom_load_token(T_ROM),media,source,names[n]);
+    int r = emu_rom_open(rom_load_token(T_ROM), source == ROM_LIBRARY_FOLDER ? library_folder.root : media,
+                         source, names[n]);
     if (r) fail("ROM open request failed");
 }
 
@@ -1325,7 +1333,7 @@ static void exit_tick(void) {
 
 enum menu_action {
     MENU_ACTION_NONE, MENU_ACTION_FIRST, MENU_ACTION_SECOND, MENU_ACTION_THIRD, MENU_ACTION_FOURTH,
-    MENU_ACTION_FLASH, MENU_ACTION_MEDIA, MENU_ACTION_CORE, MENU_ACTION_RESUME, MENU_ACTION_RETRY,
+    MENU_ACTION_FLASH, MENU_ACTION_MEDIA, MENU_ACTION_FOLDER, MENU_ACTION_CHOOSE_FOLDER, MENU_ACTION_CORE, MENU_ACTION_RESUME, MENU_ACTION_RETRY,
     MENU_ACTION_CONFIRM_DELETE, MENU_ACTION_CANCEL_DELETE
 };
 
@@ -1356,14 +1364,15 @@ static enum menu_action menu_action_at(int x, int y) {
         }
     }
     if (mode == MENU && !scan_pending && !import_pending) {
-        if (!count && menu_hit(menu_empty_import_box(), x, y)) return MENU_ACTION_SECOND;
+        if ((!count && menu_hit(menu_empty_folder_box(), x, y)) ||
+            (count && menu_hit(menu_footer(3, true), x, y))) return MENU_ACTION_CHOOSE_FOLDER;
         for (unsigned i = 0; i < 3; ++i)
-            if ((i != 1 || count) && menu_hit(menu_footer(i), x, y)) return MENU_ACTION_FIRST + i;
-        const unsigned tabs = !!source_count[0] + !!source_count[1];
+            if (menu_hit(menu_footer(i, count != 0), x, y)) return MENU_ACTION_FIRST + i;
+        const unsigned tabs = library_visible_sources();
         const unsigned slots = library_source_slots(tabs);
         unsigned index = 0;
-        for (unsigned n = 0; n < 2; ++n) {
-            if (!source_count[n]) continue;
+        for (unsigned n = 0; n < ROM_LIBRARY_SOURCES; ++n) {
+            if (!library_source_visible(n)) continue;
             if (menu_hit(library_tab(slots, index++), x, y)) return MENU_ACTION_FLASH + n;
         }
 #ifdef PXA_EMU_NATIVE_GBA
@@ -1378,7 +1387,7 @@ static void menu_run_action(enum menu_action action) {
         pause_action(0);
     } else if (action == MENU_ACTION_RETRY) {
         return_to_library();
-    } else if (action == MENU_ACTION_FLASH || action == MENU_ACTION_MEDIA) {
+    } else if (action >= MENU_ACTION_FLASH && action <= MENU_ACTION_FOLDER) {
         switch_library_source(action - MENU_ACTION_FLASH);
         menu_focus = MENU_FOCUS_SOURCE;
         redraw = 1;
@@ -1398,6 +1407,7 @@ static void menu_run_action(enum menu_action action) {
     } else if (mode == MENU) {
         if (action == MENU_ACTION_FIRST) open_library();
         else if (action == MENU_ACTION_SECOND) import_roms();
+        else if (action == MENU_ACTION_CHOOSE_FOLDER) library_choose_folder();
         else request_exit();
     }
 }
@@ -1559,6 +1569,7 @@ int32_t pxa_app_start(const uint8_t *config, uint32_t size) {
     native_available = emu_gba_native_available();
     prefer_native = false;
 #endif
+    pxa_directory_grant_restore(&library_folder);
     open_library();
     emulator_audio_preferences_start(&audio_preferences, apply_audio_preference);
     return 0;
@@ -1582,6 +1593,7 @@ void pxa_app_stop(uint32_t reason) {
 int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
     pxa_event_t e;
     if (!pxa_parse_event(data, size, &e)) return PXA_EVENT_UNHANDLED;
+    if (library_folder_event(&e)) return PXA_EVENT_HANDLED;
 #ifdef PXA_EMU_NATIVE_GBA
     int32_t native_status;
     uint64_t native_handle;
@@ -1783,7 +1795,7 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             if (pxa_fs_parse_root(&e, T_ROOT, &r) && !r.status) {
                 media = r.handle;
                 pxa_fs_request_query_root(T_MEDIA_LIMITS, media);
-                if (source) { directory = media; pxa_fs_request_read_directory(T_ENTRY, directory); }
+                if (source) { directory = media; library_read_entry(); }
             } else { count = 0; library_scanned(); }
             return PXA_EVENT_HANDLED;
         }
@@ -1804,11 +1816,13 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
                 pxa_fs_open_result_t r;
                 if (pxa_fs_parse_open(&e, T_DIR, &r) && !r.status) { directory = r.handle; ok = 1; }
             }
-            if (ok) pxa_fs_request_read_directory(T_ENTRY, directory);
+            if (ok) library_read_entry();
             else { count = 0; library_scanned(); }
             return PXA_EVENT_HANDLED;
         }
         if (e.token == T_ENTRY) {
+            if (!scan_pending) return PXA_EVENT_HANDLED;
+            if (!directory) { library_scanned(); return PXA_EVENT_HANDLED; }
             pxa_fs_directory_result_t r;
             int parsed=pxa_fs_parse_directory(&e,T_ENTRY,&r);
             if (!parsed || r.status) {
@@ -1818,7 +1832,7 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
                  * for a backend that fails repeatedly without advancing. */
                 if (++scan_errors<16 && (!parsed || r.status==PXA_STATUS_IO_ERROR ||
                     r.status==PXA_STATUS_LIMIT_EXCEEDED || r.status==PXA_STATUS_INTERNAL))
-                    pxa_fs_request_read_directory(T_ENTRY,directory);
+                    library_read_entry();
                 else library_scanned();
             } else if (r.end) library_scanned();
             else {
@@ -1826,21 +1840,22 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
                 if (r.kind==PXA_FS_KIND_REGULAR && (has_game_extension((const char *)r.name,r.name_size))) {
                     if (!emu_rom_names_append(&rom_names[source],&count,&name_capacity[source],r.name,r.name_size)) {
                         scan_pending=0;
-                        if (directory==media) directory=0; else close_handle(&directory);
+                        if (directory == media || directory == library_folder.root) directory = 0;
+                        else close_handle(&directory);
                         fail("ROM list allocation failed");
                         return PXA_EVENT_HANDLED;
                     }
                     names=rom_names[source];
                     source_count[source]=count;
                 }
-                pxa_fs_request_read_directory(T_ENTRY,directory);
+                library_read_entry();
             }
             return PXA_EVENT_HANDLED;
         }
         if (rom_event == T_ROM) {
             if (e.opcode == PXA_FS_OPEN_AT) {
                 pxa_fs_at_result_t r;
-                if (!pxa_fs_parse_open_at(&e, e.token, &r) || r.status) { fail("Cannot open SD ROM"); return PXA_EVENT_HANDLED; }
+                if (!pxa_fs_parse_open_at(&e, e.token, &r) || r.status) { fail("Cannot open cartridge file"); return PXA_EVENT_HANDLED; }
                 file = r.handle;
                 rom_size = r.size;
             } else {
@@ -1897,7 +1912,7 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             free(reserve);
             if(!rom_data){
                 rom_paged=1;
-                if(source && media_read_at_bytes>PXA_ROM_LEGACY_READ_BYTES)
+                if(source == ROM_LIBRARY_MEDIA && media_read_at_bytes>PXA_ROM_LEGACY_READ_BYTES)
                     pxa_rom_allocate_packet(&rom_file,media_read_at_bytes);
 #ifdef EMU_ROM_CACHE_PREFIX_BYTES
                 /* Verify directly into the core's first bank. If allocation

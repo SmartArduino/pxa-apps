@@ -434,13 +434,14 @@ static void test_menu_pointer_contract(void) {
     scan_pending = import_pending = exit_requested = reading_save = 0;
     file = 0;
     menu_pointer_reset();
-    const menu_box_t import = menu_empty_import_box();
-    tap_menu_box(import, PXA_POINTER_DOWN);
+    const menu_box_t folder = menu_empty_folder_box();
+    tap_menu_box(folder, PXA_POINTER_DOWN);
     assert(!import_pending);
-    tap_menu_box(menu_footer(2), PXA_POINTER_UP);
+    tap_menu_box(menu_footer(2, false), PXA_POINTER_UP);
     assert(!import_pending && !exit_requested);
-    const menu_box_t first = menu_footer(0);
+    const menu_box_t first = menu_footer(0, false);
     assert(menu_action_at(first.x + first.w + 1, first.y + 3) == MENU_ACTION_NONE);
+    const menu_box_t import = menu_footer(1, false);
     tap_menu_box(import, PXA_POINTER_DOWN);
     tap_menu_box(import, PXA_POINTER_UP);
     assert(import_pending && !exit_requested);
@@ -527,7 +528,7 @@ static void test_menu_layout_and_sources(void) {
         const menu_box_t resume = menu_resume_box();
         assert(resume.x * 2 + resume.w == (int)w && resume.y + resume.h <= PAUSE_TOP);
         assert(pause_rows() == PAUSE_CHOICES - 1);
-        const menu_box_t import = menu_footer(1);
+        const menu_box_t import = menu_footer(1, false);
         assert(import.x * 2 + import.w == (int)w && import.w >= 100);
         const menu_box_t remove = menu_slot_footer(2);
         assert(menu_hit(menu_slot_confirmation(1), remove.x + remove.w / 2, remove.y + 5));
@@ -645,6 +646,7 @@ int main(int argc,char **argv){
  assert(!emu_frame_consume(&game_input).player1);
  char extension[16];size_t length=strcspn(EMU_EXTENSIONS,"|");assert(length<sizeof(extension));
  memcpy(extension,EMU_EXTENSIONS,length);extension[length]=0;test_library_contract(extension);
+    test_folder_contract();
  test_media_path_contract();
  test_theme_contract();
  test_menu_contract();

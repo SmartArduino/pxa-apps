@@ -112,13 +112,16 @@ static void test_controller_menus(void) {
     reset();mode=MENU;count=2;selected=1;page=0;scan_pending=0;
     press(PXA_CONTROLLER_DOWN);assert(menu_focus==1 && selected==1);
     press(PXA_CONTROLLER_RIGHT);assert(menu_focus==MENU_FOCUS_IMPORT);
+    press(PXA_CONTROLLER_RIGHT);assert(menu_focus==MENU_FOCUS_FOLDER);
     press(PXA_CONTROLLER_RIGHT);assert(menu_focus==MENU_FOCUS_EXIT);
+    press(PXA_CONTROLLER_LEFT);assert(menu_focus==MENU_FOCUS_FOLDER);
     press(PXA_CONTROLLER_LEFT);assert(menu_focus==MENU_FOCUS_IMPORT);
     press(PXA_CONTROLLER_LEFT);assert(menu_focus==MENU_FOCUS_REFRESH);
     press(PXA_CONTROLLER_UP);assert(!menu_focus && selected==1);
     press(PXA_CONTROLLER_DOWN);press(PXA_CONTROLLER_A);assert(scan_pending && mode==MENU);
     reset();mode=MENU;count=0;scan_pending=0;
     press(PXA_CONTROLLER_RIGHT);assert(menu_focus==MENU_FOCUS_IMPORT);
+    press(PXA_CONTROLLER_RIGHT);assert(menu_focus==MENU_FOCUS_FOLDER);
     press(PXA_CONTROLLER_RIGHT);assert(menu_focus==MENU_FOCUS_EXIT);
     press(PXA_CONTROLLER_A);assert(exit_requested==1);
     reset();mode=MENU;count=0;scan_pending=0;
@@ -143,6 +146,7 @@ static void test_controller_menus(void) {
     press(PXA_CONTROLLER_UP);assert(!slot_focus && slot_selected==39);
     press(PXA_CONTROLLER_B);assert(mode==PAUSED);
     test_library_contract("nes");
+    test_folder_contract();
     test_menu_contract();
     puts("PASS: controller library/footer/empty/snapshot focus, confirm/back and menu-only repeat");
 }

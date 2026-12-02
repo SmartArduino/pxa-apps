@@ -232,3 +232,19 @@ messages:
       count: u32
       failed: u32
       skipped: u32
+  ui.folder:
+    source: "Folder"
+    context: Read-only game library folder
+    max_bytes: 32
+  ui.folder.choose:
+    source: "Pick folder"
+    context: Read-only game library folder
+    max_bytes: 48
+  ui.folder.purpose:
+    source: "Choose the folder containing your games"
+    context: Read-only game library folder
+    max_bytes: 112
+  ui.folder.unavailable:
+    source: "Cannot open folder. Check storage and choose it again."
+    context: Read-only game library folder
+    max_bytes: 112

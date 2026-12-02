@@ -59,3 +59,7 @@ translations:
   ui.import.failed: 导入失败，请检查存储
   ui.import.cancelled: 已取消导入
   ui.import.result: 导入{count}，失败{failed}，跳过{skipped}
+  ui.folder: "所选目录"
+  ui.folder.choose: "选择目录"
+  ui.folder.purpose: "选择存放游戏的目录"
+  ui.folder.unavailable: "无法打开目录，请检查存储后重新选择。"

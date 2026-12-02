@@ -158,6 +158,7 @@ int main(int argc,char **argv) {
     reset();controller(PXA_CONTROLLER_DOWN,1);
     assert(controls.controller_hidden && menu_focus==1);
     controller(0,1);controller(PXA_CONTROLLER_RIGHT,1);assert(menu_focus==MENU_FOCUS_IMPORT);
+    controller(0,1);controller(PXA_CONTROLLER_RIGHT,1);assert(menu_focus==MENU_FOCUS_FOLDER);
     controller(0,1);controller(PXA_CONTROLLER_RIGHT,1);assert(menu_focus==MENU_FOCUS_EXIT);
     controller(0,1);controller(PXA_CONTROLLER_A,1);assert(exit_requested==1);
     assert(!game_input.pad[0]);exit_tick();assert(exit_requested==2);
@@ -215,6 +216,7 @@ int main(int argc,char **argv) {
     audio_test=0;audio=0;
     test_theme_contract();
  test_library_contract("gbc");
+    test_folder_contract();
  test_media_path_contract();
  test_menu_contract();
     touch_controls();

@@ -7,7 +7,7 @@ static __attribute__((noinline,cold)) void menu_controller_action(uint32_t press
         if(pressed&PXA_CONTROLLER_X){import_roms();return;}
         if(pressed&PXA_CONTROLLER_Y){open_library();return;}
         if(!count && menu_focus==MENU_FOCUS_LIST)menu_focus=MENU_FOCUS_REFRESH;
-        const unsigned has_tabs=source_count[0] || source_count[1];
+        const unsigned has_tabs=library_visible_sources();
         if(pressed&PXA_CONTROLLER_UP) {
             if(menu_focus==MENU_FOCUS_SOURCE || menu_focus==MENU_FOCUS_CORE)menu_focus=MENU_FOCUS_REFRESH;
             else if(menu_focus!=MENU_FOCUS_LIST)menu_focus=count?MENU_FOCUS_LIST:(has_tabs?MENU_FOCUS_SOURCE:MENU_FOCUS_REFRESH);
@@ -27,25 +27,35 @@ static __attribute__((noinline,cold)) void menu_controller_action(uint32_t press
                     return;
                 }
                 if (menu_focus == MENU_FOCUS_SOURCE && (pressed & PXA_CONTROLLER_RIGHT) &&
-                    (source == 1 || !source_count[1])) {
+                    source == library_source_at(has_tabs - 1)) {
                     menu_focus = MENU_FOCUS_CORE; redraw = 1;
                     return;
                 }
             }
 #endif
-            if(menu_focus==MENU_FOCUS_REFRESH || menu_focus==MENU_FOCUS_IMPORT || menu_focus==MENU_FOCUS_EXIT) {
-                if(pressed&(PXA_CONTROLLER_LEFT|PXA_CONTROLLER_RIGHT))
-                    menu_focus=(pressed&PXA_CONTROLLER_RIGHT)?
-                        (menu_focus==MENU_FOCUS_REFRESH?MENU_FOCUS_IMPORT:MENU_FOCUS_EXIT):
-                        (menu_focus==MENU_FOCUS_EXIT?MENU_FOCUS_IMPORT:MENU_FOCUS_REFRESH);
+            if ((pressed & (PXA_CONTROLLER_LEFT | PXA_CONTROLLER_RIGHT)) &&
+                menu_focus != MENU_FOCUS_LIST && menu_focus != MENU_FOCUS_SOURCE) {
+                const unsigned buttons[] = {MENU_FOCUS_REFRESH, MENU_FOCUS_IMPORT, MENU_FOCUS_FOLDER, MENU_FOCUS_EXIT};
+                for (unsigned i = 0; i < sizeof(buttons) / sizeof(*buttons); ++i) {
+                    if (buttons[i] != menu_focus) continue;
+                    if ((pressed & PXA_CONTROLLER_RIGHT) && i + 1 < sizeof(buttons) / sizeof(*buttons))
+                        menu_focus = buttons[i + 1];
+                    else if ((pressed & PXA_CONTROLLER_LEFT) && i) menu_focus = buttons[i - 1];
+                    break;
+                }
             }
             if(menu_focus==MENU_FOCUS_LIST || menu_focus==MENU_FOCUS_SOURCE ||
                (pressed&(PXA_CONTROLLER_L|PXA_CONTROLLER_R))) {
-                unsigned next=(pressed&(PXA_CONTROLLER_RIGHT|PXA_CONTROLLER_R))?1:0;
+                const int step = (pressed & (PXA_CONTROLLER_RIGHT | PXA_CONTROLLER_R)) ? 1 : -1;
+                unsigned next = source;
+                for (int candidate = (int)source + step; candidate >= 0 && candidate < ROM_LIBRARY_SOURCES;
+                     candidate += step) {
+                    if (library_source_visible((unsigned)candidate)) { next = (unsigned)candidate; break; }
+                }
 #ifdef EMU_MENU_CHROME
                 switch_library_source(next);
 #else
-                if(source_count[next] && source!=next) {
+                if(source!=next) {
                     source=next;names=rom_names[source];count=source_count[source];selected=page=0;
                 }
 #endif
@@ -54,6 +64,7 @@ static __attribute__((noinline,cold)) void menu_controller_action(uint32_t press
         } else if(pressed&(PXA_CONTROLLER_A|PXA_CONTROLLER_START)) {
             if(menu_focus==MENU_FOCUS_REFRESH)open_library();
             else if(menu_focus==MENU_FOCUS_IMPORT)import_roms();
+            else if(menu_focus==MENU_FOCUS_FOLDER)library_choose_folder();
             else if(menu_focus==MENU_FOCUS_EXIT)request_exit();
 #ifdef PXA_EMU_NATIVE_GBA
             else if(menu_focus==MENU_FOCUS_CORE)prefer_native = !prefer_native;

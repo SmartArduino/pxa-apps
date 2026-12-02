@@ -24,12 +24,13 @@ static int menu_hit(menu_box_t box, int x, int y) {
     return x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h;
 }
 
-static menu_box_t menu_footer(unsigned index) {
+static menu_box_t menu_footer(unsigned index, bool has_games) {
     const int x = menu_margin(), y = menu_height() - MENU_FOOTER_BOTTOM;
     const int side = 36, inset = side + MENU_GAP, width = menu_inner_width();
     if (index == 0) return (menu_box_t){x, y, side, MENU_BAR_HEIGHT};
     if (index == 2) return (menu_box_t){x + width - side, y, side, MENU_BAR_HEIGHT};
-    return (menu_box_t){x + inset, y, width - 2 * inset, MENU_BAR_HEIGHT};
+    if (!has_games) return (menu_box_t){x + inset, y, width - 2 * inset, MENU_BAR_HEIGHT};
+    return menu_column(x + inset, y, width - 2 * inset, 2, index == 3);
 }
 
 static menu_box_t menu_slot_footer(unsigned index) {
@@ -51,7 +52,7 @@ static menu_box_t menu_retry_box(void) {
                         menu_inner_width() - 28, MENU_BAR_HEIGHT};
 }
 
-static menu_box_t menu_empty_import_box(void) {
+static menu_box_t menu_empty_folder_box(void) {
     return (menu_box_t){((int)menu_width() - 138) / 2, (int)menu_height() / 2 + 2, 138, 26};
 }
 

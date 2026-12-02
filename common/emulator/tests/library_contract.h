@@ -73,3 +73,53 @@ static void test_media_path_contract(void) {
     background=0;
 }
 #endif
+
+
+static void folder_test_event(uint16_t service, uint16_t opcode, uint64_t token,
+                              const uint8_t *body, uint32_t size) {
+    uint8_t packet[112];
+    uint32_t length;
+    assert(pxa_build_message(packet, sizeof(packet), service, opcode, token, body, size, &length));
+    assert(pxa_app_on_event(packet, length) == PXA_EVENT_HANDLED);
+}
+
+static void test_folder_contract(void) {
+    const uint64_t permission_handle = UINT64_C(0x10000002a);
+    const uint64_t folder_handle = UINT64_C(0x10000002b);
+    uint8_t body[44] = {0};
+    pxa_i18n_init(&i18n, &pxa_app_i18n_bundle);
+    mode = MENU;
+    source = preferred_source = ROM_LIBRARY_MEDIA;
+    directory = file = scan_pending = import_pending = 0;
+    library_folder = (pxa_directory_grant_t){0};
+
+    pxa_directory_grant_restore(&library_folder);
+    size_t written;
+    const uint8_t grant[16] = {1, 2, 3, 4};
+    assert(pxa_wire_record_encode(body + 4, sizeof(body) - 4, 2, grant, sizeof(grant), &written));
+    folder_test_event(PXA_STORAGE_SERVICE, PXA_STORAGE_GET, PXA_LIBRARY_DIRECTORY_RESTORE, body, 4 + written);
+    assert(library_folder.saved && !library_folder.picking &&
+           library_folder.pending == PXA_LIBRARY_DIRECTORY_PERMISSION);
+
+    pxa_store_u64(body + 4, permission_handle);
+    folder_test_event(PXA_PERMISSION_SERVICE, PXA_PERMISSION_ACQUIRE,
+                      PXA_LIBRARY_DIRECTORY_PERMISSION, body, 12);
+    assert(library_folder.permission == permission_handle &&
+           library_folder.pending == PXA_LIBRARY_DIRECTORY_ROOT);
+    pxa_store_u64(body + 4, folder_handle);
+    pxa_store_u32(body + 12, PXA_FS_RIGHT_READ | PXA_FS_RIGHT_ENUMERATE);
+    folder_test_event(PXA_FS_SERVICE, PXA_FS_OPEN_ROOT, PXA_LIBRARY_DIRECTORY_ROOT, body, 16);
+    assert(source == ROM_LIBRARY_FOLDER && directory == folder_handle && scan_pending);
+    library_scanned();
+    assert(library_folder.root == folder_handle && source == ROM_LIBRARY_FOLDER && !scan_pending);
+
+    library_choose_folder();
+    assert(library_folder.picking && library_folder.pending == PXA_LIBRARY_DIRECTORY_ROOT);
+    pxa_store_u32(body, (uint32_t)PXA_STATUS_CANCELLED);
+    folder_test_event(PXA_FS_SERVICE, PXA_FS_REQUEST_ACCESS, PXA_LIBRARY_DIRECTORY_ROOT, body, 4);
+    assert(!library_folder.pending && library_folder.saved && library_folder.root == folder_handle &&
+           !memcmp(library_folder.grant, grant, sizeof(grant)));
+    pxa_directory_grant_close_root(&library_folder);
+    library_folder = (pxa_directory_grant_t){0};
+    source = preferred_source = ROM_LIBRARY_MEDIA;
+}
