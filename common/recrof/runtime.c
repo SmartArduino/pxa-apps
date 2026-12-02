@@ -7,6 +7,7 @@
 #endif
 #include "pxa.h"
 #include "rpc.h"
+#include <stdbool.h>
 #define PXA_UI_COMMAND_FAILED(op, status)                                      \
   port_log("PXA UI operation %u failed: %d", (unsigned)(op), (int)(status))
 #include "font8x8.h"
@@ -1134,6 +1135,10 @@ static int32_t handle_event(const uint8_t *bytes, uint32_t n) {
 #endif
     return PXA_EVENT_HANDLED;
   }
+#ifdef PORT_CUSTOM_EVENT_HANDLER
+  extern bool port_game_custom_event(const pxa_event_t *event);
+  if (port_game_custom_event(&e)) return PXA_EVENT_HANDLED;
+#endif
   if (e.service == PXA_SURFACE_SERVICE && e.opcode == PXA_SURFACE_CREATE &&
       e.token == 1) {
     pxa_surface_create_result_t r;

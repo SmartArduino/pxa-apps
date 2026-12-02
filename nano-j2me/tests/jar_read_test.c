@@ -6,6 +6,7 @@
 enum { NORMAL, SHORT_READ, OVERSIZE_READ, END_EARLY, CANCEL_READ };
 static const uint64_t file_handle = UINT64_C(1) << 32;
 static unsigned scenario, reads, polls, sleeps, closes, sent;
+static uint64_t expected_root;
 static const unsigned bytes_total = 2 * JAR_READ_BYTES + 17;
 
 const pxa_event_t *port_rpc(uint16_t service, uint16_t opcode, const void *data, uint32_t length) {
@@ -13,7 +14,7 @@ const pxa_event_t *port_rpc(uint16_t service, uint16_t opcode, const void *data,
     static pxa_event_t event;
     const uint8_t *raw = data;
     assert(service == PXA_FS_SERVICE && opcode == PXA_FS_OPEN_AT && length == 24);
-    assert(pxa_load_u64(raw) == f.media && pxa_load_u16(raw + 12) == 10);
+    assert(pxa_load_u64(raw) == expected_root && pxa_load_u16(raw + 12) == 10);
     assert(!memcmp(raw + 14, "sample.jar", 10));
     pxa_store_u64(reply + 4, file_handle);
     reply[12] = 1;
@@ -49,7 +50,7 @@ void port_poll_input(void) {
 }
 
 int main(void) {
-    f.media = 77;
+    f.media = expected_root = 77;
     for (scenario = NORMAL; scenario <= CANCEL_READ; ++scenario) {
         reads = polls = sleeps = closes = sent = f.exiting = 0;
         nj_u4 size = 0;
@@ -65,5 +66,13 @@ int main(void) {
             assert(scenario != CANCEL_READ || (reads == 1 && polls == 1));
         }
     }
+    f.folder_selected = true;
+    f.directory.root = expected_root = 88;
+    scenario = NORMAL;
+    reads = polls = sleeps = closes = sent = f.exiting = 0;
+    nj_u4 size = 0;
+    uint8_t *jar = nano_frontend_read_jar("sample.jar", &size);
+    assert(jar && size == bytes_total && closes == 1);
+    free(jar);
     return 0;
 }

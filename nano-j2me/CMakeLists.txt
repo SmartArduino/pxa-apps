@@ -42,7 +42,7 @@ set(PXA_RECROF_ENGINE_STACK_BYTES 262144)
 set(PXA_RECROF_CALLBACK_STACK_BYTES 32768)
 include(../common/recrof/Engine.cmake)
 pxa_recrof_component(TITLE "nano J2ME" SOURCES main.c system_font.c frontend.c layout.c settings.c input.c controls.c
-  DEFINITIONS PORT_SDL_CONTROLLER=1 PORT_ENGINE_CONTROLLER=1 PORT_PACED_BY_MAIN=1 PORT_CUSTOM_FRONTEND=1)
+  DEFINITIONS PORT_SDL_CONTROLLER=1 PORT_ENGINE_CONTROLLER=1 PORT_PACED_BY_MAIN=1 PORT_CUSTOM_FRONTEND=1 PORT_CUSTOM_EVENT_HANDLER=1)
 get_target_property(bridge_sources pxa_main SOURCES)
 list(REMOVE_ITEM bridge_sources "${PXA_RECROF_DIR}/controller.c")
 set_property(TARGET pxa_main PROPERTY SOURCES "${bridge_sources}")
