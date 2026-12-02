@@ -171,7 +171,6 @@ static const char *rom_title(const char *name) {
     return name;
 }
 static void update_locale(void) {
-    nes_controls_set_labels(&controls,"SELECT","START","MENU");
     nes_video_invalidate(&video_renderer,0);nes_video_invalidate(&video_renderer,1);
     redraw=1;nes_port_log("NES LOCALE %s",i18n.locale);
 }
@@ -742,13 +741,18 @@ static void pointer(const pxa_ui_pointer_data_t *p) {
     }
 }
 #include "menu_controller.h"
+static void frontend_layout_video(void) {
+    controls.safe=menu_area;
+    nes_controls_set_labels(&controls,"SELECT","START","MENU");
+    nes_video_init_in_rect(&video_renderer,width,height,menu_area,video_history,sizeof(video_history),&controls);
+    video_renderer.resolve=native_resolve;
+}
 static void frontend_reset_video(void) {
     unsigned hidden=controls.controller_hidden;
     pending_index=255;
-    nes_controls_init(&controls,width,height,colors);controls.safe=menu_area;
+    nes_controls_init(&controls,width,height,colors);
     controls.controller_hidden=hidden;
-    nes_video_init_in_rect(&video_renderer,width,height,menu_area,video_history,sizeof(video_history),&controls);
-    video_renderer.resolve=native_resolve;
+    frontend_layout_video();
     memset(buffer_mode,255,sizeof(buffer_mode));
 }
 #define frontend_display_canvas nes_display_canvas
@@ -770,11 +774,8 @@ int32_t pxa_app_start(const uint8_t *config,uint32_t size) {
        !pxa_ui_create(&tx,1,0,0,PXA_UI_NODE_ROOT) || !pxa_ui_set_rgba(&tx,1,PXA_UI_PROPERTY_BACKGROUND,0) ||
        !pxa_ui_set_event_mask(&tx,1,PXA_UI_EVENT_MASK_POINTER|PXA_UI_EVENT_MASK_CONTROLLER_STATE) || !pxa_ui_transaction_commit(&tx))return PXA_STATUS_INTERNAL;
     for(unsigned i=0;i<256;++i)colors[i]=nes_core_color(i);
-    nes_controls_init(&controls,width,height,colors);
-    controls.safe=menu_area;
+    frontend_reset_video();
     update_locale();
-    nes_video_init_in_rect(&video_renderer,width,height,menu_area,video_history,sizeof(video_history),&controls);
-    video_renderer.resolve=native_resolve;
     /* Optional acceleration: an older Host still uses the portable renderer. */
     pxa_game_render_create_raster(T_RASTER,256);
     int r=request_display_surface();if(r)return r;
@@ -821,9 +822,7 @@ int32_t pxa_app_on_event(const uint8_t *data,uint32_t size) {
         int resized=display_environment_changed(&env);
         if(resized)return resized<0?resized:PXA_EVENT_HANDLED;
         input_density_q16=env.density_q16;menu_environment(&env);release_input();
-        controls.safe=menu_area;update_locale();
-        nes_video_init_in_rect(&video_renderer,width,height,menu_area,video_history,sizeof(video_history),&controls);
-        video_renderer.resolve=native_resolve;redraw=1;return PXA_EVENT_HANDLED;
+        frontend_layout_video();update_locale();return PXA_EVENT_HANDLED;
     }
     if(slots_event(&e))return PXA_EVENT_HANDLED;
     pxa_ui_theme_t theme;

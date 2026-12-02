@@ -22,11 +22,18 @@ void nes_video_init_in_rect(nes_video_renderer_t *r,unsigned w,unsigned h,
     r->view_width=area.width;r->view_height=area.height;
     if(area.width*240>area.height*256)r->view_width=area.height*256/240;
     else r->view_height=area.width*240/256;
-    if(r->view_width>256){r->view_width=256;r->view_height=240;}
     if(!r->view_width)r->view_width=1;if(!r->view_height)r->view_height=1;
     r->view_x=area.x+(area.width-r->view_width)/2;r->view_y=area.y+(area.height-r->view_height)/2;
     for(unsigned x=0;x<r->view_width;++x)r->sx[r->view_x+x]=x*256/r->view_width;
-    for(unsigned y=0;y<r->view_height;++y)r->sy[r->view_y+y]=y*240/r->view_height;
+    for(unsigned y=0;y<r->view_height;++y) {
+        unsigned row=r->view_y+y;
+        r->sy[row]=y*240/r->view_height;
+        if(y && r->sy[row]==r->sy[row-1]) {
+            const uint8_t *styles=c->mask+row*w+r->view_x;
+            if(!memcmp(styles,styles-w,r->view_width))
+                r->repeat_style_rows[row/32]|=UINT32_C(1)<<(row%32);
+        }
+    }
     for(unsigned x=0;x<=32;++x)r->xedge[x]=r->view_x+(x*8*r->view_width+255)/256;
     for(unsigned y=0;y<=30;++y)r->yedge[y]=r->view_y+(y*8*r->view_height+239)/240;
     for(unsigned ty=0;ty<30;++ty)for(unsigned tx=0;tx<32;++tx) {
@@ -34,7 +41,6 @@ void nes_video_init_in_rect(nes_video_renderer_t *r,unsigned w,unsigned h,
         for(unsigned y=r->yedge[ty];y<r->yedge[ty+1];++y)
             for(unsigned x=r->xedge[tx];x<r->xedge[tx+1];++x)
                 if(c->mask[y*w+x]){
-                    r->overlay[ty]|=bit;
                     r->button_overlay[(c->mask[y*w+x]-1)/3][ty]|=bit;
                 }
     }
@@ -204,9 +210,18 @@ void nes_video_render(nes_video_renderer_t *r,uint16_t *out,unsigned buffer,
         uint32_t run=end==32?(UINT32_MAX<<first):((UINT32_C(1)<<end)-(UINT32_C(1)<<first));
         bits&=~run;
         unsigned left=r->xedge[first],right=r->xedge[end];
-        for(unsigned y=r->yedge[ty];y<r->yedge[ty+1];++y) {
+        unsigned top=r->yedge[ty];
+        for(unsigned y=top;y<r->yedge[ty+1];++y) {
+            uint16_t *dst=out+y*r->width;
+            /* A scaled source scanline can appear twice in this same dirty
+             * span. Reuse its colors when its touch mask is identical. */
+            if(y!=top && r->sy[y]==r->sy[y-1] &&
+               (!visible || (r->repeat_style_rows[y/32]&(UINT32_C(1)<<(y%32))))) {
+                memcpy(dst+left,dst-r->width+left,(right-left)*sizeof(*dst));
+                continue;
+            }
             const uint8_t *styles=visible && c->row_used[y]?c->mask+y*r->width:NULL;
-            row(r,out+y*r->width,video+r->sy[y]*pitch,styles,left,right,c);
+            row(r,dst,video+r->sy[y]*pitch,styles,left,right,c);
         }
         r->painted_pixels+=(right-left)*(r->yedge[ty+1]-r->yedge[ty]);
         r->painted_tiles+=end-first;

@@ -28,7 +28,6 @@ static void check(unsigned width,unsigned height,unsigned frame,unsigned buffer,
     unsigned vw=aw,vh=ah;
     if(aw*240>ah*256)vw=ah*256/240;
     else vh=aw*240/256;
-    if(vw>256){vw=256;vh=240;}
     unsigned ox=safe_region.x+(aw-vw)/2,oy=safe_region.y+(ah-vh)/2;
     for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x) {
         unsigned style=visible?controls.mask[y*width+x]:0;
@@ -45,7 +44,7 @@ static void check(unsigned width,unsigned height,unsigned frame,unsigned buffer,
     }
 }
 int main(void) {
-    const unsigned sizes[][2]={{296,240},{320,240},{200,160},{320,320},{400,240},{800,480},{480,854},{854,480}};
+    const unsigned sizes[][2]={{296,240},{320,240},{200,160},{320,320},{400,240},{480,480},{800,480},{480,854},{854,480}};
     uint16_t colors[64];for(unsigned i=0;i<64;++i)colors[i]=rnd();
     for(unsigned alignment=0;alignment<3;++alignment) {
     source_offset=alignment==2?4:alignment;
@@ -57,9 +56,13 @@ int main(void) {
             assert(renderer.view_x==72 && renderer.view_y==0);
             assert(renderer.view_width==256 && renderer.view_height==240);
         }
+        if(w==480 && h==480) {
+            assert(renderer.view_x==0 && renderer.view_y==15);
+            assert(renderer.view_width==480 && renderer.view_height==450);
+        }
         if(w==800 && h==480) {
-            assert(renderer.view_x==272 && renderer.view_y==120);
-            assert(renderer.view_width==256 && renderer.view_height==240);
+            assert(renderer.view_x==144 && renderer.view_y==0);
+            assert(renderer.view_width==512 && renderer.view_height==480);
         }
         assert(controls.black_lut[0]==0);
         for(unsigned i=0;i<sizeof(video);++i)video[i]=rnd();
@@ -84,16 +87,22 @@ int main(void) {
         }
     }
     }
-    const nes_display_rect_t areas[]={{47,47,226,226},{32,24,260,184}};
+    const unsigned safe_sizes[][2]={{320,320},{320,240},{480,480}};
+    const nes_display_rect_t areas[]={{47,47,226,226},{32,24,260,184},{33,33,414,414}};
     source_offset=0;
-    for(unsigned area=0;area<2;++area)for(unsigned cached=0;cached<2;++cached) {
-        safe_region=areas[area];unsigned w=320,h=area?240:320;
+    for(unsigned area=0;area<sizeof(areas)/sizeof(areas[0]);++area)for(unsigned cached=0;cached<2;++cached) {
+        safe_region=areas[area];
+        unsigned w=safe_sizes[area][0],h=safe_sizes[area][1];
         nes_controls_init(&controls,w,h,colors);controls.safe=safe_region;
         nes_controls_set_labels(&controls,"SELECT","START","MENU");
         for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x)
             if(x<safe_region.x || x>=safe_region.x+safe_region.width ||
                y<safe_region.y || y>=safe_region.y+safe_region.height)assert(!controls.mask[y*w+x]);
         nes_video_init_in_rect(&renderer,w,h,safe_region,cached?history:NULL,cached?sizeof(history):0,&controls);
+        if(w==480 && h==480) {
+            assert(renderer.view_x==33 && renderer.view_y==46);
+            assert(renderer.view_width==414 && renderer.view_height==388);
+        }
         for(unsigned frame=0;frame<64;++frame) {
             renderer.resolve=frame%3?resolve:NULL;
             if(frame%5==0)nes_controls_use_controller(&controls);
@@ -102,5 +111,5 @@ int main(void) {
             check(w,h,frame,frame%2,frame%16);
         }
     }
-    puts("PASS: 9360 full-screen and 256 safe-region frames; RGB565 reference equality, both buffers, alignment, native/fallback, controls and clipping");
+    puts("PASS: RGB565 reference equality on full and inset viewports, both buffers, alignment, native/fallback, controls and clipping");
 }
