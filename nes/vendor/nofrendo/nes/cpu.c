@@ -1098,6 +1098,60 @@ static inline __attribute__((always_inline)) uint8 cpu_readbyte(uint16 address)
 
 #endif /* !NES6502_FASTMEM */
 
+#if defined(NES6502_FASTMEM) && !defined(NES_REFERENCE_BUS) && \
+    !defined(NES_REFERENCE_IDLE) && !defined(NES6502_DISASM)
+/* PC is immediately after LDA $2002. Only fuse the complete loop directly
+ * within a cartridge page: AND #mask; BEQ/BNE back to that same LDA. */
+static inline const uint8 *cpu_status_poll_tail(uint32 pc)
+{
+   const unsigned offset = pc & MEM_PAGEMASK;
+   if (pc < 0x8003 || pc > 0xfffb || offset < 3 || offset > MEM_PAGEMASK - 3)
+      return NULL;
+   const uint8 *code = cpu.pages[pc >> MEM_PAGESHIFT] + pc;
+   if (code[0] != 0x29 || (code[2] != 0xf0 && code[2] != 0xd0) || code[3] != 0xf9)
+      return NULL;
+   return code;
+}
+
+/* Execute each status read and preserve the instruction where the CPU slice
+ * stops. PPU updates and mapper callbacks still occur between CPU slices. */
+#define LDA_ABSOLUTE() \
+{ \
+   LDA(4, ABSOLUTE_BYTE); \
+   if (temp == PPU_STAT && remaining_cycles > 2) \
+   { \
+      const uint8 *tail = cpu_status_poll_tail(PC); \
+      if (tail) \
+      { \
+         const uint8 mask = tail[1]; \
+         const bool branch_on_zero = tail[2] == 0xf0; \
+         const int taken_cycles = 5 + (((PC + 4) & 0xff) < 7); \
+         do \
+         { \
+            A &= mask; \
+            SET_NZ_FLAGS(A); \
+            if ((A == 0) != branch_on_zero) \
+            { \
+               PC += 4; \
+               ADD_CYCLES(4); \
+               break; \
+            } \
+            PC -= 3; \
+            ADD_CYCLES(taken_cycles); \
+            if (remaining_cycles <= 0) \
+               break; \
+            A = ppu_read(PPU_STAT); \
+            SET_NZ_FLAGS(A); \
+            PC += 3; \
+            ADD_CYCLES(4); \
+         } while (remaining_cycles > 2); \
+      } \
+   } \
+}
+#else
+#define LDA_ABSOLUTE() LDA(4, ABSOLUTE_BYTE)
+#endif
+
 
 #ifdef NES6502_DISASM
 #define DISASSEMBLE MESSAGE_INFO(nes6502_disasm(PC, COMBINE_FLAGS(), A, X, Y, S));
@@ -1399,7 +1453,7 @@ IRAM_ATTR int nes6502_execute(int cycles)
       OPCODE(0xAA, TAX());                                          /* TAX */
       OPCODE(0xAB, LXA(2, IMMEDIATE_BYTE));                         /* LXA #$nn */
       OPCODE(0xAC, LDY(4, ABSOLUTE_BYTE));                          /* LDY $nnnn */
-      OPCODE(0xAD, LDA(4, ABSOLUTE_BYTE));                          /* LDA $nnnn */
+      OPCODE(0xAD, LDA_ABSOLUTE());                                 /* LDA $nnnn */
       OPCODE(0xAE, LDX(4, ABSOLUTE_BYTE));                          /* LDX $nnnn */
       OPCODE(0xAF, LAX(4, ABSOLUTE_BYTE));                          /* LAX $nnnn */
 

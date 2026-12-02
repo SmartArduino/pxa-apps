@@ -37,6 +37,43 @@ static void reset(unsigned pc, unsigned flags, unsigned burn) {
     c->int_pending=false;c->jammed=false;reads=0;
     memset(c->stack,0xa5,256);
 }
+static void record_status_poll(void) {
+    ppu_t *p=nes_getptr()->ppu;
+    const uint8 state[]={p->stat,p->flipflop};
+    signature=nes_port_crc32(signature,state,sizeof(state));
+    record();
+}
+
+static void test_status_poll(void) {
+    const unsigned pcs[]={0x8000,0x80fa,0x87fc,0xfff0}, masks[]={0x40,0x80,0x1f};
+    const unsigned entries[]={0,3,5};
+    ppu_t *p=nes_getptr()->ppu;
+    for(unsigned i=0;i<sizeof(pcs)/sizeof(*pcs);++i)
+    for(unsigned j=0;j<sizeof(masks)/sizeof(*masks);++j)
+    for(unsigned equal=0;equal<2;++equal) {
+        unsigned pc=pcs[i];
+        const uint8 code[]={0xad,0x02,0x20,0x29,masks[j],equal?0xf0:0xd0,0xf9};
+        for(unsigned n=0;n<sizeof(code);++n)byte(pc+n,code[n]);
+        jump(pc+sizeof(code),pc+sizeof(code));
+        for(unsigned e=0;e<sizeof(entries)/sizeof(*entries);++e)
+        for(unsigned hit=0;hit<2;++hit)
+        for(unsigned burn=0;burn<3;++burn)
+        for(int budget=1;budget<=75;++budget) {
+            reset(pc+entries[e],hit?Z_FLAG:0,burn);
+            p->stat=PPU_STATF_VBLANK;
+            p->latch=hit?0x15:0;
+            p->flipflop=1;
+            p->strikeflag=true;
+            p->strike_cycle=hit?123:156;
+            nes6502_execute(budget);
+            record_status_poll();
+            p->strike_cycle=hit?2000:0;
+            nes6502_execute(budget);
+            record_status_poll();
+        }
+    }
+}
+
 int main(int argc,char **argv) {
     assert(argc==2);FILE *f=fopen(argv[1],"rb");assert(f);
     fseek(f,0,SEEK_END);size_t size=ftell(f);rewind(f);
@@ -158,6 +195,7 @@ int main(int argc,char **argv) {
     mem_setpage(0,other_zp);reset(0x8000,R_FLAG,0);
     assert(nes6502_execute(61)==63 && c->a_reg==0x80 && c->pc_reg==0x8002);record();
     mem_setpage(0,old_page0);
-    printf("PASS cases=%u signature=%08x: self-JMP and zero-page load/branch waits, partial iterations, flags, DMA, page splits, read handlers, edits, bank switches, IRQ/NMI, unmapped guards, dedicated zero-page mapping\n",cases,signature);
+    test_status_poll();
+    printf("PASS cases=%u signature=%08x: self-JMP, zero-page and PPU status polling, partial iterations, flags, DMA, page splits, read handlers, bank switches and IRQ/NMI\n",cases,signature);
     nes_core_close();free(rom);
 }

@@ -141,12 +141,14 @@ void mem_putbyte(uint32 address, uint8 value)
 
 uint32 mem_getword(uint32 address)
 {
-   return mem_getbyte(address + 1) << 8 | mem_getbyte(address);
+   uint32 low = mem_getbyte((uint16)address);
+   return low | ((uint32)mem_getbyte((uint16)(address + 1)) << 8);
 }
 
 void mem_reset(void)
 {
    memset(mem.ram, 0, MEM_RAMSIZE);
+   memset(mem.flags, 0, sizeof(mem.flags));
 
    mem_setpage(0, mem.ram); // $000 - $7FF
    mem_setpage(1, mem.ram); // $800 - $FFF mirror
@@ -180,16 +182,19 @@ void mem_reset(void)
    mem_r->handler = NULL;
    mem_w->handler = NULL;
 
-   // Mark pages if they contain handlers (used for fast access in nes6502)
+   /* Handler endpoints are inclusive. Mark each covered page once, including
+    * single-register handlers and ranges that end on a page boundary. */
    for (mem_read_handler_t *mr = mem.read_handlers; mr < mem_r; mr++)
    {
-      for (int i = mr->min_range; i < mr->max_range; i++)
-         mem.flags[i >> MEM_PAGESHIFT] |= MEM_PAGE_HAS_READ_HANDLER;
+      for (unsigned page = mr->min_range >> MEM_PAGESHIFT;
+           page <= (mr->max_range >> MEM_PAGESHIFT); ++page)
+         mem.flags[page] |= MEM_PAGE_HAS_READ_HANDLER;
    }
    for (mem_write_handler_t *mw = mem.write_handlers; mw < mem_w; mw++)
    {
-      for (int i = mw->min_range; i < mw->max_range; i++)
-         mem.flags[i >> MEM_PAGESHIFT] |= MEM_PAGE_HAS_WRITE_HANDLER;
+      for (unsigned page = mw->min_range >> MEM_PAGESHIFT;
+           page <= (mw->max_range >> MEM_PAGESHIFT); ++page)
+         mem.flags[page] |= MEM_PAGE_HAS_WRITE_HANDLER;
    }
 }
 
