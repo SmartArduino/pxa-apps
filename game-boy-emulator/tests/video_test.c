@@ -23,11 +23,12 @@ int main(void) {
         unsigned r=c&31,g=(c>>5)&31,b=c>>10;
         assert(gnuboy_rgb565(c)==((r<<11)|((g*2+g/16)<<5)|b));
     }
-    uint16_t source[160*144];
-    for(unsigned i=0;i<160*144;++i)source[i]=(uint16_t)(i*109+0x9e37);
+    _Alignas(4) uint16_t source_pixels[160*144+1];
+    for(unsigned i=0;i<160*144+1;++i)source_pixels[i]=(uint16_t)(i*109+0x9e37);
     const unsigned sizes[][2]={{320,240},{296,240},{240,320},{400,240},{480,480},{800,480},{160,144},{151,130},{480,854},{854,480}};
     for(unsigned n=0;n<sizeof(sizes)/sizeof(*sizes);++n)for(unsigned fit=0;fit<2;++fit) {
         unsigned w=sizes[n][0],h=sizes[n][1],stride=w+7;
+        const uint16_t *source=source_pixels+(n&1);
         size_t bytes=(stride*h+32)*2;
         uint16_t *actual=malloc(bytes),*expected=malloc(bytes);assert(actual&&expected);
         for(size_t i=0;i<bytes/2;++i)actual[i]=expected[i]=0x54a9;
@@ -39,6 +40,12 @@ int main(void) {
         for(unsigned y=0;y<renderer.view_height;++y)for(unsigned x=0;x<renderer.view_width;++x)
             expected[(renderer.view_y+y)*stride+renderer.view_x+x]=source[(y*144/renderer.view_height)*160+x*160/renderer.view_width];
         assert(!memcmp(actual,expected,bytes));
+        uint8_t dirty[GB_DISPLAY_MAX_HEIGHT];
+        for(size_t i=0;i<bytes/2;++i)actual[i]=0x54a9;
+        assert(gb_video_render_cached(&renderer,actual,source,0,0,dirty)==
+               renderer.view_width*renderer.view_height);
+        assert(!memcmp(actual,expected,bytes));
+        assert(gb_video_render_cached(&renderer,actual,source,0,0,dirty)==0);
         if(!fit && area.width>=160 && area.height>=144)
             assert(renderer.view_width==160 && renderer.view_height==144);
         free(actual);free(expected);

@@ -1,11 +1,8 @@
 /* Dynamic console geometry and mapped RGB565 surfaces. MPL-2.0. */
 #include "video_renderer.h"
+#include "rgb565_row.h"
 #include <stdlib.h>
 #include <string.h>
-/* WASI's byte-wise memcmp repeatedly checks linear-memory bounds in AOT.
- * Compare aligned RGB565 rows in native words, with exact tail bounds. Keep
- * the portable byte path for odd strides and externally supplied buffers. */
-typedef uint32_t emu_video_word_t __attribute__((__may_alias__));
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 typedef uint32_t emu_video_half_aligned_word_t __attribute__((__aligned__(2), __may_alias__));
 static inline uint32_t repeat_low_pixel(uint32_t pair) {
@@ -15,16 +12,6 @@ static inline uint32_t repeat_high_pixel(uint32_t pair) {
     return (pair>>16)|(pair&0xffff0000u);
 }
 #endif
-static int row_equal(const uint16_t *a,const uint16_t *b,unsigned pixels){
-    if(((uintptr_t)a|(uintptr_t)b)&3u)return !memcmp(a,b,pixels*2u);
-    const emu_video_word_t *x=(const emu_video_word_t *)a,*y=(const emu_video_word_t *)b;
-    while(pixels>=8){
-        if((x[0]^y[0])|(x[1]^y[1])|(x[2]^y[2])|(x[3]^y[3]))return 0;
-        x+=4;y+=4;pixels-=8;
-    }
-    while(pixels>=2){if(*x++!=*y++)return 0;pixels-=2;}
-    return !pixels || *(const uint16_t *)x==*(const uint16_t *)y;
-}
 static void scale_row(const emu_video_renderer_t *r,uint16_t *dst,const uint16_t *src){
     unsigned x=0;
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
@@ -164,14 +151,8 @@ static void scale_row(const emu_video_renderer_t *r,uint16_t *dst,const uint16_t
         }
     }
     if(!x && r->view_width>r->source_width){
-        /* Fractional enlargement, including the ESP-Mosaico safe area.
-         * Keep the nearest-neighbor map and combine adjacent output stores. */
-        if((uintptr_t)dst&2u){dst[0]=src[r->sx[0]];x=1;}
-        emu_video_word_t *words=(emu_video_word_t *)(dst+x);
-        for(;x+1<r->view_width;x+=2,++words){
-            uint32_t left=src[r->sx[x]],right=src[r->sx[x+1]];
-            *words=left|(right<<16);
-        }
+        emu_rgb565_scale_map_row(dst,src,r->sx,r->view_width);
+        return;
     }
 #endif
     for(;x<r->view_width;++x)dst[x]=src[r->sx[x]];
@@ -276,7 +257,7 @@ unsigned emu_video_render_cached(emu_video_renderer_t *r,uint16_t *out,const uin
         unsigned sy=r->sy[y];const uint16_t *line=src+(size_t)sy*r->source_stride;
         uint16_t *prior=r->previous[buffer]?r->previous[buffer]+(size_t)sy*r->source_width:NULL;
         uint16_t *dst=out+(size_t)(r->view_y+y)*r->stride+r->view_x;
-        if((int)sy!=old){changed=force || !row_equal(prior,line,r->source_width);if(changed && prior)memcpy(prior,line,r->source_width*2u);}
+        if((int)sy!=old){changed=force || !emu_rgb565_row_equal(prior,line,r->source_width);if(changed && prior)memcpy(prior,line,r->source_width*2u);}
         if(changed || dirty[r->view_y+y]){
             dirty[r->view_y+y]=1;pixels+=r->view_width;
             if(last && (int)sy==old)memcpy(dst,last,r->view_width*2u);

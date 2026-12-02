@@ -1,5 +1,6 @@
 /* PXA Game Boy video renderer. MPL-2.0. */
 #include "video_renderer.h"
+#include "../common/emulator/rgb565_row.h"
 #include <string.h>
 
 void gb_video_set_fit(gb_video_renderer_t *r, gb_display_rect_t area, unsigned fit) {
@@ -46,7 +47,7 @@ unsigned gb_video_render_cached_rows(gb_video_renderer_t *r,uint16_t *out,const 
         uint16_t *prior=r->previous[buffer]+sy*GB_VIDEO_WIDTH;
         uint16_t *dst=out+(r->view_y+y)*stride+r->view_x;
         if((int)sy!=old_y) {
-            changed=force || memcmp(prior,src,GB_VIDEO_WIDTH*2u);
+            changed=force || !emu_rgb565_row_equal(prior,src,GB_VIDEO_WIDTH);
             if(changed)memcpy(prior,src,GB_VIDEO_WIDTH*2u);
         }
         unsigned repaint=changed || dirty_rows[r->view_y+y];
@@ -54,7 +55,7 @@ unsigned gb_video_render_cached_rows(gb_video_renderer_t *r,uint16_t *out,const 
             dirty_rows[r->view_y+y]=1;pixels+=r->view_width;
             if(last && (int)sy==old_y && last_changed)memcpy(dst,last,r->view_width*2u);
             else if(r->view_width==GB_VIDEO_WIDTH)memcpy(dst,src,GB_VIDEO_WIDTH*2u);
-            else for(unsigned x=0;x<r->view_width;++x)dst[x]=src[r->sx[x]];
+            else emu_rgb565_scale_map_row(dst,src,r->sx,r->view_width);
         }
         old_y=sy;last=dst;last_changed=repaint;
     }
@@ -80,7 +81,7 @@ void gb_video_render(gb_video_renderer_t *r,uint16_t *out,const uint16_t *rgb565
         uint16_t *dst=out+(r->view_y+y)*stride+r->view_x;
         if(last && r->sy[y]==r->sy[y-1])memcpy(dst,last,r->view_width*2u);
         else if(r->view_width==GB_VIDEO_WIDTH)memcpy(dst,src,GB_VIDEO_WIDTH*2u);
-        else for(unsigned x=0;x<r->view_width;++x)dst[x]=src[r->sx[x]];
+        else emu_rgb565_scale_map_row(dst,src,r->sx,r->view_width);
         last=dst;
     }
 }
