@@ -5,6 +5,19 @@
 
 typedef struct { unsigned draws, frames; } cadence_t;
 
+static void test_q16_division(void) {
+    static const uint32_t numerators[] = {0, 1, 65534, 65535, 65536, 90000, UINT32_MAX};
+    static const uint32_t denominators[] = {1, 3, 16667, 65535, 65536, 65537, UINT32_MAX};
+    for (size_t i = 0; i < sizeof(numerators) / sizeof(numerators[0]); ++i) {
+        uint64_t scaled = (uint64_t)numerators[i] << 16;
+        for (size_t j = 0; j < sizeof(denominators) / sizeof(denominators[0]); ++j) {
+            uint32_t step = denominators[j];
+            assert(emu_pacer_divide_q16(numerators[i], step, 0) == scaled / step);
+            assert(emu_pacer_divide_q16(numerators[i], step, 1) == (scaled + step - 1) / step);
+        }
+    }
+}
+
 static cadence_t simulate(unsigned draw_us,unsigned skip_us,unsigned host_us,
                          unsigned minimum,int slow) {
     emu_pacer_t p;emu_pacer_reset(&p);
@@ -35,6 +48,7 @@ static cadence_t simulate(unsigned draw_us,unsigned skip_us,unsigned host_us,
 }
 
 int main(void) {
+    test_q16_division();
     /* A fast core stays at 60 Hz. Different reserves give different
      * fractional cadences for the 20 ms draw / 5 ms simulation case. */
     assert(simulate(7000,4000,1000,1,0).draws>=895);

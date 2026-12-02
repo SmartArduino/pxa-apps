@@ -48,6 +48,16 @@ static inline int emu_pacer_expensive_draw(const emu_pacer_t *p) {
         p->skip_us && p->skip_us<p->draw_us/2;
 }
 
+static inline uint64_t emu_pacer_divide_q16(uint32_t numerator,
+                                           uint32_t denominator, int round_up) {
+    const uint32_t rounding = round_up ? denominator - 1u : 0u;
+    /* Typical frame costs fit one RV32 division. Long frames still use the
+     * full numerator, including the carry from rounding up. */
+    if ((numerator | rounding) <= UINT16_MAX)
+        return ((numerator << 16) + rounding) / denominator;
+    return (((uint64_t)numerator << 16) + rounding) / denominator;
+}
+
 static inline void emu_pacer_tick(emu_pacer_t *p,uint64_t now,
                                   unsigned hz,unsigned requested) {
     if(!p->checked_at) { p->checked_at=now; p->last_draw_at=now; }
@@ -80,7 +90,7 @@ static inline void emu_pacer_tick(emu_pacer_t *p,uint64_t now,
             uint32_t extra=p->draw_us-p->skip_us,room=budget-p->skip_us;
             /* Retain fractional intervals: 2.01 frames must not become a
              * permanent 3-frame interval (30 -> 20 fps on NTSC). */
-            uint64_t estimate=((uint64_t)extra*65536+room-1)/room;
+            uint64_t estimate=emu_pacer_divide_q16(extra,room,1);
             interval=estimate>16u*65536?16u*65536:(uint32_t)estimate;
         }
     }
@@ -103,7 +113,7 @@ static inline void emu_pacer_tick(emu_pacer_t *p,uint64_t now,
         uint32_t visible_budget=p->feedback>=3?EMU_PACER_VISIBLE_BUDGET_US:70000;
         uint32_t visible_interval=65536;
         if(p->draw_us<visible_budget) {
-            uint64_t extra=(uint64_t)(visible_budget-p->draw_us)*65536/p->skip_us;
+            uint64_t extra=emu_pacer_divide_q16(visible_budget-p->draw_us,p->skip_us,0);
             visible_interval+=extra>15u*65536?15u*65536:(uint32_t)extra;
         }
         else if(emu_pacer_expensive_draw(p))visible_interval=2u*65536;
