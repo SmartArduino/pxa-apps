@@ -127,7 +127,9 @@ static void padded_surface(const char *path) {
 #include "../../common/emulator/tests/menu_contract.h"
 #include "../../common/emulator/tests/theme_contract.h"
 
+#define EMU_TEST_LEGACY_RETURN 1
 #include "../../common/emulator/tests/library_contract.h"
+#undef EMU_TEST_LEGACY_RETURN
 static void test_save_baseline(const char *path) {
     FILE *f=fopen(path,"rb");assert(f);fseek(f,0,SEEK_END);long bytes=ftell(f);rewind(f);
     uint8_t *rom=malloc(bytes);assert(rom && fread(rom,1,bytes,f)==(size_t)bytes);fclose(f);
@@ -217,6 +219,7 @@ int main(int argc,char **argv) {
     test_theme_contract();
  test_library_contract("gbc");
     test_folder_contract();
+    test_legacy_library_return();
  test_media_path_contract();
  test_menu_contract();
     touch_controls();

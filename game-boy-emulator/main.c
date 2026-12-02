@@ -74,11 +74,14 @@ static unsigned input_scale = 1;
 static uint32_t input_density_q16 = 65536;
 static unsigned reading_save, writing_save, save_pending, save_replace_pending, scan_pending;
 static unsigned save_failed;
+static bool library_ready, library_return_pending, snapshot_restored;
+static uint32_t rom_load_generation;
 static unsigned rom_loaded, background, redraw = 1;
 static unsigned display_divisor = 1;
-static char **rom_names[ROM_LIBRARY_SOURCES], **names;
-static unsigned name_capacity[ROM_LIBRARY_SOURCES], scan_errors;
-static unsigned source_count[ROM_LIBRARY_SOURCES], preferred_source;
+static emu_rom_names_t rom_names[ROM_LIBRARY_SOURCES];
+static char **names;
+static unsigned scan_errors;
+static unsigned preferred_source;
 static char message[112];
 static unsigned import_pending;
 static char import_message[112];
@@ -447,19 +450,20 @@ static int has_game_extension(const char *name, size_t size) {
 
 static void library_scan_complete(void) {
     source = library_default_source();
-    count = source_count[source];
-    names = rom_names[source];
+    count = rom_names[source].count;
+    names = rom_names[source].items;
     scan_pending = 0;
+    library_ready = true;
     page = selected = 0;
     menu_focus = count ? MENU_FOCUS_LIST : MENU_FOCUS_FOLDER;
     redraw = 1;
-    gb_port_log("GB LIBRARY flash=%u sd=%u folder=%u", source_count[0], source_count[1],
-                 source_count[ROM_LIBRARY_FOLDER]);
+    gb_port_log("GB LIBRARY flash=%u sd=%u folder=%u", rom_names[0].count, rom_names[1].count,
+                 rom_names[ROM_LIBRARY_FOLDER].count);
 }
 
 static void library_scan_source(unsigned which) {
     source = which;
-    names = rom_names[source];
+    names = rom_names[source].items;
     count = scan_errors = 0;
     int status = source == ROM_LIBRARY_MEDIA
         ? pxa_fs_request_app_media(T_ROOT)
@@ -470,8 +474,7 @@ static void library_scan_source(unsigned which) {
 static void library_scanned(void) {
     if (directory == media || directory == library_folder.root) directory = 0;
     else close_handle(&directory);
-    emu_rom_names_sort(names, count);
-    source_count[source] = count;
+    emu_rom_names_sort(&rom_names[source]);
     if (source == ROM_LIBRARY_PRIVATE) { library_scan_source(ROM_LIBRARY_MEDIA); return; }
     if (source == ROM_LIBRARY_MEDIA && library_queue_folder()) return;
     library_scan_complete();
@@ -484,7 +487,8 @@ static void open_library(void) {
     else close_handle(&directory);
     close_handle(&media);
     for (unsigned i = 0; i < ROM_LIBRARY_SOURCES; ++i)
-        emu_rom_names_clear(&rom_names[i],&source_count[i],&name_capacity[i]);
+        emu_rom_names_clear(&rom_names[i]);
+    library_ready = false;
     preferred_source = source;
     count = page = selected = 0;
     scan_pending = 1;menu_focus=0;menu_repeat_buttons=0;menu_repeat_at=0;
@@ -499,6 +503,7 @@ static void open_library(void) {
 static void start_save(void) {
     if (!rom_loaded || save_pending || writing_save || save_replace_pending) return;
     size_t size = gb_core_save_size();
+    snapshot_restored = false;
     if (!size) return;
     uint8_t *copy = realloc(save_data, size);
     if (!copy) {
@@ -510,7 +515,7 @@ static void start_save(void) {
     save_data = copy;
     if(!gb_core_save_export(save_data,size)){save_failed=1;redraw=1;return;}
     uint32_t crc=gb_port_crc32(0,save_data,size);
-    if(save_baseline_valid && crc==saved_crc)return;
+    if (save_baseline_valid && crc == saved_crc) { save_failed = 0; return; }
     save_size = size;
     save_used = 0;
     pending_save_crc = crc;
@@ -529,6 +534,12 @@ static void start_save(void) {
 /* Capture the initial battery image once, after loading the cartridge/save.
  * Snapshot restoration deliberately keeps the previous baseline so restored
  * progress is persisted on the next pause. No work is added to game frames. */
+#define legacy_core_close gb_core_close
+#define legacy_audio_clear() gb_audio_fifo_clear(&audio_fifo)
+#include "../common/emulator/legacy_library_return.h"
+#undef legacy_audio_clear
+#undef legacy_core_close
+
 static void remember_save_baseline(void) {
     save_baseline_valid = 0;
     size_t size = gb_core_save_size();
@@ -576,25 +587,22 @@ static void finish_rom(void) {
     snprintf(save_tmp, sizeof(save_tmp), "%s.tmp", save_path);
     saved_crc = 0; save_baseline_valid = 0;
     if(!gb_core_save_size()){game_ready();return;}
+    if (!gb_core_save_size()) { game_ready(); return; }
     reading_save = 1;
-    int r = pxa_fs_request_open(T_SAVE_READ, save_path, strlen(save_path), PXA_FS_OPEN_READ);
+    int r = pxa_fs_request_open(rom_load_token(T_SAVE_READ), save_path, strlen(save_path), PXA_FS_OPEN_READ);
     if (r) game_ready();
 }
 
 static void select_rom(unsigned n) {
-    if (n >= count || save_pending || writing_save || save_replace_pending) return;
-    gb_core_close();
-    close_handle(&rom_file.handle);
-    rom_loaded = 0;
-    free(rom_data);
-    rom_data = NULL;
+    if (mode != MENU || n >= count || save_pending || writing_save || save_replace_pending) return;
     rom_size = rom_used = 0;
     selected = n;
     mode = LOADING;
     redraw = 1;
     release_input();
     gb_schedule_reset(&schedule);
-    int r = emu_rom_open(T_ROM, source == ROM_LIBRARY_FOLDER ? library_folder.root : media, source, names[n]);
+    if (!++rom_load_generation) ++rom_load_generation;
+    int r = emu_rom_open(rom_load_token(T_ROM), source == ROM_LIBRARY_FOLDER ? library_folder.root : media, source, names[n]);
     if (r) fail("ROM open request failed");
 }
 
@@ -763,6 +771,7 @@ static __attribute__((noinline)) void tick(uint64_t now) {
         }
     }
     io_tick();
+    if (library_return_pending) library_return_tick();
     exit_tick();
     if (background) return;
     if (mode != PLAYING) {
@@ -879,12 +888,14 @@ static void pause_game(void) {
 static void pause_action(unsigned choice) {
     if (choice == 0) {
         if (!menu_dismiss()) return;
+        library_return_pending = false;
         clear_frames=3;
         mode = PLAYING;
         gb_schedule_reset(&schedule);
     } else if (choice == 1) {
-        open_library();
+        return_to_library();
     } else if (choice == 2) {
+        library_return_pending = false;
         slots_open();
     } else if (choice == 3) {
         request_audio();
@@ -907,6 +918,7 @@ static void pause_action(unsigned choice) {
 
 static void request_exit(void) {
     if(slot_phase)return;
+    library_return_pending = false;
     exit_requested = 1;
     release_input();
     start_save();
@@ -975,7 +987,7 @@ static void pointer(const pxa_ui_pointer_data_t *p) {
         if (p->phase != PXA_POINTER_DOWN) return;
     }
     if (p->phase != PXA_POINTER_DOWN) return;
-    if (mode == ERROR_SCREEN) { open_library(); return; }
+    if (mode == ERROR_SCREEN) { return_to_library(); return; }
     if (mode == PAUSED) return;
     if (mode == STATES) {
         if(!slot_phase && y>=(int)menu_height()-39 && y<(int)menu_height()-16 && x>=24 && x<(int)menu_width()-24) {
@@ -993,8 +1005,8 @@ static void pointer(const pxa_ui_pointer_data_t *p) {
         if (chosen == ROM_LIBRARY_SOURCES || (x - 24) % (tab + 4) >= tab) return;
         menu_focus=MENU_FOCUS_LIST;
         source = chosen;
-        count = source_count[source];
-        names = rom_names[source];
+        count = rom_names[source].count;
+        names = rom_names[source].items;
         page = selected = 0;
         redraw = 1;
         return;
@@ -1187,7 +1199,7 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
         if (mode == PLAYING) pause_game();
         else if (mode == PAUSED) pause_action(0);
         else if (mode == MENU) { if (audio_preferences.saving || save_pending || writing_save || save_replace_pending) request_exit(); else return 0; }
-        else open_library();
+        else return_to_library();
         return PXA_EVENT_HANDLED;
     }
     if (e.token == T_SURFACE && e.service == PXA_SURFACE_SERVICE) {
@@ -1281,48 +1293,57 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             else {
                 scan_errors=0;
                 if (r.kind==PXA_FS_KIND_REGULAR && (has_game_extension((const char *)r.name,r.name_size))) {
-                    if (!emu_rom_names_append(&rom_names[source],&count,&name_capacity[source],r.name,r.name_size)) {
+                    if (!emu_rom_names_append(&rom_names[source], r.name, r.name_size)) {
                         scan_pending=0;
                         if (directory == media || directory == library_folder.root) directory = 0;
                         else close_handle(&directory);
                         fail("ROM list allocation failed");
                         return PXA_EVENT_HANDLED;
                     }
-                    names=rom_names[source];
-                    source_count[source]=count;
+                    names=rom_names[source].items;
+                    count = rom_names[source].count;
                 }
                 library_read_entry();
             }
             return PXA_EVENT_HANDLED;
         }
-        if (e.token == T_ROM) {
+        const unsigned rom_event = rom_load_reply(&e);
+        if (rom_event && (mode != LOADING || e.token != rom_load_token(rom_event))) {
+            discard_rom_reply(&e, rom_event);
+            return PXA_EVENT_HANDLED;
+        }
+        if (rom_event == T_ROM) {
             if (e.opcode == PXA_FS_OPEN_AT) {
                 pxa_fs_at_result_t r;
-                if (!pxa_fs_parse_open_at(&e, T_ROM, &r) || r.status) { fail("Cannot open cartridge file"); return PXA_EVENT_HANDLED; }
+                if (!pxa_fs_parse_open_at(&e, e.token, &r) || r.status) { fail("Cannot open cartridge file"); return PXA_EVENT_HANDLED; }
                 file = r.handle;
                 rom_size = r.size;
             } else {
                 pxa_fs_open_result_t r;
-                if (!pxa_fs_parse_open(&e, T_ROM, &r) || r.status) { fail("Cannot open flash ROM"); return PXA_EVENT_HANDLED; }
+                if (!pxa_fs_parse_open(&e, e.token, &r) || r.status) { fail("Cannot open flash ROM"); return PXA_EVENT_HANDLED; }
                 file = r.handle;
-                uint8_t packet[80];
-                uint32_t n;
-                if (pxa_fs_build_seek(packet, sizeof(packet), T_ROM + 100, file, 0, PXA_FS_SEEK_END, &n)) pxa_control_packet(packet, n);
+                if (pxa_fs_request_seek(rom_load_token(T_ROM + 100), file, 0, PXA_FS_SEEK_END)) {
+                    close_handle(&file);
+                    fail("Cannot determine ROM size");
+                }
                 return PXA_EVENT_HANDLED;
             }
         }
-        if (e.token == T_ROM + 100) {
+        if (rom_event == T_ROM + 100) {
             pxa_fs_seek_result_t r;
-            if (!pxa_fs_parse_seek(&e, T_ROM + 100, &r) || r.status) { close_handle(&file); fail("Cannot determine ROM size"); return PXA_EVENT_HANDLED; }
+            if (!pxa_fs_parse_seek(&e, e.token, &r) || r.status) { close_handle(&file); fail("Cannot determine ROM size"); return PXA_EVENT_HANDLED; }
             rom_size = r.position;
-            pxa_fs_request_seek(T_ROM + 101, file, 0, PXA_FS_SEEK_START);
+            if (pxa_fs_request_seek(rom_load_token(T_ROM + 101), file, 0, PXA_FS_SEEK_START)) {
+                close_handle(&file);
+                fail("Cannot seek ROM");
+            }
             return PXA_EVENT_HANDLED;
         }
-        if (e.token == T_ROM + 101) {
+        if (rom_event == T_ROM + 101) {
             pxa_fs_seek_result_t r;
-            if (!pxa_fs_parse_seek(&e, T_ROM + 101, &r) || r.status) { close_handle(&file); fail("Cannot seek ROM"); return PXA_EVENT_HANDLED; }
+            if (!pxa_fs_parse_seek(&e, e.token, &r) || r.status) { close_handle(&file); fail("Cannot seek ROM"); return PXA_EVENT_HANDLED; }
         }
-        if (e.token == T_ROM || e.token == T_ROM + 101) {
+        if (rom_event == T_ROM || rom_event == T_ROM + 101) {
             if (rom_size < 0x150 || rom_size > GB_ROM_LIMIT) { close_handle(&file); fail("ROM size invalid (max 8 MiB)"); return PXA_EVENT_HANDLED; }
             rom_paged=0;rom_stream_crc=0;
             void *reserve=malloc(512u*1024u);
@@ -1332,10 +1353,10 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             if (!rom_data) { close_handle(&file); fail("Not enough memory for ROM"); }
             return PXA_EVENT_HANDLED;
         }
-        if (e.token == T_SAVE_READ) {
+        if (rom_event == T_SAVE_READ) {
             pxa_fs_open_result_t r={0};
             save_used = 0;
-            if (pxa_fs_parse_open(&e, T_SAVE_READ, &r) && !r.status) {
+            if (pxa_fs_parse_open(&e, e.token, &r) && !r.status) {
                 size_t n = gb_core_save_size();
                 uint8_t *p = n ? realloc(save_data, n) : NULL;
                 if (!p) {pxa_close_handle(r.handle);reading_save=0;fail("Cannot allocate saved progress buffer");}

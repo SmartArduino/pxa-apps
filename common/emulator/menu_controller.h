@@ -56,7 +56,7 @@ static __attribute__((noinline,cold)) void menu_controller_action(uint32_t press
                 switch_library_source(next);
 #else
                 if(source!=next) {
-                    source=next;names=rom_names[source];count=source_count[source];selected=page=0;
+                    source=next;names=rom_names[source].items;count=rom_names[source].count;selected=page=0;
                 }
 #endif
                 if(has_tabs)menu_focus=MENU_FOCUS_SOURCE;
@@ -152,12 +152,9 @@ static __attribute__((noinline,cold)) void menu_controller_action(uint32_t press
         else if(slot_selected>=slot_top+rows)slots_scroll(slot_selected-rows+1);
 
     }
+    else if (mode == LOADING && (pressed & PXA_CONTROLLER_B)) return_to_library();
     else if(mode==ERROR_SCREEN && (pressed&(PXA_CONTROLLER_A|PXA_CONTROLLER_B|PXA_CONTROLLER_X|PXA_CONTROLLER_START))) {
-#ifdef EMU_MENU_CHROME
         return_to_library();
-#else
-        open_library();
-#endif
     }
     redraw=1;
 }

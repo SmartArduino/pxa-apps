@@ -545,8 +545,8 @@ static void test_menu_layout_and_sources(void) {
     assert(!memcmp(icon_bytes + 28, PXA_CANVAS_ICON_PLAY, 3));
 
     source = 0;
-    source_count[0] = count = 40;
-    source_count[1] = 20;
+    rom_names[0].count = count = 40;
+    rom_names[1].count = 20;
     selected = 16;
     page = 14;
     switch_library_source(1);
@@ -556,7 +556,7 @@ static void test_menu_layout_and_sources(void) {
     assert(source == 0 && count == 40 && selected == 16 && page == 14);
     switch_library_source(1);
     assert(source == 1 && count == 20 && selected == 7 && page == 4);
-    source_count[0] = source_count[1] = count = selected = page = 0;
+    rom_names[0].count = rom_names[1].count = count = selected = page = 0;
     source_page[0] = source_page[1] = source_selection[0] = source_selection[1] = 0;
     menu_zoom_q16 = saved_zoom;
     menu_area = saved_area;
@@ -566,7 +566,7 @@ static void test_library_return(void) {
     library_ready = true;
     mode = PAUSED;
     source = 1;
-    count = source_count[1] = 100;
+    count = rom_names[1].count = 100;
     page = 59;
     selected = 61;
     media = 81;
@@ -613,7 +613,7 @@ static void test_library_return(void) {
 
     library_ready = false;
     media = 0;
-    count = source_count[1] = 0;
+    count = rom_names[1].count = 0;
     puts("PASS: returning preserves the library viewport and waits for a successful save");
 }
 

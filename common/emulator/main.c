@@ -97,9 +97,10 @@ static bool snapshot_restored;
 static unsigned rom_loaded, background, redraw = 1;
 static unsigned display_divisor = 1;
 static unsigned display_game_pending;
-static char **rom_names[ROM_LIBRARY_SOURCES], **names;
-static unsigned name_capacity[ROM_LIBRARY_SOURCES], scan_errors;
-static unsigned source_count[ROM_LIBRARY_SOURCES], preferred_source;
+static emu_rom_names_t rom_names[ROM_LIBRARY_SOURCES];
+static char **names;
+static unsigned scan_errors;
+static unsigned preferred_source;
 static unsigned source_page[ROM_LIBRARY_SOURCES], source_selection[ROM_LIBRARY_SOURCES];
 static char message[112];
 static char save_path[40], save_tmp[48];
@@ -323,8 +324,8 @@ static void switch_library_source(unsigned next) {
     source_page[source] = page;
     source_selection[source] = selected;
     source = next;
-    names = rom_names[source];
-    count = source_count[source];
+    names = rom_names[source].items;
+    count = rom_names[source].count;
     selected = source_selection[source];
     const unsigned rows = library_rows();
     const unsigned max_top = count > rows ? count - rows : 0;
@@ -671,20 +672,20 @@ static int has_game_extension(const char *name, size_t size) {
 
 static void library_scan_complete(void) {
     source = library_default_source();
-    count = source_count[source];
-    names = rom_names[source];
+    count = rom_names[source].count;
+    names = rom_names[source].items;
     scan_pending = 0;
     library_ready = true;
     page = selected = 0;
     menu_focus = count ? MENU_FOCUS_LIST : MENU_FOCUS_FOLDER;
     redraw = 1;
-    emu_port_log("EMU LIBRARY flash=%u sd=%u folder=%u", source_count[0], source_count[1],
-                 source_count[ROM_LIBRARY_FOLDER]);
+    emu_port_log("EMU LIBRARY flash=%u sd=%u folder=%u", rom_names[0].count, rom_names[1].count,
+                 rom_names[ROM_LIBRARY_FOLDER].count);
 }
 
 static void library_scan_source(unsigned which) {
     source = which;
-    names = rom_names[source];
+    names = rom_names[source].items;
     count = scan_errors = 0;
     /* The private folder holds the roms/ directory, the SD card holds the
      * media root the Host selected for this app. */
@@ -692,7 +693,7 @@ static void library_scan_source(unsigned which) {
                    : pxa_fs_request_open(T_DIR, "roms", 4,
                                          PXA_FS_OPEN_READ | PXA_FS_OPEN_DIRECTORY);
     if (r) {
-        source_count[source] = 0;
+        rom_names[source].count = 0;
         if (!source) {
             library_scan_source(1);
         } else if (!library_queue_folder()) {
@@ -704,8 +705,7 @@ static void library_scan_source(unsigned which) {
 static void library_scanned(void) {
     if (directory == media || directory == library_folder.root) directory = 0;
     else close_handle(&directory);
-    emu_rom_names_sort(names, count);
-    source_count[source] = count;
+    emu_rom_names_sort(&rom_names[source]);
     if (source == ROM_LIBRARY_PRIVATE) { library_scan_source(ROM_LIBRARY_MEDIA); return; }
     if (source == ROM_LIBRARY_MEDIA && library_queue_folder()) return;
     library_scan_complete();
@@ -718,7 +718,7 @@ static void open_library(void) {
     else close_handle(&directory);
     close_handle(&media);
     for (unsigned i = 0; i < ROM_LIBRARY_SOURCES; ++i) {
-        emu_rom_names_clear(&rom_names[i], &source_count[i], &name_capacity[i]);
+        emu_rom_names_clear(&rom_names[i]);
         source_page[i] = source_selection[i] = 0;
     }
     preferred_source = source;
@@ -1838,15 +1838,15 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             else {
                 scan_errors=0;
                 if (r.kind==PXA_FS_KIND_REGULAR && (has_game_extension((const char *)r.name,r.name_size))) {
-                    if (!emu_rom_names_append(&rom_names[source],&count,&name_capacity[source],r.name,r.name_size)) {
+                    if (!emu_rom_names_append(&rom_names[source], r.name, r.name_size)) {
                         scan_pending=0;
                         if (directory == media || directory == library_folder.root) directory = 0;
                         else close_handle(&directory);
                         fail("ROM list allocation failed");
                         return PXA_EVENT_HANDLED;
                     }
-                    names=rom_names[source];
-                    source_count[source]=count;
+                    names=rom_names[source].items;
+                    count = rom_names[source].count;
                 }
                 library_read_entry();
             }

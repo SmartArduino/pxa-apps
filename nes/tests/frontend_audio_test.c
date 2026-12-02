@@ -2,7 +2,7 @@
 #include "../main.c"
 #include <assert.h>
 #define EMU_LIBRARY_TEST_NO_MEDIA_TIMEOUT /* NES only displays the optional reply. */
-#include "../../common/emulator/tests/library_contract.h"
+
 static unsigned calls[20][8],closed,io_calls;
 static uint32_t rejected_route;
 static int io_result=PXA_STATUS_WOULD_BLOCK;
@@ -29,6 +29,9 @@ static void reset(void) {
     memset(calls,0,sizeof(calls));closed=io_calls=rejected_route=0;
     io_result=PXA_STATUS_WOULD_BLOCK;audio_dropped=0;nes_audio_fifo_clear(&audio_fifo);
 }
+#define EMU_TEST_LEGACY_RETURN 1
+#include "../../common/emulator/tests/library_contract.h"
+#undef EMU_TEST_LEGACY_RETURN
 static void send_event(unsigned service,unsigned op,uint64_t token,const uint8_t *p,unsigned n) {
     uint8_t packet[160];uint32_t bytes;
     assert(pxa_build_message(packet,sizeof(packet),service,op,token,p,n,&bytes));
@@ -147,6 +150,7 @@ static void test_controller_menus(void) {
     press(PXA_CONTROLLER_B);assert(mode==PAUSED);
     test_library_contract("nes");
     test_folder_contract();
+    test_legacy_library_return();
     test_menu_contract();
     puts("PASS: controller library/footer/empty/snapshot focus, confirm/back and menu-only repeat");
 }

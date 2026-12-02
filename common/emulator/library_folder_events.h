@@ -7,15 +7,14 @@ static void library_read_entry(void) {
 }
 
 static void library_clear_folder(void) {
-    emu_rom_names_clear(&rom_names[ROM_LIBRARY_FOLDER], &source_count[ROM_LIBRARY_FOLDER],
-                        &name_capacity[ROM_LIBRARY_FOLDER]);
+    emu_rom_names_clear(&rom_names[ROM_LIBRARY_FOLDER]);
 }
 
 static void library_scan_folder(void) {
     library_folder_fresh = false;
     library_clear_folder();
     source = ROM_LIBRARY_FOLDER;
-    names = rom_names[source];
+    names = rom_names[source].items;
     count = scan_errors = 0;
     scan_pending = 1;
     directory = library_folder.root;
@@ -35,16 +34,15 @@ static bool library_queue_folder(void) {
     return false;
 }
 
-static unsigned library_default_source(void) {
-    if (preferred_source == ROM_LIBRARY_FOLDER ? library_folder.root != 0 : source_count[preferred_source] != 0)
-        return preferred_source;
-    for (unsigned i = ROM_LIBRARY_PRIVATE; i < ROM_LIBRARY_FOLDER; ++i)
-        if (source_count[i]) return i;
-    return library_folder.root ? ROM_LIBRARY_FOLDER : ROM_LIBRARY_MEDIA;
+static bool library_source_visible(unsigned index) {
+    return index == ROM_LIBRARY_FOLDER ? library_folder.root != 0 : rom_names[index].count != 0;
 }
 
-static bool library_source_visible(unsigned index) {
-    return index == ROM_LIBRARY_FOLDER ? library_folder.root != 0 : source_count[index] != 0;
+static unsigned library_default_source(void) {
+    if (library_source_visible(preferred_source)) return preferred_source;
+    for (unsigned i = 0; i < ROM_LIBRARY_SOURCES; ++i)
+        if (library_source_visible(i)) return i;
+    return ROM_LIBRARY_MEDIA;
 }
 
 static unsigned library_visible_sources(void) {

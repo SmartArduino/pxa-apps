@@ -59,11 +59,14 @@ static unsigned input_scale=1;
 static uint32_t input_density_q16=65536;
 static unsigned reading_save, writing_save, save_pending, save_replace_pending, scan_pending;
 static unsigned save_failed;
+static bool library_ready, library_return_pending, snapshot_restored;
+static uint32_t rom_load_generation;
 static unsigned rom_loaded, background, redraw=1, pending_index=255;
 static unsigned display_divisor=4;
-static char **rom_names[ROM_LIBRARY_SOURCES], **names;
-static unsigned name_capacity[ROM_LIBRARY_SOURCES], scan_errors;
-static unsigned source_count[ROM_LIBRARY_SOURCES],preferred_source;
+static emu_rom_names_t rom_names[ROM_LIBRARY_SOURCES];
+static char **names;
+static unsigned scan_errors;
+static unsigned preferred_source;
 static char message[112];
 static unsigned import_pending;
 static char import_message[112];
@@ -361,19 +364,20 @@ static __attribute__((noinline)) void paint(unsigned i,int game) {
 }
 static void library_scan_complete(void) {
     source = library_default_source();
-    count = source_count[source];
-    names = rom_names[source];
+    count = rom_names[source].count;
+    names = rom_names[source].items;
     scan_pending = 0;
+    library_ready = true;
     page = selected = 0;
     menu_focus = count ? MENU_FOCUS_LIST : MENU_FOCUS_FOLDER;
     redraw = 1;
-    nes_port_log("NES LIBRARY flash=%u sd=%u folder=%u", source_count[0], source_count[1],
-                 source_count[ROM_LIBRARY_FOLDER]);
+    nes_port_log("NES LIBRARY flash=%u sd=%u folder=%u", rom_names[0].count, rom_names[1].count,
+                 rom_names[ROM_LIBRARY_FOLDER].count);
 }
 
 static void library_scan_source(unsigned which) {
     source = which;
-    names = rom_names[source];
+    names = rom_names[source].items;
     count = scan_errors = 0;
     int status = source == ROM_LIBRARY_MEDIA
         ? pxa_fs_request_app_media(T_ROOT)
@@ -384,8 +388,7 @@ static void library_scan_source(unsigned which) {
 static void library_scanned(void) {
     if (directory == media || directory == library_folder.root) directory = 0;
     else close_handle(&directory);
-    emu_rom_names_sort(names, count);
-    source_count[source] = count;
+    emu_rom_names_sort(&rom_names[source]);
     if (source == ROM_LIBRARY_PRIVATE) { library_scan_source(ROM_LIBRARY_MEDIA); return; }
     if (source == ROM_LIBRARY_MEDIA && library_queue_folder()) return;
     library_scan_complete();
@@ -396,7 +399,8 @@ static void open_library(void) {
     if (directory == media || directory == library_folder.root) directory = 0;
     else close_handle(&directory);
     close_handle(&media);
-    for (unsigned i = 0; i < ROM_LIBRARY_SOURCES; ++i)emu_rom_names_clear(&rom_names[i],&source_count[i],&name_capacity[i]);
+    for (unsigned i = 0; i < ROM_LIBRARY_SOURCES; ++i)emu_rom_names_clear(&rom_names[i]);
+    library_ready = false;
     preferred_source = source;count=page=selected=0;menu_focus=0;scan_pending=1;mode=MENU;redraw=1;
     library_scan_source(0);
 }
@@ -405,8 +409,9 @@ static void open_library(void) {
 
 static void start_save(void) {
     if(!rom_loaded || save_pending || writing_save || save_replace_pending)return;
+    snapshot_restored = false;
     size_t size;uint8_t *ram=nes_core_sram(&size);if(!ram || !size)return;
-    uint32_t crc=nes_port_crc32(0,ram,size);if(save_baseline_valid && crc==saved_crc)return;
+    uint32_t crc=nes_port_crc32(0,ram,size);if (save_baseline_valid && crc == saved_crc) { save_failed = 0; return; }
     uint8_t *copy=realloc(save_data,size);if(!copy){save_failed=1;redraw=1;nes_port_log("NES SRAM snapshot allocation failed");return;}
     save_data=copy;memcpy(save_data,ram,size);save_size=size;save_used=0;pending_save_crc=crc;
     save_failed=0;save_pending=1;
@@ -415,6 +420,12 @@ static void start_save(void) {
 }
 /* Take the initial baseline without allocating or touching storage. Keep it
  * across snapshot restores so restored battery progress is saved normally. */
+#define legacy_core_close nes_core_close
+#define legacy_audio_clear() nes_audio_fifo_clear(&audio_fifo)
+#include "../common/emulator/legacy_library_return.h"
+#undef legacy_audio_clear
+#undef legacy_core_close
+
 static void remember_save_baseline(void) {
     size_t size;
     uint8_t *ram=nes_core_sram(&size);
@@ -441,15 +452,20 @@ static void finish_rom(void) {
     if(!error && nes_core_rom_cache()->error)error="Cartridge paging read failed";if(error){fail(error);return;}
     snprintf(save_path,sizeof(save_path),"nes-%08x.sav",nes_core_checksum());
     snprintf(save_tmp,sizeof(save_tmp),"%s.tmp",save_path);
-    saved_crc=0;save_baseline_valid=0;reading_save=1;
-    int r=pxa_fs_request_open(T_SAVE_READ,save_path,strlen(save_path),PXA_FS_OPEN_READ);
+    saved_crc = save_baseline_valid = 0;
+    size_t battery_size;
+    nes_core_sram(&battery_size);
+    if (!battery_size) { game_ready(); return; }
+    reading_save = 1;
+    int r=pxa_fs_request_open(rom_load_token(T_SAVE_READ),save_path,strlen(save_path),PXA_FS_OPEN_READ);
     if(r)game_ready();
 }
 static void select_rom(unsigned n) {
-    if(n>=count || save_pending || writing_save || save_replace_pending)return;
-    nes_core_close();close_handle(&rom_file.handle);rom_loaded=0;free(rom_data);rom_data=NULL;rom_size=rom_used=0;
+    if (mode != MENU || n >= count || save_pending || writing_save || save_replace_pending) return;
+    rom_size = rom_used = 0;
     selected=n;mode=LOADING;redraw=1;release_input();nes_schedule_reset(&schedule);
-    int r=emu_rom_open(T_ROM, source == ROM_LIBRARY_FOLDER ? library_folder.root : media, source, names[n]);
+    if (!++rom_load_generation) ++rom_load_generation;
+    int r=emu_rom_open(rom_load_token(T_ROM), source == ROM_LIBRARY_FOLDER ? library_folder.root : media, source, names[n]);
     if(r)fail("ROM open request failed");
 }
 static void audio_failure(const char *stage,int status) {
@@ -542,6 +558,7 @@ static __attribute__((noinline)) void io_tick(void) {
             close_handle(&save_file);writing_save=0;
             uint8_t packet[200];uint32_t size;
             if(pxa_fs_build_replace(packet,sizeof(packet),T_SAVE_REPLACE,save_tmp,strlen(save_tmp),save_path,strlen(save_path),&size) && !pxa_control_packet(packet,size))save_replace_pending=1;
+            else { save_failed=1; redraw=1; nes_port_log("NES SRAM replace rejected"); }
         }
     }
 }
@@ -555,7 +572,9 @@ static void enqueue_audio(const int16_t *pcm, unsigned samples) {
     drain_audio();
 }
 static __attribute__((noinline)) void tick(uint64_t now) {
-    io_tick();exit_tick();if(background)return;
+    io_tick();
+    if (library_return_pending) library_return_tick();
+    exit_tick();if(background)return;
     if(mode!=PLAYING){menu_controller_repeat(now);if(redraw){if(system_menu_supported)paint_system_menu();else {int i=acquire();if(i>=0)paint(i,0);}}return;}
     /* Tick events can wait behind other events. Account actual elapsed time. */
     now=micros();
@@ -632,9 +651,9 @@ static void pause_game(void) {
     if(audio)pxa_audio_flush(++save_cookie+1000,audio);
 }
 static void pause_action(unsigned choice) {
-    if(choice==0){if(!menu_dismiss())return;mode=PLAYING;nes_schedule_reset(&schedule);}
-    else if(choice==1)open_library();
-    else if(choice==2)slots_open();
+    if(choice==0){if(!menu_dismiss())return;library_return_pending=false;mode=PLAYING;nes_schedule_reset(&schedule);}
+    else if(choice==1)return_to_library();
+    else if(choice==2){library_return_pending=false;slots_open();}
     else if(choice==3)request_audio();
     else if(choice==4){nes_controls_cycle(&controls);release_input();redraw=1;}
     else if(choice==5){display_divisor=display_divisor%4+1;redraw=1;}
@@ -643,6 +662,7 @@ static void pause_action(unsigned choice) {
 #include "slots.h"
 static void request_exit(void) {
     if(slot_phase)return;
+    library_return_pending = false;
     exit_requested=1;release_input();start_save();
     if(mode==PLAYING)pause_game();
     redraw=1;
@@ -697,7 +717,7 @@ static void pointer(const pxa_ui_pointer_data_t *p) {
         if(p->phase!=PXA_POINTER_DOWN)return;
     }
     if(p->phase!=PXA_POINTER_DOWN)return;
-    if(mode==ERROR_SCREEN){open_library();return;}
+    if(mode==ERROR_SCREEN){return_to_library();return;}
     if(mode==PAUSED)return;
     if(mode==STATES) {
         if(!slot_phase && y>=(int)height-39 && y<(int)height-16) {
@@ -711,7 +731,7 @@ static void pointer(const pxa_ui_pointer_data_t *p) {
         unsigned tab=(menu_width()-48-4*(tabs-1))/tabs,slot=(x-24)/(tab+4);
         unsigned chosen = library_source_at(slot);
         if (chosen == ROM_LIBRARY_SOURCES || (x - 24) % (tab + 4) >= tab) return;
-        menu_focus=0;source=chosen;count=source_count[source];names=rom_names[source];page=selected=0;redraw=1;return;
+        menu_focus=0;source=chosen;count=rom_names[source].count;names=rom_names[source].items;page=selected=0;redraw=1;return;
     }
     if(y>=(int)height-39 && y<(int)height-16 && x>=24 && x<(int)menu_width()-24) {
         const int action_width = ((int)menu_width() - 132) / 2;
@@ -842,7 +862,7 @@ int32_t pxa_app_on_event(const uint8_t *data,uint32_t size) {
         if(slot_phase)return PXA_EVENT_HANDLED;
         if(mode==PLAYING)pause_game();else if(mode==PAUSED)pause_action(0);else if(mode==STATES){mode=PAUSED;redraw=1;}
         else if(mode==MENU){if(audio_preferences.saving || save_pending || writing_save || save_replace_pending)request_exit();else return 0;}
-        else open_library();return PXA_EVENT_HANDLED;
+        else return_to_library();return PXA_EVENT_HANDLED;
     }
     if(e.token==T_SURFACE && e.service==PXA_SURFACE_SERVICE) {
         pxa_surface_create_result_t r;if(!pxa_surface_parse_create(&e,T_SURFACE,&r) || r.status)return PXA_STATUS_INTERNAL;
@@ -898,38 +918,50 @@ int32_t pxa_app_on_event(const uint8_t *data,uint32_t size) {
             else {
                 scan_errors=0;
                 if (r.kind==PXA_FS_KIND_REGULAR && (r.name_size>4 && r.name[r.name_size-4]=='.' && tolower(r.name[r.name_size-3])=='n' && tolower(r.name[r.name_size-2])=='e' && tolower(r.name[r.name_size-1])=='s')) {
-                    if (!emu_rom_names_append(&rom_names[source],&count,&name_capacity[source],r.name,r.name_size)) {
+                    if (!emu_rom_names_append(&rom_names[source], r.name, r.name_size)) {
                         scan_pending=0;
                         if (directory == media || directory == library_folder.root) directory = 0;
                         else close_handle(&directory);
                         fail("ROM list allocation failed");
                         return PXA_EVENT_HANDLED;
                     }
-                    names=rom_names[source];
-                    source_count[source]=count;
+                    names=rom_names[source].items;
+                    count = rom_names[source].count;
                 }
                 library_read_entry();
             }
             return PXA_EVENT_HANDLED;
         }
-        if(e.token==T_ROM) {
+        const unsigned rom_event = rom_load_reply(&e);
+        if (rom_event && (mode != LOADING || e.token != rom_load_token(rom_event))) {
+            discard_rom_reply(&e, rom_event);
+            return PXA_EVENT_HANDLED;
+        }
+        if(rom_event==T_ROM) {
             if(e.opcode==PXA_FS_OPEN_AT) {
-                pxa_fs_at_result_t r;if(!pxa_fs_parse_open_at(&e,T_ROM,&r) || r.status){fail("Cannot open cartridge file");return PXA_EVENT_HANDLED;}
+                pxa_fs_at_result_t r;if(!pxa_fs_parse_open_at(&e, e.token, &r) || r.status){fail("Cannot open cartridge file");return PXA_EVENT_HANDLED;}
                 file=r.handle;rom_size=r.size;
             }else {
-                pxa_fs_open_result_t r;if(!pxa_fs_parse_open(&e,T_ROM,&r) || r.status){fail("Cannot open flash ROM");return PXA_EVENT_HANDLED;}
-                file=r.handle;uint8_t packet[80];uint32_t n;
-                if(pxa_fs_build_seek(packet,sizeof(packet),T_ROM+100,file,0,PXA_FS_SEEK_END,&n))pxa_control_packet(packet,n);
+                pxa_fs_open_result_t r;if(!pxa_fs_parse_open(&e, e.token, &r) || r.status){fail("Cannot open flash ROM");return PXA_EVENT_HANDLED;}
+                file = r.handle;
+                if (pxa_fs_request_seek(rom_load_token(T_ROM + 100), file, 0, PXA_FS_SEEK_END)) {
+                    close_handle(&file);
+                    fail("Cannot determine ROM size");
+                }
                 return PXA_EVENT_HANDLED;
             }
         }
-        if(e.token==T_ROM+100) {
-            pxa_fs_seek_result_t r;if(!pxa_fs_parse_seek(&e,T_ROM+100,&r) || r.status){close_handle(&file);fail("Cannot determine ROM size");return PXA_EVENT_HANDLED;}
-            rom_size=r.position;pxa_fs_request_seek(T_ROM+101,file,0,PXA_FS_SEEK_START);
+        if(rom_event==T_ROM+100) {
+            pxa_fs_seek_result_t r;if(!pxa_fs_parse_seek(&e, e.token, &r) || r.status){close_handle(&file);fail("Cannot determine ROM size");return PXA_EVENT_HANDLED;}
+            rom_size = r.position;
+            if (pxa_fs_request_seek(rom_load_token(T_ROM + 101), file, 0, PXA_FS_SEEK_START)) {
+                close_handle(&file);
+                fail("Cannot seek ROM");
+            }
             return PXA_EVENT_HANDLED;
         }
-        if(e.token==T_ROM+101) {pxa_fs_seek_result_t r;if(!pxa_fs_parse_seek(&e,T_ROM+101,&r) || r.status){close_handle(&file);fail("Cannot seek ROM");return PXA_EVENT_HANDLED;}}
-        if(e.token==T_ROM || e.token==T_ROM+101) {
+        if(rom_event==T_ROM+101) {pxa_fs_seek_result_t r;if(!pxa_fs_parse_seek(&e, e.token, &r) || r.status){close_handle(&file);fail("Cannot seek ROM");return PXA_EVENT_HANDLED;}}
+        if(rom_event==T_ROM || rom_event==T_ROM+101) {
             if(rom_size<16 || rom_size>NES_ROM_LIMIT){close_handle(&file);fail("ROM size invalid (max 6 MiB)");return PXA_EVENT_HANDLED;}
             rom_paged=rom_size>1024u*1024u;rom_stream_crc=0;rom_crc_start=16;
             rom_data=malloc(rom_paged?4096:rom_size);
@@ -937,9 +969,9 @@ int32_t pxa_app_on_event(const uint8_t *data,uint32_t size) {
             if(!rom_data){close_handle(&file);fail("Not enough memory for ROM");}
             return PXA_EVENT_HANDLED;
         }
-        if(e.token==T_SAVE_READ) {
+        if(rom_event==T_SAVE_READ) {
             pxa_fs_open_result_t r;save_used=0;
-            if(pxa_fs_parse_open(&e,T_SAVE_READ,&r) && !r.status) {
+            if(pxa_fs_parse_open(&e, e.token, &r) && !r.status) {
                 size_t n;nes_core_sram(&n);
                 uint8_t *p=n?realloc(save_data,n):NULL;
                 if(!p){pxa_close_handle(r.handle);game_ready();}

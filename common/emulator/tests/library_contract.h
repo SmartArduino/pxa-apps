@@ -12,7 +12,7 @@ static void library_test_entry(const char *name) {
     assert(pxa_app_on_event(packet,size)==PXA_EVENT_HANDLED);
 }
 static void test_library_contract(const char *extension) {
-    mode=MENU;source=1;names=rom_names[1];count=0;scan_pending=1;
+    mode=MENU;source=1;names=rom_names[1].items;count=0;scan_pending=1;
     directory=media=UINT64_C(0x100000001);
     char first[32],last[32],chinese[769];
     snprintf(first,sizeof(first),"before.%s",extension);
@@ -34,10 +34,10 @@ static void test_library_contract(const char *extension) {
     library_test_entry("../invalid.sfc");
     assert(scan_pending && count==203); // Malformed row cannot end scanning.
     library_test_entry(last);assert(count==204);
-    emu_rom_names_sort(names,count);
+    emu_rom_names_sort(&rom_names[source]);
     for(unsigned i=1;i<count;++i)assert(strcmp(names[i-1],names[i])<=0);
-    emu_rom_names_clear(&rom_names[1],&count,&name_capacity[1]);
-    names=NULL;source_count[1]=0;directory=media=0;scan_pending=0;
+    emu_rom_names_clear(&rom_names[1]);
+    names=NULL;count=0;directory=media=0;scan_pending=0;
 }
 
 #ifndef EMU_LIBRARY_TEST_NO_MEDIA_TIMEOUT
@@ -123,3 +123,50 @@ static void test_folder_contract(void) {
     library_folder = (pxa_directory_grant_t){0};
     source = preferred_source = ROM_LIBRARY_MEDIA;
 }
+
+/* GB and NES retain the list through the normal pause/save and Back paths. */
+#if defined(EMU_TEST_LEGACY_RETURN)
+static void test_legacy_library_return(void) {
+    mode = PAUSED;
+    library_ready = true;
+    rom_loaded = save_pending = 1;
+    source = ROM_LIBRARY_MEDIA;
+    count = 10;
+    selected = 8;
+    page = 5;
+    file = reading_save = writing_save = save_replace_pending = save_failed = 0;
+    rom_data = malloc(512);
+    save_data = malloc(256);
+    assert(rom_data && save_data);
+    rom_file.handle = UINT64_C(0x100000078);
+    const unsigned before = closed;
+
+    return_to_library();
+    assert(library_return_pending && mode == PAUSED && rom_data && save_data && closed == before);
+    save_pending = 0;
+    memset(calls, 0, sizeof(calls));
+    library_return_tick();
+    assert(!library_return_pending && mode == MENU && library_ready && !rom_loaded);
+    assert(!rom_file.handle && !rom_data && !save_data && closed == before + 1);
+    assert(count == 10 && selected == 8 && page == 5 && !scan_pending);
+    assert(calls[PXA_FS_SERVICE][PXA_FS_OPEN] == 0 &&
+           calls[PXA_FS_SERVICE][PXA_FS_READ_DIRECTORY] == 0);
+
+    mode = LOADING;
+    rom_load_generation = 7;
+    const uint64_t old = rom_load_token(T_ROM);
+    return_to_library();
+    assert(mode == MENU && library_ready);
+    mode = LOADING;
+    ++rom_load_generation;
+    uint8_t reply[32] = {0};
+    pxa_store_u64(reply + 4, UINT64_C(0x100000079));
+    reply[12] = PXA_FS_KIND_REGULAR;
+    pxa_store_u64(reply + 24, 8192);
+    folder_test_event(PXA_FS_SERVICE, PXA_FS_OPEN_AT, old, reply, sizeof(reply));
+    assert(mode == LOADING && !file && closed == before + 2);
+    return_to_library();
+    assert(mode == MENU && library_ready);
+    library_ready = false;
+}
+#endif

@@ -32,11 +32,11 @@ static void test_frame_input(void) {
 static void test_menu_contract(void) {
     test_frame_input();
     menu_test_reset();
-    mode=MENU;background=0;scan_pending=0;source=0;source_count[0]=9;source_count[1]=2;
-    count=9;names=rom_names[0];selected=page=0;menu_focus=MENU_FOCUS_LIST;
+    mode=MENU;background=0;scan_pending=0;source=0;rom_names[0].count=9;rom_names[1].count=2;
+    count=9;names=rom_names[0].items;selected=page=0;menu_focus=MENU_FOCUS_LIST;
     menu_test_press(1,PXA_CONTROLLER_UP);assert(menu_focus==MENU_FOCUS_SOURCE);
     menu_test_press(1,PXA_CONTROLLER_RIGHT);
-    assert(source==1 && count==2 && names==rom_names[1] && menu_focus==MENU_FOCUS_SOURCE);
+    assert(source==1 && count==2 && names==rom_names[1].items && menu_focus==MENU_FOCUS_SOURCE);
     menu_test_press(1,PXA_CONTROLLER_A);assert(mode==MENU && menu_focus==MENU_FOCUS_LIST);
     menu_test_press(1,PXA_CONTROLLER_DOWN);assert(selected==1 && menu_focus==MENU_FOCUS_LIST);
     menu_test_press(1,PXA_CONTROLLER_DOWN);assert(menu_focus==MENU_FOCUS_REFRESH);
@@ -62,9 +62,9 @@ static void test_menu_contract(void) {
     menu_test_controller(0,0,0);assert(!menu_repeat_at);
     menu_controller_repeat(due+900000);assert(selected==7);
     // No hidden source can trap focus. An empty library can still refresh/exit.
-    source_count[0]=0;source_count[1]=2;source=1;count=2;selected=0;menu_focus=MENU_FOCUS_SOURCE;
+    rom_names[0].count=0;rom_names[1].count=2;source=1;count=2;selected=0;menu_focus=MENU_FOCUS_SOURCE;
     menu_test_press(1,PXA_CONTROLLER_LEFT);assert(source==1 && count==2);
-    source_count[0]=source_count[1]=count=0;selected=page=menu_focus=0;
+    rom_names[0].count=rom_names[1].count=count=0;selected=page=menu_focus=0;
     menu_test_press(1,PXA_CONTROLLER_RIGHT);assert(menu_focus==MENU_FOCUS_IMPORT);
     menu_test_press(1,PXA_CONTROLLER_RIGHT);assert(menu_focus==MENU_FOCUS_FOLDER);
     menu_test_press(1,PXA_CONTROLLER_RIGHT);assert(menu_focus==MENU_FOCUS_EXIT);
