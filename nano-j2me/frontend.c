@@ -9,19 +9,19 @@
 #include "pxa_ui.h"
 #include "pxa_canvas.h"
 #include "../common/emulator/menu_icons.h"
+#include "../common/emulator/packed_names.h"
 #include "../common/emulator/rgb565_scale.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
-#define LIBRARY_CAP 128
+#define JAR_NAME_BYTES 255u
 #define JAR_LIMIT (2u*1024u*1024u)
 #define JAR_READ_BYTES (32u*1024u)
 enum { GAME,LIBRARY,PAUSED,SETTINGS,RESOLUTION,MAPPING,BINDING,MEMORY,FPS_LIMIT };
 enum { ACTION_NONE, ACTION_SCAN, ACTION_IMPORT, ACTION_PICK_FOLDER,
        ACTION_SCAN_FOLDER, ACTION_SHOW_MEDIA, ACTION_SWITCH_SOURCE };
-typedef struct {char name[256];uint32_t size;} library_entry;
 typedef struct {
     int active,role,item,button,mode,start_y,last_y,dragged,x,y;
     unsigned id,action;
@@ -33,18 +33,18 @@ static struct {
     nano_settings defaults,settings;
     nano_controls controls;
     nano_input input;
-    library_entry library[LIBRARY_CAP];
+    emu_rom_names_t library;
     touch touches[8];
     uint32_t pad_buttons[2],blocked[2];
     uint8_t pad_connected[2],physical[256];
-    unsigned control_style,count,selected,generation,buffer_generation[2],frames,game_version,buffer_game_version[2];
+    unsigned control_style,selected,generation,buffer_generation[2],frames,game_version,buffer_game_version[2];
     uint16_t source_x[1024],source_y[1024];
     unsigned mode,focus,top,action,binding,repeat,repeat_pad,settings_revision,pending_mode;
     int dirty,layout_dirty,settings_dirty,running,exiting,launch,restart;
     int memory_warning,capture,controller_hidden,pointer_owner,game_w,game_h,game_heap,game_fps,rendering,building,busy;
     uint64_t media,hash,repeat_at,stats_at;
     pxa_directory_grant_t directory;
-    bool folder_selected;
+    bool folder_selected, restoring_library, loading_library;
     uint64_t raster;
     unsigned native_frames;
     uint16_t *game_pixels;
@@ -64,7 +64,7 @@ static void menu_pad(uint32_t pressed);
 static void refresh_layout(void);
 static void release_touches(void);
 static unsigned list_count(void) {
-    switch(f.mode){case LIBRARY:return f.count;case PAUSED:return 5;case SETTINGS:return 8;
+    switch(f.mode){case LIBRARY:return f.library.count;case PAUSED:return 5;case SETTINGS:return 8;
         case RESOLUTION:return nano_resolution_count+2;case MAPPING:return NANO_PAD_BUTTONS;
         case FPS_LIMIT:return 2;case MEMORY:return nano_heap_count;case BINDING:return NJ_KEY_COUNT+1;default:return 0;}
 }
@@ -124,48 +124,72 @@ int port_game_canvas_size(int dw,int dh,int *w,int *h) {return nano_canvas_size(
 void port_game_video_environment(const port_video_environment_t *video) {
     f.video=*video;invalidate();
 }
-static int jar_name(const char *name) {
-    size_t n=strlen(name);return n>4 && name[n-4]=='.' && (name[n-3]=='j'||name[n-3]=='J') &&
-        (name[n-2]=='a'||name[n-2]=='A') && (name[n-1]=='r'||name[n-1]=='R');
+static bool jar_name(const uint8_t *name, size_t bytes) {
+    if (bytes <= 4) return false;
+    const uint8_t *suffix = name + bytes - 4;
+    return suffix[0] == '.' && (suffix[1] | 32) == 'j' &&
+           (suffix[2] | 32) == 'a' && (suffix[3] | 32) == 'r';
 }
-static int compare_entries(const void *a,const void *b) {return strcmp(((const library_entry*)a)->name,((const library_entry*)b)->name);}
+
 static void scan(void) {
-    f.busy=1;
+    f.busy = 1;
     if (f.media) pxa_close_handle(f.media);
     f.media = 0;
-    f.count = 0;
-    uint8_t p[28] = {PXA_FS_ROOT_APP_MEDIA};
+    emu_rom_names_clear(&f.library);
+
+    uint8_t request[28] = {PXA_FS_ROOT_APP_MEDIA};
     uint64_t handle = f.directory.root;
-    const pxa_event_t *event;
     if (!f.folder_selected) {
         pxa_fs_root_result_t root;
-        event = port_rpc(PXA_FS_SERVICE, PXA_FS_OPEN_ROOT, p, sizeof(p));
-        if (!event || !pxa_fs_parse_root(event, event->token, &root) || root.status) {
+        const pxa_event_t *event = port_rpc(PXA_FS_SERVICE, PXA_FS_OPEN_ROOT, request, sizeof(request));
+        if (event && pxa_fs_parse_root(event, event->token, &root) && !root.status)
+            handle = f.media = root.handle;
+        else {
+            handle = 0;
             snprintf(f.status, sizeof(f.status), "媒体目录暂不可用");
-            f.focus = f.top = 0;
-            f.busy = 0;
-            wake();
-            return;
-        }
-        handle = f.media = root.handle;
-    }
-    pxa_store_u64(p, handle);
-    for(unsigned i=0;i<4096 && !f.exiting;++i) {
-        event=port_rpc(PXA_FS_SERVICE,PXA_FS_READ_DIRECTORY,p,8);pxa_fs_directory_result_t entry;
-        if(!event || !pxa_fs_parse_directory(event,event->token,&entry) || entry.status) {
-            snprintf(f.status,sizeof(f.status),"读取游戏库失败");break;
-        }
-        if(entry.end)break;
-        if(entry.kind!=1 || entry.name_size>255 || entry.size>JAR_LIMIT || f.count==LIBRARY_CAP)continue;
-        char name[256];memcpy(name,entry.name,entry.name_size);name[entry.name_size]=0;
-        if(jar_name(name)) {
-            library_entry *item=&f.library[f.count++];strcpy(item->name,name);item->size=(uint32_t)entry.size;
         }
     }
-    qsort(f.library,f.count,sizeof(*f.library),compare_entries);
-    if(f.selected>=f.count)f.selected=f.count?f.count-1:0;
-    f.focus=f.count?f.selected:0;f.top=0;focus_visible();
-    port_log("J2ME library jars=%u source=%s", f.count, f.folder_selected ? "folder" : "media");f.busy=0;wake();
+    if (handle) {
+        pxa_store_u64(request, handle);
+        unsigned errors = 0;
+        for (unsigned i = 0; i < 4096 && !f.exiting; ++i) {
+            const pxa_event_t *event = port_rpc(PXA_FS_SERVICE, PXA_FS_READ_DIRECTORY, request, 8);
+            pxa_fs_directory_result_t entry;
+            const bool parsed = event && pxa_fs_parse_directory(event, event->token, &entry);
+            if (!parsed || entry.status) {
+                if (event && ++errors < 16 && (!parsed || entry.status == PXA_STATUS_IO_ERROR ||
+                    entry.status == PXA_STATUS_LIMIT_EXCEEDED || entry.status == PXA_STATUS_INTERNAL))
+                    continue;
+                snprintf(f.status, sizeof(f.status), "读取游戏库失败");
+                break;
+            }
+            errors = 0;
+            if (entry.end) break;
+            if (entry.kind != PXA_FS_KIND_REGULAR || entry.name_size > JAR_NAME_BYTES ||
+                entry.size > JAR_LIMIT || !jar_name(entry.name, entry.name_size))
+                continue;
+            if (!emu_rom_names_append(&f.library, entry.name, entry.name_size)) {
+                snprintf(f.status, sizeof(f.status), "内存不足，游戏列表未全部载入");
+                break;
+            }
+        }
+        emu_rom_names_sort(&f.library);
+    }
+    if (f.selected >= f.library.count) f.selected = f.library.count ? f.library.count - 1 : 0;
+    f.focus = f.selected;
+    f.top = 0;
+    focus_visible();
+    port_log("J2ME library jars=%u source=%s", f.library.count, f.folder_selected ? "folder" : "media");
+    f.loading_library = false;
+    f.busy = 0;
+    wake();
+}
+
+static void start_library(void) {
+    f.loading_library = true;
+    pxa_directory_grant_restore(&f.directory);
+    f.restoring_library = f.directory.pending != 0;
+    if (!f.restoring_library) f.action = ACTION_SCAN;
 }
 static const char folder_purpose[] = "选择存放 J2ME 游戏的目录";
 
@@ -187,6 +211,7 @@ bool port_game_custom_event(const pxa_event_t *event) {
     switch (pxa_directory_grant_event(&f.directory, event, folder_purpose, &status)) {
         case PXA_DIRECTORY_GRANT_IGNORED: return false;
         case PXA_DIRECTORY_GRANT_READY:
+            f.restoring_library = false;
             f.status[0] = 0;
             f.action = ACTION_SCAN_FOLDER;
             wake();
@@ -201,13 +226,30 @@ bool port_game_custom_event(const pxa_event_t *event) {
             break;
         case PXA_DIRECTORY_GRANT_HANDLED: break;
     }
+    if (f.restoring_library && !f.directory.pending) {
+        f.restoring_library = false;
+        f.action = ACTION_SCAN;
+        wake();
+    }
     return true;
+}
+
+/* Both lists are sorted. Keep the previous index alive while rescanning media
+ * and identify a single new JAR without copying names or searching each row. */
+static unsigned imported_jar(const emu_rom_names_t *previous) {
+    unsigned old = 0, added = UINT_MAX;
+    for (unsigned i = 0; i < f.library.count; ++i) {
+        const char *name = f.library.items[i];
+        while (old < previous->count && strcmp(previous->items[old], name) < 0) ++old;
+        if (old < previous->count && !strcmp(previous->items[old], name)) continue;
+        if (added != UINT_MAX) return UINT_MAX;
+        added = i;
+    }
+    return added;
 }
 
 static void import_jar(void) {
     f.busy=1;
-    char old[LIBRARY_CAP][256];unsigned previous=f.folder_selected ? 0 : f.count;
-    for(unsigned i=0;i<previous;++i)strcpy(old[i],f.library[i].name);
     const char purpose[]="选择要打开的 J2ME 游戏（JAR）";
     uint8_t packet[8+3+sizeof(purpose)];memset(packet,0,8);
     pxa_store_u16(packet+4,3);pxa_store_u16(packet+6,sizeof(purpose)-1);
@@ -220,19 +262,24 @@ static void import_jar(void) {
     if(!result.status)snprintf(f.status,sizeof(f.status),"已导入 %u 个 JAR",result.imported);
     else snprintf(f.status,sizeof(f.status),"%s",result.status==PXA_STATUS_CANCELLED?"已取消选择":
         result.status==PXA_STATUS_UNSUPPORTED?"系统暂不支持文件选择":"打开 JAR 失败");
+    emu_rom_names_t previous = {0};
     if (!result.status || !f.folder_selected) {
+        if (!f.folder_selected && !result.status && result.imported == 1) {
+            previous = f.library;
+            f.library = (emu_rom_names_t){0};
+        }
         f.folder_selected = false;
         scan();
     }
-    f.busy=0;
-    if(!result.status && result.imported==1) {
-        unsigned added=0,index=0;
-        for(unsigned i=0;i<f.count;++i) {
-            int found=0;for(unsigned j=0;j<previous;++j)if(!strcmp(old[j],f.library[i].name)){found=1;break;}
-            if(!found){++added;index=i;}
+    f.busy = 0;
+    if (!result.status && result.imported == 1) {
+        unsigned added = imported_jar(&previous);
+        if (added != UINT_MAX) {
+            f.selected = added;
+            f.launch = 1;
         }
-        if(added==1 || f.count==1){f.selected=added==1?index:0;f.launch=1;}
     }
+    emu_rom_names_clear(&previous);
     invalidate();
 }
 void *nano_frontend_read_jar(const char *name,nj_u4 *size) {
@@ -569,7 +616,7 @@ static const char *title(void) {
 }
 static void row_label(unsigned row,char left[256],char right[128]) {
     left[0]=right[0]=0;
-    if(f.mode==LIBRARY){snprintf(left,256,"%s",f.library[row].name);return;}
+    if(f.mode==LIBRARY){snprintf(left,256,"%s",f.library.items[row]);return;}
     if(f.mode==PAUSED) {
         static const char *const names[]={"继续游戏","运行设置","打开其他 JAR","重新启动","返回游戏库"};strcpy(left,names[row]);
     } else if(f.mode==SETTINGS) {
@@ -638,8 +685,9 @@ static void draw_menu(uint16_t *p) {
     unsigned count=list_count();
     if(f.mode==LIBRARY && !count) {
         int middle=s.y+header+(s.h-header-foot)/2;
-        text(p,(nano_rect){s.x,middle-24,s.w,24},"还没有 JAR 游戏",0xffff,1);
-        text(p,(nano_rect){s.x,middle,s.w,24},"点击“选择目录”查找 JAR 游戏",0x9cf3,1);
+        text(p,(nano_rect){s.x,middle-24,s.w,24},f.loading_library?"正在读取游戏库…":"还没有 JAR 游戏",0xffff,1);
+        if (!f.loading_library)
+            text(p,(nano_rect){s.x,middle,s.w,24},"点击“选择目录”查找 JAR 游戏",0x9cf3,1);
     }
     for(unsigned line=0;line<(unsigned)rows() && f.top+line<count;++line) {
         unsigned i=f.top+line;nano_rect r={s.x+4,s.y+header+(int)line*row_h+2,s.w-8,row_h-4};
@@ -787,17 +835,17 @@ static unsigned menu_wait_ms(void) {
 int nano_frontend_init(void) {
     if(!f.video.width)f.video=(port_video_environment_t){.width=320,.height=240,.scale=1,.density_q16=65536};
     nano_settings_default(&f.defaults);nano_settings_load(&f.defaults,"/data/ui-settings.njp");f.settings=f.defaults;
-    f.layout_dirty=1;refresh_layout();scan();
-    pxa_directory_grant_restore(&f.directory);
+    f.layout_dirty=1;refresh_layout();start_library();
     return 1;
 }
 int nano_frontend_next_game(char name[256]) {
     while(!f.exiting) {
         menu_tick();
-        if(f.launch && f.count) {f.launch=0;strcpy(name,f.library[f.selected].name);save_settings();return 1;}
+        if(f.launch && f.library.count) {f.launch=0;strcpy(name,f.library.items[f.selected]);save_settings();return 1;}
         port_sleep(menu_wait_ms());
     }
     if(f.media){pxa_close_handle(f.media);f.media=0;}
+    emu_rom_names_clear(&f.library);
     pxa_directory_grant_close_root(&f.directory);
     if (f.directory.permission) pxa_close_handle(f.directory.permission);
     return 0;

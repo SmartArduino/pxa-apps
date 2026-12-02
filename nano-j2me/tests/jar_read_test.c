@@ -7,12 +7,41 @@ enum { NORMAL, SHORT_READ, OVERSIZE_READ, END_EARLY, CANCEL_READ };
 static const uint64_t file_handle = UINT64_C(1) << 32;
 static unsigned scenario, reads, polls, sleeps, closes, sent;
 static uint64_t expected_root;
+static unsigned requests, directory_entries, scanning;
 static const unsigned bytes_total = 2 * JAR_READ_BYTES + 17;
 
 const pxa_event_t *port_rpc(uint16_t service, uint16_t opcode, const void *data, uint32_t length) {
     static uint8_t reply[32];
     static pxa_event_t event;
     const uint8_t *raw = data;
+    if (scanning) {
+        assert(service == PXA_FS_SERVICE && opcode == PXA_FS_READ_DIRECTORY && length == 8);
+        assert(pxa_load_u64(raw) == f.directory.root);
+        static uint8_t body[128];
+        size_t offset = 4, encoded;
+        const unsigned entry = directory_entries++;
+        if (entry == 0) {
+            pxa_store_u32(body, (uint32_t)PXA_STATUS_IO_ERROR);
+        } else if (entry == 201) {
+            pxa_store_u32(body, 0);
+            assert(pxa_wire_record_encode(body + offset, sizeof(body) - offset, 7, NULL, 0, &encoded));
+            offset += encoded;
+        } else {
+            char name[48];
+            int bytes = snprintf(name, sizeof(name), "%03u 示例.JAR", 201 - entry);
+            uint8_t kind = PXA_FS_KIND_REGULAR, file_size[8] = {7};
+            pxa_store_u32(body, 0);
+            assert(pxa_wire_record_encode(body + offset, sizeof(body) - offset, 4,
+                                          (const uint8_t *)name, bytes, &encoded));
+            offset += encoded;
+            assert(pxa_wire_record_encode(body + offset, sizeof(body) - offset, 5, &kind, 1, &encoded));
+            offset += encoded;
+            assert(pxa_wire_record_encode(body + offset, sizeof(body) - offset, 6, file_size, 8, &encoded));
+            offset += encoded;
+        }
+        event = (pxa_event_t){service, opcode, 1, body, offset};
+        return &event;
+    }
     assert(service == PXA_FS_SERVICE && opcode == PXA_FS_OPEN_AT && length == 24);
     assert(pxa_load_u64(raw) == expected_root && pxa_load_u16(raw + 12) == 10);
     assert(!memcmp(raw + 14, "sample.jar", 10));
@@ -24,7 +53,11 @@ const pxa_event_t *port_rpc(uint16_t service, uint16_t opcode, const void *data,
 }
 
 int32_t pxa_call(uint32_t route, uint64_t token, const uint8_t *data, uint32_t length) {
-    assert(route == (PXA_CORE_SERVICE | PXA_CORE_CLOSE_HANDLE << 16));
+    if (route != (PXA_CORE_SERVICE | PXA_CORE_CLOSE_HANDLE << 16)) {
+        assert(token >= PXA_LIBRARY_DIRECTORY_RESTORE && token <= PXA_LIBRARY_DIRECTORY_ROOT);
+        ++requests;
+        return 0;
+    }
     assert(!token && length == 8 && pxa_load_u64(data) == file_handle);
     ++closes;
     return 0;
@@ -47,6 +80,53 @@ void port_sleep(unsigned ms) { assert(ms == 1); ++sleeps; }
 void port_poll_input(void) {
     ++polls;
     if (scenario == CANCEL_READ) f.exiting = 1;
+}
+
+void port_wake(void) {}
+void port_log(const char *fmt, ...) { (void)fmt; }
+int system_text_height(void) { return 20; }
+
+static void test_library(void) {
+    f.directory = (pxa_directory_grant_t){0};
+    f.action = ACTION_NONE;
+    start_library();
+    assert(f.restoring_library && f.loading_library && f.action == ACTION_NONE && requests == 1);
+
+    uint8_t payload[32] = {0}, grant[16] = {5, 6};
+    size_t encoded;
+    assert(pxa_wire_record_encode(payload + 4, sizeof(payload) - 4, 2, grant, sizeof(grant), &encoded));
+    pxa_event_t event =
+        {PXA_STORAGE_SERVICE, PXA_STORAGE_GET, PXA_LIBRARY_DIRECTORY_RESTORE, payload, 4 + encoded};
+    assert(port_game_custom_event(&event));
+    assert(f.restoring_library && f.action == ACTION_NONE && requests == 2);
+    const uint64_t handle = UINT64_C(0x100000088);
+    pxa_store_u64(payload + 4, handle);
+    event = (pxa_event_t){PXA_PERMISSION_SERVICE, PXA_PERMISSION_ACQUIRE,
+                          PXA_LIBRARY_DIRECTORY_PERMISSION, payload, 12};
+    assert(port_game_custom_event(&event));
+    assert(f.restoring_library && f.action == ACTION_NONE && requests == 3);
+    pxa_store_u32(payload + 12, PXA_FS_RIGHT_READ | PXA_FS_RIGHT_ENUMERATE);
+    event = (pxa_event_t){PXA_FS_SERVICE, PXA_FS_OPEN_ROOT, PXA_LIBRARY_DIRECTORY_ROOT, payload, 16};
+    assert(port_game_custom_event(&event));
+    assert(!f.restoring_library && f.action == ACTION_SCAN_FOLDER);
+
+    f.media = 0;
+    f.folder_selected = true;
+    scanning = 1;
+    scan();
+    assert(!f.busy && !f.loading_library && directory_entries == 202);
+    assert(f.library.count == 200 && !strcmp(f.library.items[0], "001 示例.JAR"));
+    assert(!strcmp(f.library.items[199], "200 示例.JAR"));
+    emu_rom_names_clear(&f.library);
+
+    f.directory = (pxa_directory_grant_t){0};
+    f.action = ACTION_NONE;
+    start_library();
+    pxa_store_u32(payload, (uint32_t)PXA_STATUS_NOT_FOUND);
+    event = (pxa_event_t){PXA_STORAGE_SERVICE, PXA_STORAGE_GET,
+                          PXA_LIBRARY_DIRECTORY_RESTORE, payload, 4};
+    assert(port_game_custom_event(&event));
+    assert(!f.restoring_library && f.action == ACTION_SCAN);
 }
 
 int main(void) {
@@ -74,5 +154,6 @@ int main(void) {
     uint8_t *jar = nano_frontend_read_jar("sample.jar", &size);
     assert(jar && size == bytes_total && closes == 1);
     free(jar);
+    test_library();
     return 0;
 }
