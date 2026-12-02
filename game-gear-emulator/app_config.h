@@ -13,6 +13,8 @@
 #define EMU_ROM_CAPACITY(size) ((size)+EMU_ROM_PADDING)
 
 #define EMU_HAS_INDEXED_VIDEO 1
+/* Large LCD views can use cached RGB565 rows for the small Game Gear frame. */
+#define EMU_INDEXED_BLIT_MAX_UPSCALE 8u
 
 /* Keep cartridge allocation from consuming the core initialization budget. */
 #define EMU_ROM_WORKSPACE_RESERVE 1310720u

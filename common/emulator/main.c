@@ -525,6 +525,10 @@ static int native_resolve(uint16_t *out, unsigned buffer) {
     uint16_t *target = out + (size_t)video_renderer.view_y * surface_stride +
                        video_renderer.view_x;
 #if EMU_HAS_INDEXED_VIDEO
+#ifdef EMU_INDEXED_BLIT_MAX_UPSCALE
+    if (w * h > sw * sh * EMU_INDEXED_BLIT_MAX_UPSCALE)
+        return 0;
+#endif
     unsigned stride = 0;
     const uint16_t *colors = NULL;
     const uint8_t *indexed = emu_core_indexed_video(&stride, &colors);
