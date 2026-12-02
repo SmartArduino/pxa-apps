@@ -4,6 +4,9 @@
 #ifndef EMU_PACER_VISIBLE_BUDGET_US
 #define EMU_PACER_VISIBLE_BUDGET_US 90000u
 #endif
+#ifndef EMU_PACER_ADAPTIVE_RESERVE_US
+#define EMU_PACER_ADAPTIVE_RESERVE_US 500u
+#endif
 
 typedef struct {
     uint64_t checked_at, last_draw_at;
@@ -78,7 +81,7 @@ static inline void emu_pacer_tick(emu_pacer_t *p,uint64_t now,
     /* Small timing losses call for a small wall-time reserve. Adding whole
      * render intervals to every estimate can hold an otherwise capable
      * scene below 15 FPS after one slow transition. */
-    uint32_t reserve=500u+p->feedback*100u;
+    uint32_t reserve=EMU_PACER_ADAPTIVE_RESERVE_US+p->feedback*100u;
     uint32_t budget=period-(reserve<period/4?reserve:period/4);
 #else
     uint32_t budget=period-period/10;
