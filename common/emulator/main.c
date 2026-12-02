@@ -1749,12 +1749,16 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
         emu_port_log("EMU SURFACE stride=%u pixels frame_bytes=%u", surface_stride, frame_bytes);
         /* The retained system menu can run without game framebuffers. The
          * software menu still uses the mapped buffers on older Hosts. */
-        unsigned visible = mode == PLAYING || !system_menu_supported;
+        const bool starting_game = display_game_pending && mode == LOADING;
+        /* A Surface created for an already loaded game can go straight to
+         * visible. Hiding it here would queue another configure on T_LAYER
+         * before the Host has delivered the first reply. */
+        const unsigned visible = starting_game || mode == PLAYING || !system_menu_supported;
         if ((visible || mode == PAUSED || mode == STATES) && register_display_buffers())
             return PXA_STATUS_INTERNAL;
         surface_visible = !visible;
         if (!surface_visibility(visible)) return PXA_STATUS_INTERNAL;
-        if (display_game_pending && mode == LOADING) game_ready();
+        if (starting_game) game_ready();
         return PXA_EVENT_HANDLED;
     }
     if (e.service == PXA_CLOCK_SERVICE && e.token == T_CONFIGURE) {

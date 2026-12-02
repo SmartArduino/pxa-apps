@@ -14,7 +14,7 @@ static int frontend_clock_gettime(clockid_t clock, struct timespec *time) {
 #include "../main.c"
 #undef clock_gettime
 #include <assert.h>
-static unsigned control_calls, surface_creates;
+static unsigned control_calls, surface_creates, surface_layer_configs;
 static uint64_t last_closed_handle;
 int32_t pxa_call(uint32_t route,uint64_t token,const uint8_t *data,uint32_t size) {
     (void)token;
@@ -23,6 +23,8 @@ int32_t pxa_call(uint32_t route,uint64_t token,const uint8_t *data,uint32_t size
     ++control_calls;
     if ((uint16_t)route == PXA_SURFACE_SERVICE && (route >> 16) == PXA_SURFACE_CREATE)
         ++surface_creates;
+    if ((uint16_t)route == PXA_SURFACE_SERVICE && route >> 16 == PXA_SURFACE_CONFIGURE_LAYER)
+        ++surface_layer_configs;
     return 0;
 }
 static unsigned surface_ready,surface_present_blocked,surface_presented,surface_registered;
@@ -407,13 +409,27 @@ static void test_game_surface_on_demand(void) {
     game_ready();
     assert(mode == LOADING && display_game_pending && !reading_save && !rom_loaded);
     assert(surface_creates == before + 1);
+    static char *fixture_names[] = {"Cartridge"};
+    char **previous_names = names;
+    names = fixture_names;
+    selected = 0;
+    uint8_t create[24] = {0};
+    pxa_store_u64(create + 4, 123);
+    pxa_store_u32(create + 12, width * 2);
+    pxa_store_u32(create + 16, width * height * 2);
+    create[20] = 2;
+    const unsigned prior_configs = surface_layer_configs;
+    assert(cartridge_event(PXA_SURFACE_SERVICE, PXA_SURFACE_CREATE, T_SURFACE, create, sizeof(create)) ==
+           PXA_EVENT_HANDLED);
+    assert(mode == PLAYING && surface_visible && !display_game_pending && !display_surface_pending);
+    assert(surface_creates == before + 1 && surface_layer_configs == prior_configs + 1);
     mode = MENU;
-    display_game_pending = 0;
-    assert(!display_surface_created(123) && !display_surface_pending);
-    assert(surface_creates == before + 1);
+    rom_loaded = 0;
+    names = previous_names;
     assert(!pxa_close_handle(surface));
     surface = 0;
-    puts("PASS: rotated retained library needs no surface and cartridge waits for a pending display");
+    frontend_reset_video();
+    puts("PASS: first game Surface is configured visible once, after deferred library launch");
 }
 
 static void tap_menu_box(menu_box_t box, unsigned phase) {
