@@ -22,6 +22,14 @@ static inline void emu_pacer_reset(emu_pacer_t *p) {
         .interval_q16=2u*65536,.minimum=1};
 }
 
+/* Keep observed costs across a pause, but exclude paused wall time from
+ * the simulation-rate feedback window. */
+static inline void emu_pacer_resume(emu_pacer_t *p) {
+    p->checked_at = 0;
+    p->last_draw_at = 0;
+    p->window_frames = 0;
+}
+
 static inline uint32_t emu_pacer_average(uint32_t previous,uint64_t elapsed) {
     if(elapsed>1000000)elapsed=1000000;
     if(!previous)return (uint32_t)elapsed;

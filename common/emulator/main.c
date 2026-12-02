@@ -1168,14 +1168,14 @@ static __attribute__((noinline)) void tick(uint64_t now) {
     if (display_busy && mode != PLAYING) return;
     const uint64_t started = micros();
     emu_schedule_tick(&schedule, started);
-    if (display_busy && emu_schedule_due(&schedule)) {
+    if (display_busy && emu_schedule_due(&schedule, started)) {
         /* Retire the old image before advancing the core. Display backpressure
          * must leave the game clock, input sampling and PCM running. */
         emu_pacer_observe(&pacer, 1, render_cost_us);
         render_pending = 0;
     }
     uint64_t frame_started = started;
-    while (emu_schedule_due(&schedule)) {
+    while (emu_schedule_due(&schedule, frame_started)) {
         emu_pacer_tick(&pacer,frame_started,emu_core_rate(),display_divisor);
         int draw_due=emu_pacer_due(&pacer,frame_started) && !display_busy && pending_buffer<0;
         /* The drawn frame includes PPU work. Let the pacer measure skipped
@@ -1201,7 +1201,7 @@ static __attribute__((noinline)) void tick(uint64_t now) {
         cpu_us += frame_us;
         core_avg_us = core_avg_us ? (core_avg_us * 7u + frame_us) / 8u : frame_us;
         ++n_frames;
-        emu_schedule_step(&schedule);
+        emu_schedule_step(&schedule, frame_started);
         int index=draw_due?acquire():-1;
         if (index >= 0) { paint(index,1);emu_pacer_drew(&pacer,frame_started); }
         else if(!draw_due)++skipped;
@@ -1275,6 +1275,7 @@ static void pause_action(unsigned choice) {
         mode = PLAYING;
         (void)pxa_window_keep_screen_on(1);
         emu_schedule_reset(&schedule);
+        emu_pacer_resume(&pacer);
     } else if (choice == 1) {
         return_to_library();
     } else if (choice == 2) {
@@ -1706,7 +1707,10 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             start_save();
             emu_audio_fifo_clear(&audio_fifo);
             if (audio) pxa_audio_flush(++save_cookie + 1000, audio);
-        } else redraw = 1;
+        } else {
+            emu_pacer_resume(&pacer);
+            redraw = 1;
+        }
         return PXA_EVENT_HANDLED;
     }
     if (e.service == PXA_WINDOW_SERVICE && e.opcode == PXA_WINDOW_BACK_REQUESTED) {

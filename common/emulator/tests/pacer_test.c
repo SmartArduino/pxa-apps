@@ -48,6 +48,14 @@ static cadence_t simulate(unsigned draw_us,unsigned skip_us,unsigned host_us,
 }
 
 int main(void) {
+    emu_pacer_t resumed;
+    emu_pacer_reset(&resumed);
+    emu_pacer_tick(&resumed, 1000, 60, 1);
+    emu_pacer_observe(&resumed, 1, 12000);
+    emu_pacer_resume(&resumed);
+    emu_pacer_tick(&resumed, 5001000, 60, 1);
+    assert(!resumed.feedback && resumed.window_frames == 1 && resumed.draw_us == 12000);
+
     test_q16_division();
     /* A fast core stays at 60 Hz. Different reserves give different
      * fractional cadences for the 20 ms draw / 5 ms simulation case. */
