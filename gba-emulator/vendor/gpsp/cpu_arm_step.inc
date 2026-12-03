@@ -7,93 +7,12 @@
        opcode = cpu_readmap32(pc_address_block, (reg[REG_PC] & 0x7FFF));
        condition = opcode >> 28;
 
-       /* AL is the common case. Avoid an indirect dispatch for it. */
-       if(condition != 0xE) switch(condition)
+       /* AL is the common case. NV has no bit in the condition mask. */
+       if (condition != 0xE)
        {
-          case 0x0:
-             /* EQ */
-             if(!z_flag)
-                arm_next_instruction();
-             break;
-          case 0x1:
-             /* NE      */
-             if(z_flag)
-                arm_next_instruction();
-             break;
-          case 0x2:
-             /* CS       */
-             if(!c_flag)
-                arm_next_instruction();
-             break;
-          case 0x3:
-             /* CC       */
-             if(c_flag)
-                arm_next_instruction();
-             break;
-          case 0x4:
-             /* MI       */
-             if(!n_flag)
-                arm_next_instruction();
-             break;
-
-          case 0x5:
-             /* PL       */
-             if(n_flag)
-                arm_next_instruction();
-             break;
-
-          case 0x6:
-             /* VS       */
-             if(!v_flag)
-                arm_next_instruction();
-             break;
-
-          case 0x7:
-             /* VC       */
-             if(v_flag)
-                arm_next_instruction();
-             break;
-
-          case 0x8:
-             /* HI       */
-             if((c_flag == 0) | z_flag)
-                arm_next_instruction();
-             break;
-
-          case 0x9:
-             /* LS       */
-             if(c_flag & (z_flag ^ 1))
-                arm_next_instruction();
-             break;
-
-          case 0xA:
-             /* GE       */
-             if(n_flag != v_flag)
-                arm_next_instruction();
-             break;
-
-          case 0xB:
-             /* LT       */
-             if(n_flag == v_flag)
-                arm_next_instruction();
-             break;
-
-          case 0xC:
-             /* GT       */
-             if(z_flag | (n_flag != v_flag))
-                arm_next_instruction();
-             break;
-
-          case 0xD:
-             /* LE       */
-             if((z_flag == 0) & (n_flag == v_flag))
-                arm_next_instruction();
-             break;
-
-          case 0xF:
-             /* Reserved - treat as "never" */
+          const unsigned flags = (n_flag << 3) | (z_flag << 2) | (c_flag << 1) | v_flag;
+          if (!((arm_condition_masks[flags] >> condition) & 1))
              arm_next_instruction();
-             break;
        }
 
        #ifdef TRACE_INSTRUCTIONS

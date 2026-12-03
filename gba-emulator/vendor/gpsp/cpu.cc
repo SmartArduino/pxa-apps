@@ -605,6 +605,25 @@ static __attribute__((noinline)) u64 arm_shift_operand_flags(u32 opcode,u32 c_fl
   reg[REG_CPSR] = (n_flag << 31) | (z_flag << 30) | (c_flag << 29) |          \
    (v_flag << 28) | (reg[REG_CPSR] & 0xFF)                                    \
 
+/* One mask per NZCV combination. A conditional instruction reads one bit,
+ * which also lets targets with bit extraction lower the test directly. */
+static constexpr u16 arm_condition_mask(unsigned flags)
+{
+  const bool n = flags & 8, z = flags & 4, c = flags & 2, v = flags & 1;
+  const bool hi = c && !z, ge = n == v, gt = !z && ge;
+  return z | (!z << 1) | (c << 2) | (!c << 3) |
+         (n << 4) | (!n << 5) | (v << 6) | (!v << 7) |
+         (hi << 8) | (!hi << 9) | (ge << 10) | (!ge << 11) |
+         (gt << 12) | (!gt << 13) | (1 << 14);
+}
+
+static constexpr u16 arm_condition_masks[16] = {
+  arm_condition_mask(0), arm_condition_mask(1), arm_condition_mask(2), arm_condition_mask(3),
+  arm_condition_mask(4), arm_condition_mask(5), arm_condition_mask(6), arm_condition_mask(7),
+  arm_condition_mask(8), arm_condition_mask(9), arm_condition_mask(10), arm_condition_mask(11),
+  arm_condition_mask(12), arm_condition_mask(13), arm_condition_mask(14), arm_condition_mask(15),
+};
+
 #define check_pc_region()                                                     \
   new_pc_region = (reg[REG_PC] >> 15);                                        \
   if(new_pc_region != pc_region)                                              \
@@ -1116,8 +1135,9 @@ static inline bool transfer_wram_words(u32 address, u32 reglist, u32 count,
   if (mode == AccStore) fusion_write_barrier();
 
   u32 remaining = reglist & (thumb ? 0xffu : 0x7fffu);
-  for (u32 index = 0; remaining; ++index, remaining >>= 1) {
-    if (!(remaining & 1)) continue;
+  while (remaining) {
+    const unsigned index = __builtin_ctz(remaining);
+    remaining &= remaining - 1;
     if (mode == AccLoad) reg[index] = eswap32(*words++);
     else *words++ = eswap32(reg[index]);
   }
@@ -1170,8 +1190,8 @@ inline cpu_alert_type exec_arm_block_mem(u32 rn, u32 reglist, s32 &cycles_remain
   arm_pc_offset(4);  // Advance PC
 
   if (!transfer_wram_words<mode, false>(address, reglist, numops, cycles_remaining)) {
-    for (u32 i = 0; i < 16; i++) {
-      if (!((reglist >> i) & 0x01)) continue;
+    for (u32 pending = reglist; pending; pending &= pending - 1) {
+      const unsigned i = __builtin_ctz(pending);
       if (mode == AccLoad) {
         load_aligned32(address, reg[i]);
       } else {
@@ -1219,8 +1239,8 @@ inline cpu_alert_type exec_thumb_block_mem(u32 rn, u32 reglist, s32 &cycles_rema
   thumb_pc_offset(2);  // Advance PC
 
   if (!transfer_wram_words<mode, true>(address, reglist, numops, cycles_remaining)) {
-    for (u32 i = 0; i < 8; i++) {
-      if (!((reglist >> i) & 0x01)) continue;
+    for (u32 pending = reglist & 0xff; pending; pending &= pending - 1) {
+      const unsigned i = __builtin_ctz(pending);
       if (mode == AccLoad) {
         load_aligned32(address, reg[i]);
       } else {

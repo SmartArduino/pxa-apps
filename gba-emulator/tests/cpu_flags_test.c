@@ -61,6 +61,24 @@ static void shifter_test(void) {
         assert(reg[2]==expected && reg[5]==flags && reg[REG_CPSR]==flags);
     }
 }
+
+static void condition_test(void) {
+    for(unsigned flags=0;flags<16;++flags) {
+        const bool n=(flags&8)!=0, z=(flags&4)!=0, c=(flags&2)!=0, v=(flags&1)!=0;
+        const bool taken[]={z,!z,c,!c,n,!n,v,!v,c&&!z,!c||z,
+                            n==v,n!=v,!z&&n==v,z||n!=v,true,false};
+        for(unsigned condition=0;condition<16;++condition) {
+            prepare(0,0,false);
+            reg[REG_CPSR]=(flags<<28)|0x1f;
+            word(0,(condition<<28)|0x03a02001); /* MOV<cond> r2,#1 */
+            word(4,0xe12fff1c);                 /* BX r12 */
+            execute_arm_vram(10000);
+            assert(reg[2]==(unsigned)taken[condition]);
+            assert(reg[REG_CPSR]==((flags<<28)|0x1f));
+        }
+    }
+}
+
 int main(int argc,char **argv) {
     assert(argc==2);FILE *f=fopen(argv[1],"rb");assert(f);
     u8 *rom=malloc(32768);assert(rom&&fread(rom,1,32768,f)==32768);fclose(f);
@@ -107,6 +125,6 @@ int main(int argc,char **argv) {
         execute_arm_vram(10000);
         assert(reg[REG_PC]==0x18&&REG_SPSR(MODE_IRQ)==(flags|0x1f));
     }
-    shifter_test();emu_core_close();free(rom);
+    shifter_test();condition_test();emu_core_close();free(rom);
     puts("PASS: NZCV, PSR control writes, ARM/Thumb changes, scalar/block stores, SWI and IRQ");
 }
