@@ -951,6 +951,20 @@ template<unsigned bits> static inline bool store_plain_memory(u32 address, u32 v
 #endif
 }
 
+/* Unmapped, unaligned and hardware reads share one slow path per width.
+ * Keeping the open-bus PC adjustment here avoids duplicating it in each
+ * ARM and Thumb memory opcode. */
+template<auto read>
+static __attribute__((noinline)) u32 read_cpu_bus(u32 address, bool special_io)
+{
+  if (!special_io) return read(address);
+  const u32 next_pc = reg[REG_PC];
+  reg[REG_PC] -= (reg[REG_CPSR] & 0x20) ? 2 : 4;
+  const u32 value = read(address);
+  reg[REG_PC] = next_pc;
+  return value;
+}
+
 #define fast_read_memory(size, type, addr, dest, readfn)                      \
 {                                                                             \
   u8 *map;                                                                    \
@@ -973,17 +987,7 @@ template<unsigned bits> static inline bool store_plain_memory(u32 address, u32 v
      !(map = memory_map_read[_address >> 15])        /* Unmapped memory */    \
   )                                                                           \
   {                                                                           \
-    if (_io_handler)                                                          \
-    {                                                                         \
-      /* The interpreter has already advanced PC for this instruction.        \
-       * read_open* expects the current instruction PC, like dynarec stubs. */ \
-      u32 _saved_pc = reg[REG_PC];                                            \
-      reg[REG_PC] -= (reg[REG_CPSR] & 0x20) ? 2 : 4;                         \
-      dest = (type)(readfn)(_address);                                        \
-      reg[REG_PC] = _saved_pc;                                                \
-    }                                                                         \
-    else                                                                      \
-      dest = (type)(readfn)(_address);                                        \
+    dest = (type)read_cpu_bus<readfn>(_address, _io_handler);                  \
   }                                                                           \
   else                                                                        \
   {                                                                           \
@@ -1028,15 +1032,7 @@ template<unsigned bits> static inline bool store_plain_memory(u32 address, u32 v
   }                                                                           \
   else                                                                        \
   {                                                                           \
-    if (_io_handler)                                                          \
-    {                                                                         \
-      u32 _saved_pc = reg[REG_PC];                                            \
-      reg[REG_PC] -= (reg[REG_CPSR] & 0x20) ? 2 : 4;                         \
-      dest = read_memory32(_address);                                         \
-      reg[REG_PC] = _saved_pc;                                                \
-    }                                                                         \
-    else                                                                      \
-      dest = read_memory32(_address);                                         \
+    dest = read_cpu_bus<read_memory32>(_address, _io_handler);                 \
   }                                                                           \
 }                                                                             \
 

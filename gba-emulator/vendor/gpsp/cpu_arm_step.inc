@@ -711,8 +711,11 @@
              }
              else
              {
-                /* MOVS rd, reg_op */
-                arm_data_proc_logic_flags(reg_sh, reg);
+                /* MOVS rd, reg_op. A signed right shift can begin PCM8 saturation. */
+                if ((opcode & 0xffff0070u) != 0xe1b00040u ||
+                    !arm_fuse_pcm8(opcode, pc_address_block, cycles_remaining,
+                                   n_flag, z_flag, c_flag, v_flag))
+                   arm_data_proc_logic_flags(reg_sh, reg);
              }
              break;
 

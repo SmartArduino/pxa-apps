@@ -620,6 +620,21 @@ static void paint(unsigned i, int game) {
             emu_controls_draw_rows(&controls,out,pressed,dirty_rows);
         }
         paint_pixels+=pixels;
+#ifdef EMU_PACER_IDLE_PICTURE
+        /* A pending input can be received while waiting for the Surface.
+         * Keep it out of the idle-picture budget as well. */
+        bool picture_changed = pixels || force || changed || pressed ||
+                               pacer.feedback < 3 || video_renderer.cache_valid != 3;
+        if (!picture_changed && !pacer.unchanged_pictures) {
+            /* Each buffer sees only every other picture. Check both snapshots
+             * before calling a zero-damage picture stationary. */
+            picture_changed = video_renderer.view_height < video_renderer.source_height ||
+                control_signature[i ^ 1u] != signature ||
+                memcmp(video_renderer.previous[0], video_renderer.previous[1],
+                       video_renderer.previous_pixels * sizeof(uint16_t)) != 0;
+        }
+        emu_pacer_picture(&pacer, picture_changed);
+#endif
         control_signature[i]=signature;
         paint_us += micros() - began;
         ++paint_frames;
@@ -1177,12 +1192,15 @@ static __attribute__((noinline)) void tick(uint64_t now) {
     uint64_t frame_started = started;
     while (emu_schedule_due(&schedule, frame_started)) {
         emu_pacer_tick(&pacer,frame_started,emu_core_rate(),display_divisor);
+        const emu_frame_controls_t sampled = emu_frame_consume(&game_input);
+#ifdef EMU_PACER_IDLE_PICTURE
+        if (sampled.player1 || sampled.player2) emu_pacer_picture(&pacer, 1);
+#endif
         int draw_due=emu_pacer_due(&pacer,frame_started) && !display_busy && pending_buffer<0;
         /* The drawn frame includes PPU work. Let the pacer measure skipped
          * frames separately before deciding that simulation is too slow. */
         /* Render to the core's native buffer while the prior LCD DMA runs.
          * Dynamic hires/overscan geometry is resolved before Surface painting. */
-        const emu_frame_controls_t sampled = emu_frame_consume(&game_input);
         uint16_t p = sampled.player1;
         if((p&(EMU_PAD_LEFT|EMU_PAD_RIGHT))==(EMU_PAD_LEFT|EMU_PAD_RIGHT))p&=~EMU_PAD_LEFT;
         if((p&(EMU_PAD_UP|EMU_PAD_DOWN))==(EMU_PAD_UP|EMU_PAD_DOWN))p&=~EMU_PAD_UP;

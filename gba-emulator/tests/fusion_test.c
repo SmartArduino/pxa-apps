@@ -8,7 +8,7 @@
 #include <time.h>
 time_t time(time_t *out) {time_t value=1700000000;if(out)*out=value;return value;}
 extern bool gba_cpu_fusion_enabled;
-extern uint64_t gba_cpu_fusion_hits[7];
+extern uint64_t gba_cpu_fusion_hits[8];
 int main(int argc,char **argv) {
     assert(argc==2);FILE *f=fopen(argv[1],"rb");assert(f);
     u8 *rom=malloc(32768);assert(rom&&fread(rom,1,32768,f)==32768);fclose(f);
@@ -202,8 +202,33 @@ int main(int argc,char **argv) {
         }
         assert(result[0]==result[1]);assert(!memcmp(state[0],state[1],size));
     }
+    const u32 pcm_inputs[]={0,1016,1024,UINT32_MAX,UINT32_MAX-1023,0x80000000,0x7fffffff};
+    const unsigned pcm_budgets[]={1,3,5,8,12,20,31}, pcm_shifts[]={3,19};
+    for(unsigned shift=0;shift<sizeof(pcm_shifts)/sizeof(*pcm_shifts);++shift)
+    for(unsigned input=0;input<sizeof(pcm_inputs)/sizeof(*pcm_inputs);++input)
+    for(unsigned edge=0;edge<sizeof(pcm_budgets)/sizeof(*pcm_budgets);++edge)
+    for(unsigned modified=0;modified<2;++modified) {
+        u32 result[2];
+        for(unsigned enabled=0;enabled<2;++enabled) {
+            gba_cpu_fusion_enabled=enabled;
+            assert(!emu_core_load(rom,32768));
+            u32 code[]={0xe1b05047|(pcm_shifts[shift]<<7),0xe3750080,
+                0xb3e0507f,0xe355007f,0xc3a0507f,0xe12fff1d};
+            if(modified)code[4]^=1;
+            memcpy(vram,code,sizeof(code));
+            reg[7]=pcm_inputs[input];
+            reg[13]=0x08000000;
+            reg[REG_PC]=0x06000000;
+            reg[REG_CPSR]=0xa000001f;
+            result[enabled]=execute_arm_vram(pcm_budgets[edge]);
+            assert(!emu_state_save(state[enabled],size));
+            emu_core_close();
+        }
+        assert(result[0]==result[1]);
+        assert(!memcmp(state[0],state[1],size));
+    }
     cheat_master_hook=~0u;
-    for(unsigned i=0;i<7;++i)assert(gba_cpu_fusion_hits[i]);
+    for(unsigned i=0;i<8;++i)assert(gba_cpu_fusion_hits[i]);
     gba_cpu_fusion_enabled=true;free(state[0]);free(state[1]);free(rom);
     puts("PASS: fused ARM blocks preserve full state, NZCV, cycle edges and modified code");
 }

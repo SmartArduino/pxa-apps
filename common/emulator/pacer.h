@@ -15,6 +15,9 @@ typedef struct {
     uint32_t interval_q16, credit_q16;
     unsigned minimum, buffer_limited;
     unsigned feedback, every;
+#ifdef EMU_PACER_IDLE_PICTURE
+    unsigned unchanged_pictures;
+#endif
 } emu_pacer_t;
 
 static inline void emu_pacer_reset(emu_pacer_t *p) {
@@ -28,7 +31,17 @@ static inline void emu_pacer_resume(emu_pacer_t *p) {
     p->checked_at = 0;
     p->last_draw_at = 0;
     p->window_frames = 0;
+#ifdef EMU_PACER_IDLE_PICTURE
+    p->unchanged_pictures = 0;
+#endif
 }
+
+#ifdef EMU_PACER_IDLE_PICTURE
+static inline void emu_pacer_picture(emu_pacer_t *p, unsigned changed) {
+    if (changed) p->unchanged_pictures = 0;
+    else if (p->unchanged_pictures < 3) ++p->unchanged_pictures;
+}
+#endif
 
 static inline uint32_t emu_pacer_average(uint32_t previous,uint64_t elapsed) {
     if(elapsed>1000000)elapsed=1000000;
@@ -150,6 +163,15 @@ static inline int emu_pacer_due(emu_pacer_t *p,uint64_t now) {
      * an expensive initial render, and preserve it during sustained overload. */
     if(p->since_draw==1 && ((!p->skip_us && p->draw_us>=70000) ||
         emu_pacer_expensive_draw(p)))return 0;
+#ifdef EMU_PACER_IDLE_PICTURE
+    /* After several identical pictures, give an overloaded core one
+     * simulation-only frame, then sample the picture again. Input or any
+     * change in the composed image resets this allowance. */
+    if (p->since_draw == 1 && p->minimum == 1 && p->unchanged_pictures == 3 &&
+        p->feedback >= 3 && p->draw_us >= 100000 && p->skip_us &&
+        p->draw_us > p->skip_us && p->draw_us - p->skip_us >= p->skip_us / 8)
+        return 0;
+#endif
     /* Recheck simulation-only cost during sustained overload. Otherwise a
      * costly startup sample can select continuous drawing forever and never
      * discover that skipping became useful. Caught-up games are unaffected. */
