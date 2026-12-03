@@ -51,6 +51,7 @@ struct Gallery {
     };
     std::array<Contact, 2> contacts;
     float zoom = 1.f, pan_x = 0.f, pan_y = 0.f;
+    float start_distance = 0.f, start_zoom = 1.f, anchor_x = 0.f, anchor_y = 0.f;
     int surface_w = 0, surface_h = 0;
     bool multi_touch = false;
     pxa::Permission permission;
@@ -82,6 +83,25 @@ struct Gallery {
     void reset_contacts() {
         for (auto &c : contacts) c.capture.reset();
         multi_touch = false;
+    }
+    void update_pinch() {
+        const auto &[a, b] = contacts;
+        float distance = std::hypot(float(a.x - b.x), float(a.y - b.y));
+        float cx = (a.x + b.x - surface_w) * .5f;
+        float cy = (a.y + b.y - surface_h) * .5f;
+        if (start_distance == 0.f) {
+            if (distance < 2.f) return;
+            start_distance = distance;
+            start_zoom = zoom;
+            anchor_x = (cx - pan_x) / zoom;
+            anchor_y = (cy - pan_y) / zoom;
+            return;
+        }
+        // Pointer reports arrive separately. Use the original separation and
+        // image anchor so a clamped intermediate report cannot shift the result.
+        zoom = std::clamp(start_zoom * (distance / start_distance), 1.f, 4.f);
+        pan_x = cx - anchor_x * zoom;
+        pan_y = cy - anchor_y * zoom;
     }
     CanvasRegion photo_box() {
         const auto &d = image->descriptor();
@@ -405,6 +425,8 @@ struct Gallery {
                 c.y = p.y;
                 if (contacts[0].capture.active() && contacts[1].capture.active()) {
                     multi_touch = true;
+                    start_distance = 0.f;
+                    if (viewing && image) update_pinch();
                 } else {
                     down_x = p.x;
                     down_y = p.y;
@@ -417,30 +439,20 @@ struct Gallery {
         if (it == contacts.end()) return;
         auto &finger = *it;
         auto &other = &finger == &contacts[0] ? contacts[1] : contacts[0];
-        if (p.action() == PointerPhase::move) {
-            if (viewing && image && (other.capture.active() || multi_touch || zoom > 1.f)) {
+        if (p.action() == PointerPhase::move || p.action() == PointerPhase::up) {
+            int dx = p.x - finger.x, dy = p.y - finger.y;
+            finger.x = p.x;
+            finger.y = p.y;
+            if ((dx || dy) && viewing && image && (multi_touch || zoom > 1.f)) {
                 auto before = photo_box();
                 if (other.capture.active()) {
-                    float old_dist = std::hypot(float(finger.x - other.x), float(finger.y - other.y));
-                    float dist = std::hypot(float(p.x - other.x), float(p.y - other.y));
-                    if (old_dist >= 2.f) {
-                        float next = std::clamp(zoom * dist / old_dist, 1.f, 4.f);
-                        float factor = next / zoom;
-                        float cx = (finger.x + other.x - surface_w) * .5f;
-                        float cy = (finger.y + other.y - surface_h) * .5f;
-                        pan_x = cx + (pan_x - cx) * factor + (p.x - finger.x) * .5f;
-                        pan_y = cy + (pan_y - cy) * factor + (p.y - finger.y) * .5f;
-                        zoom = next;
-                    }
+                    update_pinch();
                 } else {
-                    pan_x += p.x - finger.x;
-                    pan_y += p.y - finger.y;
+                    pan_x += dx;
+                    pan_y += dy;
                 }
                 if (photo_box() != before) draw();
             }
-            finger.x = p.x;
-            finger.y = p.y;
-            return;
         }
         if (!p.ended()) return;
         (void)finger.capture.release(p);

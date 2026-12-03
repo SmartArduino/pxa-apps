@@ -8,10 +8,18 @@ const wasi = new WASI({version:'preview1'});
 const pending = new Map();
 const closed = [];
 const fsCalls = [];
+let generation, canvas, imageBox;
 const imports = {wasi_snapshot_preview1:wasi.wasiImport, 'pxa.core.v2':{pxa_call(route,token,address,size) {
     const service = route & 0xffff, op = route >>> 16;
     const payload = Buffer.from(app.memory.buffer,address,size);
-    if (service === 21 && op === 6) {
+    if (service === 3 && op === 1) {
+        generation=payload.readUInt32LE(4);
+    } else if (service === 3 && op === 8) {
+        canvas=payload.readUInt32LE(4);
+        for (let at=12; at<payload.length; at+=4+payload.readUInt16LE(at+2)) {
+            if (payload[at]===11) imageBox=[0,4,8,12].map(offset=>payload.readInt32LE(at+4+offset));
+        }
+    } else if (service === 21 && op === 6) {
         assert.equal(payload.readUInt16LE(8),3); // FILE
         pending.set(payload.readBigUInt64LE(),token);
     } else if (service === 1 && op === 2) {
@@ -70,10 +78,44 @@ complete(second,imgB);
 complete(first,imgA); // A late reply must release the old image and preserve the new one.
 assert.ok(closed.includes(imgA));
 assert.ok(!closed.includes(imgB));
+assert.equal(event(17,0x8005,0n,Buffer.from([1])),1);
+const originalBox=imageBox;
+assert.ok(originalBox && originalBox[2]>0);
+function pointer(id,phase,x,y) {
+    const p=Buffer.alloc(36);
+    p.writeUInt32LE(1); p.writeUInt32LE(canvas,4); p.writeUInt32LE(generation,8);
+    p.writeUInt16LE(7,12); p[24]=id; p[25]=phase; p.writeInt32LE(x,28); p.writeInt32LE(y,32);
+    assert.equal(event(3,0x8001,0n,p),1);
+}
+// Change orientation, distance and report order without lifting the fingers.
+// All orientations describe the same circle around (160,285).
+function pose(dx,dy,phase=1,order=[0,1]) {
+    for (const id of order) {
+        const sign=id ? 1 : -1;
+        pointer(id,phase,160+sign*dx,285+sign*dy);
+    }
+}
+pose(0,20,0);
+pose(20,0); // Temporarily closer after only one MOVE, then back to the starting distance.
+assert.deepEqual(imageBox,originalBox);
+for (const [dx,dy] of [[0,40],[24,32],[40,0]]) {
+    pose(dx,dy,1,[1,0]);
+    assert.equal(imageBox[2],originalBox[2]*2);
+}
+pose(120,0); // 6x requested, 4x displayed.
+assert.equal(imageBox[2],originalBox[2]*4);
+pose(0,40);
+assert.equal(imageBox[2],originalBox[2]*2);
+pose(0,20); pose(0,20,2);
+assert.deepEqual(imageBox,originalBox);
+pose(0,20,0);
+pointer(1,2,160,345); // A coalesced last movement can arrive with UP.
+assert.equal(imageBox[2],originalBox[2]*2);
+pointer(0,2,160,265);
 view(empty,'空文件.png',0);
 assert.ok(closed.includes(imgB));
 assert.ok(!pending.has(empty));
 assert.deepEqual(fsCalls,[]);
 app.pxa_app_stop(0);
 for (const handle of [first,second,empty,imgA,imgB]) assert.equal(closed.filter(h=>h===handle).length,1);
-console.log('JPEG and PNG VIEW handles, superseded decode, zero size and exactly-once release passed.');
+console.log('JPEG/PNG VIEW, resource lifetime and two-pointer zoom regressions passed.');
