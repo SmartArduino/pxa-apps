@@ -1,0 +1,20 @@
+{
+  "format": "pxa-package-source-0.2",
+  "id": "pxa-gallery",
+  "name": "图库",
+  "version": "0.1.0",
+  "release_sequence": 1,
+  "description": "浏览本地图片目录，查看 JPEG 和 PNG 照片。",
+  "publisher": {"handle": "lucinhu", "display_name": "lucinhu"},
+  "icon": "assets/icon.png",
+  "file_handlers": ["image/jpeg", "image/png"],
+  "min_sdk": [2, 1], "target_sdk": [2, 1], "compile_sdk": [2, 1],
+  "build": {"system": "cmake", "source_dir": ".", "linear_memory": {"maximum_bytes": 1048576, "pinned": false}},
+  "components": [{
+    "id": "main", "kind": "ui", "cmake_target": "pxa_main",
+    "services": ["ui", "storage", "permission", "clock", "window", {"name":"fs","min_version":[0,3]}, {"name":"assets","min_version":[2,7]}],
+    "wasi": {"version":"preview1", "libc":"wasi-libc", "features":["monotonic-clock","wall-clock"]}
+  }],
+  "permissions": [{"name":"fs.user-directory","scope":"read","required":false}],
+  "interaction": {"schema":"pxa-app-interaction-1","profiles":[{"id":"touch","kind":"touch","complete":true,"contacts":1,"min_width":240,"min_height":210,"requires":{"tap":"tap"}}]}
+}

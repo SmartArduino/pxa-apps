@@ -1,8 +1,8 @@
 {
   "format": "pxa-package-source-0.2",
   "id": "pxa-local-video",
-  "version": "0.5.12",
-  "release_sequence": 19,
+  "version": "0.5.13",
+  "release_sequence": 20,
   "min_sdk": [2, 1],
   "target_sdk": [2, 1],
   "compile_sdk": [2, 1],
