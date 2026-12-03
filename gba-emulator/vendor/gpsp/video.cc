@@ -373,44 +373,25 @@ static void render_scanline_text_fast(u32 layer,
     pixel_run -= todraw;
   }
 
-  if (!end)
-    return;
+  // A 240-pixel scanline can cross one 256-pixel screen block.
+  while (end) {
+    u32 tiles = MIN(end, pixel_run) / 8;
+    for (u32 i = 0; i < tiles; i++, dest_ptr += 8) {
+      u16 tile = eswap16(*map_ptr++);
+      if (tile & 0x400)
+        render_tile_Nbpp<stype, rdtype, is8bpp, isbase, true>(
+          bg_comb, px_comb, dest_ptr, tile, tile_base, vflip_off, paltbl);
+      else
+        render_tile_Nbpp<stype, rdtype, is8bpp, isbase, false>(
+          bg_comb, px_comb, dest_ptr, tile, tile_base, vflip_off, paltbl);
+    }
 
-  // Now render full tiles
-  u32 todraw = MIN(end, pixel_run) / 8;
-
-  for (u32 i = 0; i < todraw; i++, dest_ptr += 8) {
-    u16 tile = eswap16(*map_ptr++);
-    if (tile & 0x400)   // Tile horizontal flip
-      render_tile_Nbpp<stype, rdtype, is8bpp, isbase, true>(
-        bg_comb, px_comb, dest_ptr, tile, tile_base, vflip_off, paltbl);
-    else
-      render_tile_Nbpp<stype, rdtype, is8bpp, isbase, false>(
-        bg_comb, px_comb, dest_ptr, tile, tile_base, vflip_off, paltbl);
-  }
-
-  end -= todraw * 8;
-  pixel_run -= todraw * 8;
-
-  if (!end)
-    return;
-
-  // Switch to the next char block if we ran out of tiles
-  if (!pixel_run)
+    end -= tiles * 8;
+    if (tiles * 8 < pixel_run)
+      break;
     map_ptr = second_ptr;
-
-  todraw = end / 8;
-  for (u32 i = 0; i < todraw; i++, dest_ptr += 8) {
-    u16 tile = eswap16(*map_ptr++);
-    if (tile & 0x400)   // Tile horizontal flip
-      render_tile_Nbpp<stype, rdtype, is8bpp, isbase, true>(
-        bg_comb, px_comb, dest_ptr, tile, tile_base, vflip_off, paltbl);
-    else
-      render_tile_Nbpp<stype, rdtype, is8bpp, isbase, false>(
-        bg_comb, px_comb, dest_ptr, tile, tile_base, vflip_off, paltbl);
+    pixel_run = 256;
   }
-
-  end -= todraw * 8;
 
   // Finalize the tile rendering the left side of it (from 0 up to "end").
   if (end) {

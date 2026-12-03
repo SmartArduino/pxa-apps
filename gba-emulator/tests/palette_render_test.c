@@ -8,9 +8,9 @@
 
 static unsigned pixel(unsigned layer,unsigned x,unsigned y) {
     unsigned ctrl=read_ioreg(REG_BGxCNT(layer));
-    x=(x+read_ioreg(REG_BGxHOFS(layer)))&255;
+    x=(x+read_ioreg(REG_BGxHOFS(layer)))&((ctrl&0x4000)?511:255);
     y=(y+read_ioreg(REG_BGxVOFS(layer)))&255;
-    unsigned offset=((ctrl>>8)&31)*2048+((y/8)*32+x/8)*2;
+    unsigned offset=(((ctrl>>8)&31)+(x/256))*2048+((y/8)*32+(x%256)/8)*2;
     unsigned tile=eswap16(address16(vram,offset));
     unsigned tx=x&7,ty=y&7;
     if(tile&0x400)tx=7-tx;
@@ -28,9 +28,11 @@ int main(int argc,char **argv) {
     /* Every palette, both flips, zero nibbles and all byte values. */
     for(unsigned layer=0;layer<2;++layer) {
         for(unsigned i=0;i<32*16;++i)vram[layer*16384+i]=(u8)(i*53+layer*17);
-        for(unsigned i=0;i<1024;++i)
-            address16(vram,0x8000+layer*2048+i*2)=eswap16((i%16)|((i%4)<<10)|((i%16)<<12));
-        write_ioreg(REG_BGxCNT(layer),((16+layer)<<8)|(layer<<2)|layer);
+        for(unsigned i=0;i<2048;++i) {
+            unsigned tile=i+i/1024;
+            address16(vram,0x8000+layer*4096+i*2)=eswap16((tile%16)|((tile%4)<<10)|((tile%16)<<12));
+        }
+        write_ioreg(REG_BGxCNT(layer),((16+layer*2)<<8)|(layer<<2)|layer);
     }
     for(unsigned i=0;i<256;++i)write_memory16(0x05000000+i*2,(i*137)&0x7fff);
     uint16_t *saved=gba_screen_pixels;
@@ -40,7 +42,13 @@ int main(int argc,char **argv) {
     for(unsigned shift=0;shift<8;++shift)
     for(unsigned layers=1;layers<=3;++layers) {
         write_ioreg(REG_DISPCNT,layers<<8);
-        write_ioreg(REG_BG0HOFS,shift);write_ioreg(REG_BG1HOFS,(shift+3)&7);
+        /* Exercise 256-pixel wrap and both halves of a 512-pixel map. */
+        static const unsigned scroll_base[]={0,248,256,504};
+        for(unsigned layer=0;layer<2;++layer) {
+            unsigned ctrl=read_ioreg(REG_BGxCNT(layer))&~0x4000u;
+            write_ioreg(REG_BGxCNT(layer),ctrl|((pass>=2||layer)?0x4000:0));
+            write_ioreg(REG_BGxHOFS(layer),scroll_base[pass]+((shift+layer*3)&7));
+        }
         /* Writes after the cache is populated must invalidate it, including
          * byte replication, paired writes, and the global backdrop color. */
         if(pass==1)write_memory8(0x05000000+(shift*32+6),shift*17);
