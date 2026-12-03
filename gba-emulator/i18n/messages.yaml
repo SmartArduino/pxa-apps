@@ -1,22 +1,6 @@
 namespace: app.pxa-gba
 default_locale: en-US
 messages:
-  ui.core.gpsp:
-    source: "gpSP"
-    context: Default GBA emulator core selector
-    max_bytes: 24
-  ui.core.native:
-    source: "Native"
-    context: Experimental GBA emulator core selector
-    max_bytes: 24
-  ui.core.fallback:
-    source: "Native core unavailable. Using gpSP."
-    context: GBA emulator core fallback notification
-    max_bytes: 112
-  ui.core.cartridge.saves:
-    source: "The native core supports in-game saves. Switch to gpSP for snapshots."
-    context: GBA snapshot notice when using the native core
-    max_bytes: 112
   ui.title:
     source: "Game Boy Advance Emulator"
     context: GBA ui title menu label

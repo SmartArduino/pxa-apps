@@ -7,10 +7,6 @@ set(EMU_ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/core.c"
     "${GPSP}/serial.c" "${GPSP}/rfu.c" "${GPSP}/serial_proto.c")
 set(EMU_ENGINE_INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/port" "${GPSP}")
 set(EMU_ENGINE_DEFINITIONS INLINE=inline ROM_BUFFER_SIZE=2 PXA_GPSP_BOUNDED_CACHE=1)
-if(NOT EMU_NATIVE_TEST AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/pxa_native_gba.h")
-    list(APPEND EMU_ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/native_core.c")
-    list(APPEND EMU_ENGINE_DEFINITIONS PXA_EMU_NATIVE_GBA=1)
-endif()
 # Read on every configure so the shared build cache cannot retain profiling.
 if(EMU_NATIVE_TEST)
     list(APPEND EMU_ENGINE_DEFINITIONS PXA_GBA_IDLE_TEST=1)

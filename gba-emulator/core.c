@@ -1,8 +1,5 @@
 /* PXA gpSP adapter. GPL-2.0-or-later. */
 #include "core.h"
-#ifdef PXA_EMU_NATIVE_GBA
-#include "native_core.h"
-#endif
 #include "common.h"
 #include "streams/file_stream.h"
 #include <limits.h>
@@ -123,9 +120,6 @@ const char *emu_core_validate(const uint8_t *rom,size_t size) {
     return NULL;
 }
 void emu_core_close(void) {
-#ifdef PXA_EMU_NATIVE_GBA
-    emu_gba_native_close();
-#endif
     memory_term();loaded=false;pcm_frames=sample_remainder=0;buttons=0;
     gba_screen_pixels=NULL;memset(&cartridge,0,sizeof(cartridge));
 }
@@ -185,23 +179,14 @@ const char *emu_core_load(uint8_t *rom,size_t size) {
     return emu_core_load_source(&source,EMU_ROM_CACHE_BUDGET);
 }
 const rom_cache_t *emu_core_rom_cache(void) {
-#ifdef PXA_EMU_NATIVE_GBA
-    if (emu_gba_native_active()) return emu_gba_native_rom_cache();
-#endif
     return &cartridge;
 }
 void emu_core_set_audio_enabled(bool enabled) {
-#ifdef PXA_EMU_NATIVE_GBA
-    if (emu_gba_native_active()) emu_gba_native_set_audio_enabled(enabled);
-#endif
     audio_enabled=enabled;
 }
 void emu_core_frame_render(uint16_t p1,uint16_t p2,bool render) {
     (void)p2;
     if (!loaded) {
-#ifdef PXA_EMU_NATIVE_GBA
-        if (emu_gba_native_active()) emu_gba_native_frame_render(p1, render);
-#endif
         return;
     }
     pcm_frames=0;if(cartridge.error)return;
@@ -228,35 +213,20 @@ void emu_core_frame_render(uint16_t p1,uint16_t p2,bool render) {
 #endif
 }
 const uint16_t *emu_core_video(void) {
-#ifdef PXA_EMU_NATIVE_GBA
-    if (emu_gba_native_active()) return emu_gba_native_video();
-#endif
     return pixels;
 }
 const int16_t *emu_core_audio(size_t *frames) {
-#ifdef PXA_EMU_NATIVE_GBA
-    if (!loaded && emu_gba_native_active()) return emu_gba_native_audio(frames);
-#endif
     if(frames)*frames=loaded&&audio_enabled?pcm_frames:0;
     return pcm;
 }
 size_t emu_core_save_size(void) {
-#ifdef PXA_EMU_NATIVE_GBA
-    if (emu_gba_native_active()) return emu_gba_native_save_size();
-#endif
     return loaded?sizeof(gamepak_backup):0;
 }
 bool emu_core_save_export(uint8_t *out,size_t size) {
-#ifdef PXA_EMU_NATIVE_GBA
-    if (emu_gba_native_active()) return emu_gba_native_save_export(out, size);
-#endif
     if(!loaded||!out||size!=sizeof(gamepak_backup))return false;
     memcpy(out,gamepak_backup,size);return true;
 }
 bool emu_core_save_import(const uint8_t *data,size_t size) {
-#ifdef PXA_EMU_NATIVE_GBA
-    if (emu_gba_native_active()) return emu_gba_native_save_import(data, size);
-#endif
     if(!loaded||!data||size!=sizeof(gamepak_backup))return false;
     memcpy(gamepak_backup,data,size);return true;
 }
