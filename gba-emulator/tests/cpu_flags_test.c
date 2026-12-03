@@ -79,6 +79,62 @@ static void condition_test(void) {
     }
 }
 
+static void thumb_alu_run_test(void) {
+    prepare(0, 5, true);
+    reg[2] = 0x06000013;
+    half(0, 0x46f8);  /* MOV r8,pc */
+    half(2, 0x45c7);  /* CMP pc,r8 */
+    half(4, 0x448f);  /* ADD pc,r1, target 0x0600000d */
+    half(6, 0x2200);  /* Skipped */
+    half(12, 0x4697); /* MOV pc,r2, target 0x06000013 */
+    half(14, 0x2200); /* Skipped */
+    half(18, 0x467b); /* MOV r3,pc */
+    half(20, 0x4760); /* BX r12 */
+    execute_arm_vram(960);
+    assert(reg[8] == 0x06000004 && reg[2] == 0x06000013);
+    assert(reg[3] == 0x06000016 && reg[REG_CPSR] == 0x2000001f);
+
+    const u32 start = 0x06007ffcu;
+    prepare(0, 0, true);
+    reg[REG_PC] = start;
+    half(0x7ffc, 0x2001); /* MOVS r0,#1 */
+    half(0x7ffe, 0x3002); /* ADDS r0,#2, then cross a mapped page */
+    half(0x8000, 0x3004);
+    half(0x8002, 0x3008);
+    half(0x8004, 0x6020); /* STR r0,[r4] */
+    half(0x8006, 0x4760); /* BX r12 */
+    /* A hook changes the next ALU instruction before it is fetched. */
+    assert(cheat_parse(0, "86008002 3010") == CheatNoError);
+    cheat_master_hook = start + 6;
+    execute_arm_vram(960);
+    assert(reg[0] == 23 && read_memory32(reg[4]) == 23);
+    cheat_clear();
+
+    /* End a frame after each individual ALU instruction, including the
+     * page transition. The returned PC and flags belong to that instant. */
+    extern s32 video_count;
+    const unsigned sums[] = {1, 3, 7, 23};
+    for (unsigned count = 1; count <= 4; ++count) {
+        prepare(0, 0, true);
+        reg[REG_PC] = start;
+        write_ioreg(REG_DISPSTAT, 2);
+        write_ioreg(REG_VCOUNT, 227);
+        execute_cycles = video_count = count;
+        assert(completed_frame(execute_arm_vram(count)));
+        assert(reg[REG_PC] == start + 2 * count && reg[0] == sums[count - 1]);
+        assert(reg[REG_CPSR] == 0x3f);
+    }
+    prepare(0, 0, true);
+    reg[REG_PC] = start;
+    idle_loop_target_pc = start + 6;
+    write_ioreg(REG_DISPSTAT, 2);
+    write_ioreg(REG_VCOUNT, 227);
+    execute_cycles = video_count = 8;
+    assert(completed_frame(execute_arm_vram(8)));
+    assert(reg[REG_PC] == idle_loop_target_pc && reg[0] == 7);
+    idle_loop_target_pc = ~0u;
+}
+
 int main(int argc,char **argv) {
     assert(argc==2);FILE *f=fopen(argv[1],"rb");assert(f);
     u8 *rom=malloc(32768);assert(rom&&fread(rom,1,32768,f)==32768);fclose(f);
@@ -125,6 +181,6 @@ int main(int argc,char **argv) {
         execute_arm_vram(10000);
         assert(reg[REG_PC]==0x18&&REG_SPSR(MODE_IRQ)==(flags|0x1f));
     }
-    shifter_test();condition_test();emu_core_close();free(rom);
+    shifter_test();condition_test();thumb_alu_run_test();emu_core_close();free(rom);
     puts("PASS: NZCV, PSR control writes, ARM/Thumb changes, scalar/block stores, SWI and IRQ");
 }

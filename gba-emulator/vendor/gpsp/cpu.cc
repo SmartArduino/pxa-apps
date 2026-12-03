@@ -1292,7 +1292,6 @@ inline cpu_alert_type exec_thumb_block_mem(u32 rn, u32 reglist, s32 &cycles_rema
   c_flag |= (dest < _sc);                                                     \
   calculate_flags_add(dest, _sa, _sb);                                        \
   reg[dest_reg] = dest;                                                       \
-  thumb_pc_offset(2);                                                         \
 }                                                                             \
 
 #define thumb_add_noflags(type, dest_reg, src_a, src_b)                       \
@@ -1312,7 +1311,6 @@ inline cpu_alert_type exec_thumb_block_mem(u32 rn, u32 reglist, s32 &cycles_rema
   u32 dest = _sa + (~_sb) + _sc;                                              \
   calculate_flags_sub(dest, _sa, _sb, _sc);                                   \
   reg[dest_reg] = dest;                                                       \
-  thumb_pc_offset(2);                                                         \
 }                                                                             \
 
 // Affects N/Z flags
@@ -1323,7 +1321,6 @@ inline cpu_alert_type exec_thumb_block_mem(u32 rn, u32 reglist, s32 &cycles_rema
   u32 dest = expr;                                                            \
   calculate_flags_logic(dest);                                                \
   reg[dest_reg] = dest;                                                       \
-  thumb_pc_offset(2);                                                         \
 }                                                                             \
 
 // Decode types: shift, alu_op
@@ -1452,7 +1449,6 @@ inline cpu_alert_type exec_thumb_block_mem(u32 rn, u32 reglist, s32 &cycles_rema
   thumb_shift_##op_type##_##value_type();                                     \
   calculate_flags_logic(dest);                                                \
   reg[rd] = dest;                                                             \
-  thumb_pc_offset(2);                                                         \
 }                                                                             \
 
 #define thumb_test_add(type, src_a, src_b)                                    \
@@ -1463,7 +1459,6 @@ inline cpu_alert_type exec_thumb_block_mem(u32 rn, u32 reglist, s32 &cycles_rema
   u32 dest = _sa + _sb;                                                       \
   c_flag = (dest < _sb);                                                      \
   calculate_flags_add(dest, src_a, src_b);                                    \
-  thumb_pc_offset(2);                                                         \
 }                                                                             \
 
 #define thumb_test_sub(type, src_a, src_b)                                    \
@@ -1473,7 +1468,6 @@ inline cpu_alert_type exec_thumb_block_mem(u32 rn, u32 reglist, s32 &cycles_rema
   const u32 _sb = src_b;                                                      \
   u32 dest = _sa - _sb;                                                       \
   calculate_flags_sub(dest, src_a, src_b, 1);                                 \
-  thumb_pc_offset(2);                                                         \
 }                                                                             \
 
 #define thumb_test_logic(type, expr)                                          \
@@ -1481,24 +1475,7 @@ inline cpu_alert_type exec_thumb_block_mem(u32 rn, u32 reglist, s32 &cycles_rema
   thumb_decode_##type();                                                      \
   u32 dest = expr;                                                            \
   calculate_flags_logic(dest);                                                \
-  thumb_pc_offset(2);                                                         \
 }
-
-#define thumb_hireg_op(expr)                                                  \
-{                                                                             \
-  thumb_pc_offset(4);                                                         \
-  thumb_decode_hireg_op();                                                    \
-  u32 dest = expr;                                                            \
-  thumb_pc_offset(-2);                                                        \
-  if(rd == 15)                                                                \
-  {                                                                           \
-    reg[REG_PC] = dest & ~0x01;                                               \
-  }                                                                           \
-  else                                                                        \
-  {                                                                           \
-    reg[rd] = dest;                                                           \
-  }                                                                           \
-}                                                                             \
 
 // Operation types: imm, mem_reg, mem_imm
 
