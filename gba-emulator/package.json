@@ -13,8 +13,8 @@
     1
   ],
   "id": "pxa-gba",
-  "version": "0.1.50",
-  "release_sequence": 52,
+  "version": "0.1.51",
+  "release_sequence": 53,
   "name": "GBA Emulator",
   "description": "gpSP Game Boy Advance emulator with bounded ROM paging, audio and save states",
   "build": {

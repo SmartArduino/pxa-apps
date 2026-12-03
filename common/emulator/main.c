@@ -32,9 +32,6 @@
 #include "library_folder.h"
 #include "pxa_window.h"
 #include "../pxa_landscape.h"
-#ifdef PXA_EMU_NATIVE_GBA
-#include "native_core.h"
-#endif
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -47,7 +44,7 @@ enum { T_MENU_THEME = 190 };
 enum { T_SURFACE = 1, T_LAYER, T_ROOT, T_DIR, T_ENTRY, T_ROM, T_SAVE_READ,
        T_SAVE_WRITE, T_SAVE_REPLACE, T_AUDIO_PERMISSION, T_AUDIO_OPEN, T_AUDIO_GAIN,
        T_LIMITS, T_CONFIGURE, T_WINDOW, T_MKDIR, T_ASSET, T_STATS, T_MEDIA_PATH, T_RASTER,
-       T_MEDIA_LIMITS, T_ROM_REWIND, T_NATIVE_GBA };
+       T_MEDIA_LIMITS, T_ROM_REWIND };
 enum { MENU, LOADING, PLAYING, PAUSED, ERROR_SCREEN, STATES };
 enum { PAUSE_TOP = 85, PAUSE_PITCH = 21, PAUSE_CHOICES = 8 };
 
@@ -113,9 +110,6 @@ enum { ROM_STREAM_READ_BYTES = 32 * 1024, ROM_STREAM_MAX_CALLS = 32, ROM_STREAM_
 static unsigned rom_stream_capacity, rom_stream_calls;
 static uint32_t rom_load_generation;
 static pxa_rom_file_t rom_file;
-#ifdef PXA_EMU_NATIVE_GBA
-static bool native_available, prefer_native, native_open_pending;
-#endif
 static unsigned rom_paged;
 static unsigned media_read_at_bytes;
 static uint64_t rom_load_started;
@@ -182,7 +176,6 @@ static unsigned rom_load_reply(const pxa_event_t *event) {
         case T_ROM + 101:
         case T_ROM_REWIND:
         case T_SAVE_READ:
-        case T_NATIVE_GBA:
             return (unsigned)event->token;
         default:
             return 0;
@@ -190,9 +183,6 @@ static unsigned rom_load_reply(const pxa_event_t *event) {
 }
 
 static void close_rom_source(void) {
-#ifdef PXA_EMU_NATIVE_GBA
-    native_open_pending = false;
-#endif
 #ifdef EMU_ROM_CACHE_PREFIX_BYTES
     free(rom_cache_prefix);
     rom_cache_prefix = NULL;
@@ -342,13 +332,6 @@ static void scroll_bar(uint16_t *out, unsigned top, unsigned rows, unsigned tota
     rect(out, x, y + (height - thumb) * (uint64_t)top / (total - rows), 2, thumb, UI_ACCENT);
 }
 
-static unsigned library_source_slots(unsigned tabs) {
-#ifdef PXA_EMU_NATIVE_GBA
-    if (tabs && native_available) return tabs + 1;
-#endif
-    return tabs;
-}
-
 static menu_box_t library_tab(unsigned slots, unsigned index) {
     const int counter = count ? 51 : 0;
     return menu_column(menu_margin(), MENU_TAB_TOP, menu_inner_width() - counter,
@@ -358,24 +341,16 @@ static menu_box_t library_tab(unsigned slots, unsigned index) {
 static void paint_library(uint16_t *out) {
     const int w = menu_width(), h = menu_height(), left = menu_margin(), inner = menu_inner_width();
     const unsigned tabs = library_visible_sources();
-    const unsigned slots = library_source_slots(tabs);
     unsigned slot = 0;
     for (; slot < tabs; ++slot) {
         const unsigned n = library_source_at(slot);
-        const menu_box_t box = library_tab(slots, slot);
+        const menu_box_t box = library_tab(tabs, slot);
         menu_button(out, box, box.w >= 69 ? (n ? MENU_ICON_CARD : MENU_ICON_STORAGE) : MENU_ICON_NONE,
                     library_source_label(n),
                     source == n ? UI_ACCENT : UI_CARD);
         if (source == n && menu_focus == MENU_FOCUS_SOURCE)
             menu_focus_mark(out, box, UI_ON_ACCENT);
     }
-#ifdef PXA_EMU_NATIVE_GBA
-    if (slots > tabs) {
-        const char *core = pxa_i18n_cstr(&i18n, prefer_native ? PXA_MSG_UI_CORE_NATIVE : PXA_MSG_UI_CORE_GPSP);
-        menu_button(out, library_tab(slots, slot), MENU_ICON_NONE, core,
-                    menu_focus == MENU_FOCUS_CORE ? UI_ACCENT : UI_CARD);
-    }
-#endif
     if (count) {
         char position[24];
         /* When browsing with touch the viewport may have moved away from the
@@ -875,11 +850,7 @@ static void game_ready(void) {
 }
 
 static void read_cartridge_save(void) {
-    const char *tag = EMU_SAVE_TAG;
-#ifdef PXA_EMU_NATIVE_GBA
-    if (emu_gba_native_active()) tag = "gba-native";
-#endif
-    snprintf(save_path, sizeof(save_path), "%s-%08x.sav", tag, emu_core_checksum());
+    snprintf(save_path, sizeof(save_path), "%s-%08x.sav", EMU_SAVE_TAG, emu_core_checksum());
     snprintf(save_tmp, sizeof(save_tmp), "%s.tmp", save_path);
     saved_crc = 0; save_baseline_valid = 0;
     if(!emu_core_save_size()){game_ready();return;}
@@ -888,27 +859,6 @@ static void read_cartridge_save(void) {
     if (r) game_ready();
 }
 
-#ifdef PXA_EMU_NATIVE_GBA
-static void fallback_to_gpsp(int32_t status) {
-    emu_port_log("EMU NATIVE GBA fallback status=%d", status);
-    prefer_native = false;
-    const char *notice = pxa_i18n_cstr(&i18n, PXA_MSG_UI_CORE_FALLBACK);
-    pxa_window_show_toast(3000, notice, strlen(notice));
-}
-
-static bool try_native_cartridge(void) {
-    if (!prefer_native || rom_size < EMU_ROM_MIN_SIZE || rom_size > EMU_ROM_LIMIT) return false;
-    const int status = emu_gba_native_open(rom_load_token(T_NATIVE_GBA), file, (uint32_t)rom_size);
-    if (status) {
-        fallback_to_gpsp(status);
-        return false;
-    }
-    native_open_pending = true;
-    rom_file.handle = file;
-    file = 0;
-    return true;
-}
-#endif
 static void finish_rom(void) {
     const char *error;
     if(rom_paged){
@@ -1298,13 +1248,6 @@ static void pause_action(unsigned choice) {
         return_to_library();
     } else if (choice == 2) {
         library_return_pending = false;
-#ifdef PXA_EMU_NATIVE_GBA
-        if (emu_gba_native_active()) {
-            const char *notice = pxa_i18n_cstr(&i18n, PXA_MSG_UI_CORE_CARTRIDGE_SAVES);
-            pxa_window_show_toast(3000, notice, strlen(notice));
-            return;
-        }
-#endif
         slots_open();
     } else if (choice == 3) {
         request_audio();
@@ -1352,7 +1295,7 @@ static void exit_tick(void) {
 
 enum menu_action {
     MENU_ACTION_NONE, MENU_ACTION_FIRST, MENU_ACTION_SECOND, MENU_ACTION_THIRD, MENU_ACTION_FOURTH,
-    MENU_ACTION_FLASH, MENU_ACTION_MEDIA, MENU_ACTION_FOLDER, MENU_ACTION_CHOOSE_FOLDER, MENU_ACTION_CORE, MENU_ACTION_RESUME, MENU_ACTION_RETRY,
+    MENU_ACTION_FLASH, MENU_ACTION_MEDIA, MENU_ACTION_FOLDER, MENU_ACTION_CHOOSE_FOLDER, MENU_ACTION_RESUME, MENU_ACTION_RETRY,
     MENU_ACTION_CONFIRM_DELETE, MENU_ACTION_CANCEL_DELETE
 };
 
@@ -1388,15 +1331,11 @@ static enum menu_action menu_action_at(int x, int y) {
         for (unsigned i = 0; i < 3; ++i)
             if (menu_hit(menu_footer(i, count != 0), x, y)) return MENU_ACTION_FIRST + i;
         const unsigned tabs = library_visible_sources();
-        const unsigned slots = library_source_slots(tabs);
         unsigned index = 0;
         for (unsigned n = 0; n < ROM_LIBRARY_SOURCES; ++n) {
             if (!library_source_visible(n)) continue;
-            if (menu_hit(library_tab(slots, index++), x, y)) return MENU_ACTION_FLASH + n;
+            if (menu_hit(library_tab(tabs, index++), x, y)) return MENU_ACTION_FLASH + n;
         }
-#ifdef PXA_EMU_NATIVE_GBA
-        if (slots > tabs && menu_hit(library_tab(slots, tabs), x, y)) return MENU_ACTION_CORE;
-#endif
     }
     return MENU_ACTION_NONE;
 }
@@ -1410,12 +1349,6 @@ static void menu_run_action(enum menu_action action) {
         switch_library_source(action - MENU_ACTION_FLASH);
         menu_focus = MENU_FOCUS_SOURCE;
         redraw = 1;
-#ifdef PXA_EMU_NATIVE_GBA
-    } else if (action == MENU_ACTION_CORE) {
-        prefer_native = !prefer_native;
-        menu_focus = MENU_FOCUS_CORE;
-        redraw = 1;
-#endif
     } else if (mode == STATES) {
         if (action == MENU_ACTION_CONFIRM_DELETE) slot_delete();
         else if (action == MENU_ACTION_CANCEL_DELETE) slot_cancel_delete();
@@ -1584,10 +1517,6 @@ int32_t pxa_app_start(const uint8_t *config, uint32_t size) {
         emu_port_log("EMU SD media path unavailable on this Host");
     }
     emu_core_set_log_sink(core_log);
-#ifdef PXA_EMU_NATIVE_GBA
-    native_available = emu_gba_native_available();
-    prefer_native = false;
-#endif
     pxa_directory_grant_restore(&library_folder);
     open_library();
     emulator_audio_preferences_start(&audio_preferences, apply_audio_preference);
@@ -1613,26 +1542,6 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
     pxa_event_t e;
     if (!pxa_parse_event(data, size, &e)) return PXA_EVENT_UNHANDLED;
     if (library_folder_event(&e)) return PXA_EVENT_HANDLED;
-#ifdef PXA_EMU_NATIVE_GBA
-    int32_t native_status;
-    uint64_t native_handle;
-    if ((unsigned)e.token == T_NATIVE_GBA && (e.token >> 32) &&
-        emu_gba_native_result(&e, e.token, &native_status, &native_handle)) {
-        if (mode != LOADING || e.token != rom_load_token(T_NATIVE_GBA) || !native_open_pending) {
-            if (native_handle) (void)pxa_close_handle(native_handle);
-        } else if (native_status) {
-            fallback_to_gpsp(native_status);
-            /* Reopen for gpSP: the native Host may have advanced the file's
-             * positional-read cookies before its OPEN failed. */
-            select_rom(selected);
-        } else {
-            native_open_pending = false;
-            emu_gba_native_accept(native_handle, &e);
-            read_cartridge_save();
-        }
-        return PXA_EVENT_HANDLED;
-    }
-#endif
     if (emulator_audio_preferences_event(&audio_preferences, &e, apply_audio_preference)) {
         if (audio_preferences.error) emu_port_log("Sound preference storage status=%d", audio_preferences.error);
         return PXA_EVENT_HANDLED;
@@ -1898,17 +1807,11 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             pxa_fs_seek_result_t r;
             if (!pxa_fs_parse_seek(&e, e.token, &r) || r.status) { close_handle(&file); fail("Cannot determine ROM size"); return PXA_EVENT_HANDLED; }
             rom_size = r.position;
-#ifdef PXA_EMU_NATIVE_GBA
-            if (try_native_cartridge()) return PXA_EVENT_HANDLED;
-#endif
             if (pxa_fs_request_seek(rom_load_token(T_ROM + 101), file, 0, PXA_FS_SEEK_START)) {
                 close_handle(&file); fail("Cannot seek ROM");
             }
             return PXA_EVENT_HANDLED;
         }
-#ifdef PXA_EMU_NATIVE_GBA
-        if (rom_event == T_ROM && try_native_cartridge()) return PXA_EVENT_HANDLED;
-#endif
         if (rom_event == T_ROM + 101) {
             pxa_fs_seek_result_t r;
             if (!pxa_fs_parse_seek(&e, e.token, &r) || r.status) { close_handle(&file); fail("Cannot seek ROM"); return PXA_EVENT_HANDLED; }

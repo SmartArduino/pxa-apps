@@ -9,30 +9,16 @@ static __attribute__((noinline,cold)) void menu_controller_action(uint32_t press
         if(!count && menu_focus==MENU_FOCUS_LIST)menu_focus=MENU_FOCUS_REFRESH;
         const unsigned has_tabs=library_visible_sources();
         if(pressed&PXA_CONTROLLER_UP) {
-            if(menu_focus==MENU_FOCUS_SOURCE || menu_focus==MENU_FOCUS_CORE)menu_focus=MENU_FOCUS_REFRESH;
+            if(menu_focus==MENU_FOCUS_SOURCE)menu_focus=MENU_FOCUS_REFRESH;
             else if(menu_focus!=MENU_FOCUS_LIST)menu_focus=count?MENU_FOCUS_LIST:(has_tabs?MENU_FOCUS_SOURCE:MENU_FOCUS_REFRESH);
             else if(selected)--selected;
             else menu_focus=has_tabs?MENU_FOCUS_SOURCE:MENU_FOCUS_REFRESH;
         } else if(pressed&PXA_CONTROLLER_DOWN) {
-            if(menu_focus==MENU_FOCUS_SOURCE || menu_focus==MENU_FOCUS_CORE)menu_focus=count?MENU_FOCUS_LIST:MENU_FOCUS_REFRESH;
+            if(menu_focus==MENU_FOCUS_SOURCE)menu_focus=count?MENU_FOCUS_LIST:MENU_FOCUS_REFRESH;
             else if(menu_focus!=MENU_FOCUS_LIST)menu_focus=has_tabs?MENU_FOCUS_SOURCE:(count?MENU_FOCUS_LIST:MENU_FOCUS_REFRESH);
             else if(selected+1<count)++selected;
             else menu_focus=MENU_FOCUS_REFRESH;
         } else if(pressed&(PXA_CONTROLLER_LEFT|PXA_CONTROLLER_RIGHT|PXA_CONTROLLER_L|PXA_CONTROLLER_R)) {
-#ifdef PXA_EMU_NATIVE_GBA
-            if (native_available && (pressed & (PXA_CONTROLLER_LEFT | PXA_CONTROLLER_RIGHT))) {
-                if (menu_focus == MENU_FOCUS_CORE) {
-                    if (pressed & PXA_CONTROLLER_LEFT) menu_focus = MENU_FOCUS_SOURCE;
-                    redraw = 1;
-                    return;
-                }
-                if (menu_focus == MENU_FOCUS_SOURCE && (pressed & PXA_CONTROLLER_RIGHT) &&
-                    source == library_source_at(has_tabs - 1)) {
-                    menu_focus = MENU_FOCUS_CORE; redraw = 1;
-                    return;
-                }
-            }
-#endif
             if ((pressed & (PXA_CONTROLLER_LEFT | PXA_CONTROLLER_RIGHT)) &&
                 menu_focus != MENU_FOCUS_LIST && menu_focus != MENU_FOCUS_SOURCE) {
                 const unsigned buttons[] = {MENU_FOCUS_REFRESH, MENU_FOCUS_IMPORT, MENU_FOCUS_FOLDER, MENU_FOCUS_EXIT};
@@ -66,9 +52,6 @@ static __attribute__((noinline,cold)) void menu_controller_action(uint32_t press
             else if(menu_focus==MENU_FOCUS_IMPORT)import_roms();
             else if(menu_focus==MENU_FOCUS_FOLDER)library_choose_folder();
             else if(menu_focus==MENU_FOCUS_EXIT)request_exit();
-#ifdef PXA_EMU_NATIVE_GBA
-            else if(menu_focus==MENU_FOCUS_CORE)prefer_native = !prefer_native;
-#endif
             else if(menu_focus==MENU_FOCUS_SOURCE)menu_focus=count?MENU_FOCUS_LIST:MENU_FOCUS_REFRESH;
             else if(count)select_rom(selected);
         }
