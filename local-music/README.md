@@ -24,6 +24,13 @@ AAC 压缩帧交给 Host 音频工作线程解码。
 
 网页可多选上传 MP3、WAV 或 AAC 文件，也可浏览和下载所选目录中的媒体。上传成功后返回播放器即可看到新文件。同名文件会保留，未完成的上传会在连接关闭时取消。离开传输页会关闭监听，空闲会话在 15 分钟后过期。
 
+## 构建
+
+按板型分别构建，安装包仅包含对应架构的 AOT 程序。测试曲目放在 SD 卡，随包资源位于 `assets/`。
+
 ```sh
-tools/app.sh build local-music --source-root local/pxa-apps --target esp32p4,esp32s31
+tools/app.sh build local-music --source-root local/pxa-apps --board doit-gamekit-2
+tools/app.sh build local-music --source-root local/pxa-apps --board espp4-a
 ```
+
+两个安装包分别输出到 `local/app-output/doit-gamekit-2/` 和 `local/app-output/espp4-a/`。

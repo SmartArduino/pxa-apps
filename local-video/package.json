@@ -1,8 +1,8 @@
 {
   "format": "pxa-package-source-0.2",
   "id": "pxa-local-video",
-  "version": "0.5.14",
-  "release_sequence": 21,
+  "version": "0.5.15",
+  "release_sequence": 22,
   "min_sdk": [2, 1],
   "target_sdk": [2, 1],
   "compile_sdk": [2, 1],
@@ -20,6 +20,7 @@
     "id": "main",
     "kind": "ui",
     "cmake_target": "pxa_main",
+    "artifact": "aot",
     "services": [
       "net", "ui", "clock", "log", "permission", "storage",
       {"name": "window", "min_version": [0, 5]},

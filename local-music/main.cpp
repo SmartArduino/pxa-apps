@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 using namespace pxa::ui;
 using namespace pxa::ui::literals;
@@ -31,6 +32,36 @@ namespace glyph {
 constexpr char play[] = "\uf04b", pause[] = "\uf04c", back[] = "\uf053", next[] = "\uf054";
 constexpr char up[] = "\uf077", folder[] = "\uf07b", upload[] = "\uf093", done[] = "\uf00c";
 }
+// Buttons lay out their label as a child in a horizontal row.
+auto action_button(auto&& label, auto click) {
+    return Button(std::forward<decltype(label)>(label)).on_click(std::move(click))
+        .justify(Justify::center).padding(4_dp).height(44_dp);
+}
+
+auto toolbar_button(const char* icon, auto click) {
+    return action_button(icon, std::move(click)).font(Font::icon).width(44_dp);
+}
+
+// The inner row clips a single natural-width filename at the button's padding.
+template<class Click>
+struct FileButton : ViewModifiers {
+    static constexpr Capacity capacity{3, 0, 1};
+    std::string label;
+    Click open;
+
+    FileButton(std::string text, Click click) : label(std::move(text)), open(std::move(click)) {}
+
+    template<class Page> bool render(Page& page, uint32_t parent) {
+        const auto node = page.create(parent, protocol::control, protocol::button);
+        auto& tx = page.transaction();
+        auto content = Row(Text(std::string_view(label)).font(Font::body).rgba(ink)).fill();
+        return node && tx.u8(node, protocol::layout, protocol::row) &&
+            tx.u8(node, protocol::align, uint8_t(Align::center)) &&
+            tx.u64(node, protocol::event_mask, 1) && page.on_click(node, open) &&
+            content.render(page, node);
+    }
+};
+
 std::string time_text(uint64_t ms) {
     char value[24];
     const auto seconds = static_cast<unsigned long long>(ms / 1000);
@@ -682,13 +713,13 @@ struct MusicApp {
         const bool visible = index < std::min(page_size, count);
         std::string label = visible && entries[index].info.kind == pxa::FileKind::directory ? "›  " : "♫  ";
         if (visible) label += entries[index].bytes;
-        return Button(std::move(label)).on_click([this,index] { open_entry(index); }).visible(visible)
-            .background(panel).rgba(ink).text_align(TextAlign::start).font(Font::body).height(36_dp).fill();
+        return FileButton(std::move(label), [this,index] { open_entry(index); }).visible(visible)
+            .background(panel).padding(Padding{12_dp, 0_dp, 12_dp, 0_dp}).height(36_dp).fill();
     }
     auto view() {
         return SafeArea(environment.display(), When(sharing, [this] {
             return Column(Row(Text("局域网传输").font(Font::title).rgba(ink).grow(),
-                       Button(glyph::done).on_click([this]{(void)on_back();}).font(Font::icon)).fill(),
+                       toolbar_button(glyph::done, [this]{(void)on_back();})).fill(),
                    Canvas(qr_canvas,qr_side,qr_side).visible(qr_visible),
                    Text(share_address).rgba(ink),Text(share_status).rgba(accent))
                 .gap(6_dp).padding(10_dp).background(background).fill().fill_height();
@@ -696,36 +727,36 @@ struct MusicApp {
             std::string directory_name = path.empty() ? "音乐目录" : path.substr(path.rfind('/') + 1);
             return Column(
                 Row(Text("本地音乐").rgba(ink).font(Font::title).grow(),
-                    Button(glyph::upload).on_click([this]{
+                    toolbar_button(glyph::upload, [this]{
                         if(transfer){(void)on_back();return;}
                         if(shelf_busy)return;
                         transfer=std::make_unique<media::Transfer>([](std::string_view n){return codec(n)!=Codec::none;}, ".mp3,.wav,.aac");
                         qr_drawn=false;transfer_revision=0;sharing.set(true);
                         share_address.set("");share_status.set(transfer->message);
-                    }).font(Font::icon).width(42_dp).visible(!player_open),
-                    Button(glyph::folder).on_click([this] {
+                    }).visible(!player_open),
+                    toolbar_button(glyph::folder, [this] {
                         if (!shelf_busy) { shelf_busy = true; start_work(choose(false)); }
-                    }).font(Font::icon).width(42_dp).background(panel).rgba(ink).visible(!player_open && !transfer)).gap(8_dp).fill(),
+                    }).background(panel).rgba(ink).visible(!player_open && !transfer)).gap(8_dp).fill(),
                 Text(status).visible(!transfer).font(Font::caption).rgba(muted).fill(),
                 Column(
-                    Row(Button(glyph::up).on_click([this] { go_up(); }).font(Font::icon).visible(!path.empty()),
+                    Row(toolbar_button(glyph::up, [this] { go_up(); }).visible(!path.empty()),
                         Text(directory_name).rgba(muted).grow()).gap(8_dp).fill(),
                     Scroll(Column(item(0),item(1),item(2),item(3),item(4),item(5)).gap(4_dp).fill()).grow().fill(),
-                    Row(Button(glyph::back).on_click([this] { if (page) browse(page - 1, true); }).font(Font::icon).visible(page != 0),
+                    Row(toolbar_button(glyph::back, [this] { if (page) browse(page - 1, true); }).visible(page != 0),
                         Text("第 " + std::to_string(page + 1) + " 页").rgba(muted).grow(),
-                        Button(glyph::next).on_click([this] { if (count > page_size) browse(page + 1, false); }).font(Font::icon).visible(count > page_size)
+                        toolbar_button(glyph::next, [this] { if (count > page_size) browse(page + 1, false); }).visible(count > page_size)
                     ).gap(8_dp).fill()
                 ).gap(6_dp).fill().grow().visible(!transfer && !player_open && bool(root)),
                 Column(
                     Text(track.name).font(Font::body).rgba(ink).text_align(TextAlign::center).fill().height(28_dp),
                     Progress(progress,0,1000).fill(),
                     Text(elapsed).font(Font::caption).rgba(muted).text_align(TextAlign::center).fill(),
-                    Row(Button("-15 秒").on_click([this] { seek(-15000); }).grow(),
-                        Button(transport_label).on_click([this] { toggle(); }).font(Font::icon).background(accent).rgba(background).grow(),
-                        Button("+15 秒").on_click([this] { seek(15000); }).grow()
+                    Row(action_button("-15 秒", [this] { seek(-15000); }).grow(),
+                        action_button(transport_label, [this] { toggle(); }).font(Font::icon).background(accent).rgba(background).grow(),
+                        action_button("+15 秒", [this] { seek(15000); }).grow()
                     ).gap(8_dp).fill(),
-                    Row(Button(glyph::back).on_click([this] { (void)on_back(); }).font(Font::icon).background(panel).rgba(ink).grow(),
-                        Button(repeat_label).on_click([this] { change_repeat_mode(); }).background(panel).rgba(ink).grow()
+                    Row(action_button(glyph::back, [this] { (void)on_back(); }).font(Font::icon).background(panel).rgba(ink).grow(),
+                        action_button(repeat_label, [this] { change_repeat_mode(); }).background(panel).rgba(ink).grow()
                     ).gap(8_dp).fill()
                 ).gap(8_dp).fill().grow().visible(player_open)
             ).gap(10_dp).padding(12_dp).background(background).fill().fill_height();

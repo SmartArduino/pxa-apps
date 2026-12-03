@@ -34,5 +34,6 @@
 在 PXA 工作区根目录运行：
 
 ```sh
-tools/app.sh build local-video --source-root local/pxa-apps --board espp4-a --target esp32p4,esp32s31
+tools/app.sh build local-video --source-root local/pxa-apps --board espp4-a
+tools/app.sh build local-video --source-root local/pxa-apps --board doit-gamekit-2
 ```
