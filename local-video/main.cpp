@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "../common/media/chrome.hpp"
 #include "player.hpp"
 #include "../common/transfer/transfer.hpp"
 #include <memory>
@@ -133,7 +134,7 @@ private:
     void clear_listing();
     void handle(unsigned id);
     bool go_back();
-    void play_file(pxa_fs_at_result_t file, bool listed);
+    void play_file(pxa_fs_at_result_t file, bool listed, bool repeating = false);
     void cancel_repeat();
     void repeat_failed();
     void repeat_finished_video();
@@ -149,7 +150,7 @@ private:
     void draw_hud(const Hud& layout, int x, int y);
     void hud_text(int x, int y, int w, int h, std::string_view text,
                   uint32_t color, uint8_t role, uint8_t align = PXA_CANVAS_ALIGN_LEFT);
-    void button(unsigned id, int x, int y, int w, int h, const char* label, bool primary = false);
+    void button(unsigned id, int x, int y, int w, int h, media::ToolbarIcon icon, bool primary = false);
     void draw_chevron(int x, int y, int direction, int radius, uint32_t color);
     void draw_icon(int cx, int cy, Icon icon, uint32_t color);
     bool storage_event(const pxa_event_t& e);
@@ -437,8 +438,7 @@ bool App::go_back() {
         player.stop();
         pxa_window_keep_screen_on(0);
         pxa_window_set_orientation(PXA_ORIENTATION_SYSTEM);
-        const pxa_window_config_t standard{};
-        pxa_window_configure(&standard);
+        media::tint_system_bars(pxa_canvas_rgba(background), true);
         dirty = true;
         selected = 0;
         return true;
@@ -453,11 +453,16 @@ bool App::go_back() {
     return true;
 }
 
-void App::play_file(pxa_fs_at_result_t file, bool listed) {
+void App::play_file(pxa_fs_at_result_t file, bool listed, bool repeating) {
     in_player = true;
     listed_video = listed;
     if (!listed && repeat_mode == media::RepeatMode::folder) repeat_mode = media::RepeatMode::one;
-    dragging = repeat_handled = false;
+    dragging = false;
+    repeat_handled = repeating;
+    if (!repeating) {
+        show_controls = false;
+        hide_controls_at = 0;
+    }
     repeat_error = nullptr;
     selected = 0;
     player.open(file);
@@ -481,7 +486,8 @@ void App::repeat_failed() {
 
 void App::repeat_finished_video() {
     if (player.state != Player::State::ended) {
-        repeat_handled = false;
+        // Keep automatic seek/open part of the same transition until playback resumes.
+        if (player.state == Player::State::playing) repeat_handled = false;
         return;
     }
     if (dragging || repeat_handled) return;
@@ -538,7 +544,7 @@ bool App::repeat_event(const pxa_event_t& e) {
         else if (repeat_scanning) repeat_directory = opened.handle;
         else {
             video_name = std::move(repeat_name);
-            play_file(opened, true);
+            play_file(opened, true, true);
         }
     } else if (pxa_fs_parse_directory(&e, repeat_request, &found)) {
         repeat_request = 0;
@@ -564,8 +570,7 @@ void App::enter_player() {
     hud_created = player_base = hud_progress_dirty = false;
     pxa_window_fullscreen();
     pxa_window_keep_screen_on(1);
-    show_controls = false;
-    hide_controls_at = rotation_deadline = 0;
+    rotation_deadline = 0;
     const auto& window = ui.viewport.window;
     const auto& display = ui.viewport.display;
     const auto& video = player.movie.video;
@@ -657,12 +662,11 @@ void App::handle(unsigned id) {
     }
 }
 
-void App::button(unsigned id, int x, int y, int w, int h, const char* label, bool primary) {
+void App::button(unsigned id, int x, int y, int w, int h, media::ToolbarIcon icon, bool primary) {
     if (w <= 0 || h <= 0) return;
     const bool focus = selected == id;
-    if (focus) ui.rect(x - 2, y - 2, w + 4, h + 4, accent, 9);
-    ui.rect(x, y, w, h, primary ? accent : panel, 7);
-    ui.text(x + 3, y + (h - 16) / 2, w - 6, label, primary ? accent_ink : ink, 0, 1);
+    ui.rect(x, y, w, h, primary ? accent : focus ? 0x28444a : panel, 7);
+    media::draw_toolbar_icon(ui, icon, x+w/2, y+h/2, primary ? accent_ink : focus ? accent : ink);
     ui.hit(id, x, y, w, h);
 }
 
@@ -716,9 +720,9 @@ void App::draw_browser() {
     const auto total = int64_t(entry_end()) * row_height;
     const int height = reading ? list_height() : int(std::min<int64_t>(list_height(), total));
     const int bottom = list_top + height;
-    ui.text(x, 12, width - 164, "本地视频", ink, 2);
-    button(transfer_button,right-156,8,60,34,"传输");
-    button(choose, right - 92, 8, 92, 34, "选择目录", !root);
+    ui.text(x, 12, width - 102, "本地视频", ink, 2);
+    button(transfer_button, right-96, 8, 44, 34, media::ToolbarIcon::transfer);
+    button(choose, right-44, 8, 44, 34, media::ToolbarIcon::folder, !root);
     ui.rect(x, path_top, width, 36, panel, 9);
     if (!path.empty()) {
         if (selected == up) ui.rect(x + 2, path_top + 1, 36, 34, accent, 10);
@@ -784,9 +788,11 @@ void App::hud_text(int x, int y, int w, int h, std::string_view text,
                    uint32_t color, uint8_t role, uint8_t align) {
     if (w <= 0 || h <= 0 || text.empty()) return;
     const auto& origin = ui.viewport.content;
-    pxa_canvas_text_box_role(&ui.frame, x + origin.x, y + origin.y, w, h,
+    ui.clip(x, y, w, h);
+    pxa_canvas_text_box_role(&ui.frame, x + origin.x, y + origin.y, align == PXA_CANVAS_ALIGN_LEFT ? 4096 : w, h,
         pxa_canvas_rgba(color), role, align, PXA_CANVAS_TEXT_ALIGN_MIDDLE,
         text.data(), text.size());
+    ui.unclip();
 }
 
 void App::draw_hud(const Hud& layout, int x, int y) {
@@ -814,8 +820,7 @@ void App::draw_hud(const Hud& layout, int x, int y) {
     const auto hud_button = [&](unsigned id, int left, Icon icon, bool primary) {
         constexpr int size = 36;
         const int top = layout.wide ? 18 : 28;
-        if (selected == id) ui.rect(x + left - 2, y + top - 2, size + 4, size + 4, ink, 13);
-        ui.rect(x + left, y + top, size, size, primary ? accent : panel, 11);
+        ui.rect(x + left, y + top, size, size, primary ? accent : selected == id ? 0x28444a : panel, 11);
         draw_icon(x + left + size / 2, y + top + size / 2, icon, primary ? accent_ink : ink);
         ui.hit(id, layout.x + left - 2, layout.y + std::max(21, top - 2), size + 4, size + 4);
     };
@@ -896,11 +901,13 @@ bool App::render_player() {
     if (!ui.initialized) hud_created = player_base = false;
 
     const int margin = ui.margin(12);
-    const bool wide = ui.w >= 386;
+    const bool wide = ui.w >= 520;
     const int height = wide ? 59 : 78;
     const Hud layout{margin, std::max(0, ui.h - height - 8), ui.w - margin - 12, std::min(ui.h, height), wide};
+    const bool automatic_restart = repeat_handled && repeat_mode != media::RepeatMode::off &&
+                                   !repeat_error && player.state != State::failed && player.state != State::paused;
     const bool visible = layout.w > 95 && layout.h >= 36 &&
-        (show_controls || dragging || player.state != State::playing);
+        (show_controls || dragging || (player.state != State::playing && !automatic_restart));
     bar_width = 0;
     ui.hit(picture_tap, 0, 0, ui.w, ui.h);
 
@@ -961,18 +968,27 @@ void App::render() {
     }
     if (!reading && scroll_y > scroll_limit()) scroll_to(scroll_y);
     if(transfer) {
-        button(back,ui.margin(10),6,60,34,"返回");
-        ui.text(ui.margin(80),12,ui.w-92,"局域网传输",ink,2);
+        const int left = ui.margin(10);
+        const int width = ui.w - left - 10;
+        ui.rect(left, 3, width, 39, panel, 9);
+        button(back, left + 2, 6, 42, 33, media::ToolbarIcon::back);
+        hud_text(left + 54, 3, width - 64, 39, "局域网传输", ink, PXA_CANVAS_FONT_TITLE);
         if(!transfer->code.empty()) {
             int modules=qrcodegen_getSize(transfer->qr.data())+8;
             int scale=std::clamp((ui.h-112)/modules,1,5);
-            transfer->draw_qr((ui.w-modules*scale)/2,44,scale,[&](int x,int y,int w,int h,bool white){
-                ui.rect(x,y,w,h,white?0xffffff:0);
+            auto origin=ui.viewport.content;
+            transfer->draw_qr(origin.x+(ui.w-modules*scale)/2,origin.y+44,scale,ui.density,[&](int x,int y,int w,int h,bool white){
+                ui.rect(x-origin.x,y-origin.y,w,h,white?0xffffff:0);
             });
             ui.text(4,ui.h-60,ui.w-8,transfer->address.c_str(),ink,0,1);
             std::string pairing="配对码 "+transfer->code;
             ui.text(4,ui.h-32,ui.w-8,pairing.c_str(),accent,0,1);
-        } else ui.text(8,ui.h/2,ui.w-16,transfer->message.c_str(),muted_ink,0,1);
+        } else {
+            const int top = std::max(48, (ui.h - 48) / 2);
+            ui.rect(left, top, width, 48, panel, 10);
+            hud_text(left + 8, top, width - 16, 48, transfer->message, ink,
+                     PXA_CANVAS_FONT_BODY, PXA_CANVAS_ALIGN_CENTER);
+        }
     } else draw_browser();
     const bool partial = !dirty && browser_damage_top < rect.h;
     const int top = partial ? browser_damage_top : 0;
@@ -1028,6 +1044,7 @@ int App::event(const pxa_event_t& e) {
             player.suspend();
             pxa_clock_set_period(0);
         } else {
+            if (!in_player) media::tint_system_bars(pxa_canvas_rgba(background), true);
             if(transfer)transfer->resume();
             pxa_clock_set_period(PXA_CLOCK_MIN_PERIOD_MS);
             if (deferred_pick) {

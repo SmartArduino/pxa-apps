@@ -28,9 +28,16 @@ class Transfer {
     unsigned revision = 1, saved = 0;
     std::string address, code, message;
     std::array<uint8_t, qrcodegen_BUFFER_LEN_FOR_VERSION(4)> qr{};
-    template <class Rect> void draw_qr(int x, int y, int module, Rect rect) const {
+    template <class Rect> void draw_qr(int x, int y, int module, uint32_t density, Rect rect) const {
         if (!serving())
             return;
+        // Canvas snaps a rectangle's origin and length separately. Cover the
+        // span between snapped grid edges so touching modules have no seams.
+        auto span = [density](int start, int length) {
+            auto pixel = [density](int coord) { return int64_t(coord) * density >> 16; };
+            int64_t pixels = pixel(start + length) - pixel(start);
+            return int(((pixels << 16) + density - 1) / density);
+        };
         int n = qrcodegen_getSize(qr.data());
         rect(x, y, (n + 8) * module, (n + 8) * module, true);
         for (int row = 0; row < n; ++row)
@@ -42,8 +49,9 @@ class Transfer {
                 int start = col++;
                 while (col < n && qrcodegen_getModule(qr.data(), col, row))
                     ++col;
-                rect(x + (4 + start) * module, y + (4 + row) * module, (col - start) * module, module,
-                     false);
+                int left = x + (4 + start) * module;
+                int top = y + (4 + row) * module;
+                rect(left, top, span(left, (col - start) * module), span(top, module), false);
             }
     }
 

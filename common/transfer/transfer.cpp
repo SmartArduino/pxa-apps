@@ -309,9 +309,13 @@ bool Transfer::event(const pxa_event_t &e) {
             break;
         }
         file = opened.handle;
-        if (work == Work::upload)
+        if (work == Work::upload) {
+            // The initial socket read may contain both HTTP headers and file bytes.
+            end -= first;
+            std::memmove(buffer.data(), buffer.data() + first, end);
+            first = 0;
             phase = Phase::receive;
-        else {
+        } else {
             remaining = opened.size;
             queue(response_head(200, "application/octet-stream") +
                       "Content-Disposition: attachment\r\nContent-Length: " + std::to_string(remaining) +
@@ -531,7 +535,7 @@ void Transfer::run() {
             phase = Phase::headers;
             activity = now();
         }
-        if (phase == Phase::headers || (phase == Phase::receive && first == end && remaining)) {
+        if (phase == Phase::headers) {
             int n = pxa_io(peer, 1, buffer.data(), buffer.size());
             if (n == PXA_STATUS_WOULD_BLOCK) {
                 arm(peer, PXA_RESOURCE_READY_READ | PXA_RESOURCE_READY_END);
@@ -544,22 +548,36 @@ void Transfer::run() {
             activity = now();
             first = 0;
             end = size_t(n);
-            if (phase == Phase::headers) {
-                size_t old = headers.size();
-                headers.append(reinterpret_cast<const char *>(buffer.data()), std::min(end, 4096 - old));
-                auto pos = headers.find("\r\n\r\n", old > 3 ? old - 3 : 0);
-                if (pos == headers.npos) {
-                    if (headers.size() == 4096)
-                        respond(431, "text/plain");
-                    continue;
-                }
-                first = pos + 4 - old;
-                headers.resize(pos + 4);
-                route();
+            size_t old = headers.size();
+            headers.append(reinterpret_cast<const char *>(buffer.data()), std::min(end, 4096 - old));
+            auto pos = headers.find("\r\n\r\n", old > 3 ? old - 3 : 0);
+            if (pos == headers.npos) {
+                if (headers.size() == 4096)
+                    respond(431, "text/plain");
                 continue;
             }
+            first = pos + 4 - old;
+            headers.resize(pos + 4);
+            route();
+            continue;
         }
         if (phase == Phase::receive) {
+            // Fill consecutive blocks in place so packet boundaries never split SD writes.
+            const size_t target = std::min<uint64_t>(remaining, buffer.size());
+            if (!first && end < target) {
+                int n = pxa_io(peer, 1, buffer.data() + end, target - end);
+                if (n == PXA_STATUS_WOULD_BLOCK) {
+                    arm(peer, PXA_RESOURCE_READY_READ | PXA_RESOURCE_READY_END);
+                    return;
+                }
+                if (n <= 0) {
+                    drop_peer();
+                    continue;
+                }
+                end += n;
+                session_activity = activity = now();
+                if (end < target) continue;
+            }
             if (first < end) {
                 if (end - first > remaining) {
                     close(file);
@@ -574,6 +592,7 @@ void Transfer::run() {
                 }
                 remaining -= n;
                 first += n;
+                if (first == end) first = end = 0;
                 session_activity = activity = now();
             }
             if (!remaining) {

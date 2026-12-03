@@ -1,8 +1,8 @@
 {
   "format": "pxa-package-source-0.2",
   "id": "pxa-local-music",
-  "version": "0.1.3",
-  "release_sequence": 4,
+  "version": "0.1.4",
+  "release_sequence": 5,
   "name": "本地音乐",
   "icon": "assets/icon.png",
   "description": "浏览 SD 卡中的音乐目录，播放 MP3、WAV 和 AAC-LC 音乐。",

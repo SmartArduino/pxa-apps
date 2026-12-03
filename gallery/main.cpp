@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "../common/media/chrome.hpp"
 #include <pxa/app.hpp>
 #include <pxa/canvas.hpp>
 #include <pxa/ui_environment.hpp>
@@ -7,6 +8,7 @@
 #include <pxa_image_decode.h>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 
 namespace {
@@ -43,7 +45,14 @@ struct Gallery {
     pxa::Context *ctx = nullptr;
     Environment<> env;
     CanvasRef canvas;
-    PointerCapture pointer;
+    struct Contact {
+        PointerCapture capture;
+        int x = 0, y = 0;
+    };
+    std::array<Contact, 2> contacts;
+    float zoom = 1.f, pan_x = 0.f, pan_y = 0.f;
+    int surface_w = 0, surface_h = 0;
+    bool multi_touch = false;
     pxa::Permission permission;
     pxa::Directory root, reader;
     pxa::File folder;
@@ -52,9 +61,9 @@ struct Gallery {
     std::optional<pxa::Asset> image;
     std::string path, title, message, photo_error;
     unsigned count = 0, page = 0, list_epoch = 0, photo_epoch = 0;
-    int width = 240, height = 240, down_x = 0, down_y = 0, selected = -1;
+    int left = 0, top = 0, width = 240, height = 240, down_x = 0, down_y = 0, selected = -1;
     bool active = false, tried_restore = false, busy = false, thumbnails_running = false;
-    bool viewing = false, external = false, chrome = true;
+    bool viewing = false, external = false, chrome = false, fill_photo = false;
 
     unsigned visible() const { return std::min(count, slots); }
     std::string child_path(std::string_view name) const {
@@ -66,35 +75,69 @@ struct Gallery {
         int w = (width - 16 - 5 * (cols - 1)) / cols, h = (height - 86 - 5 * (rows - 1)) / rows;
         return {8 + int(i % cols) * (w + 5), 43 + int(i / cols) * (h + 5), w, std::max(28, h)};
     }
+    void reset_view() {
+        zoom = 1.f;
+        pan_x = pan_y = 0.f;
+    }
+    void reset_contacts() {
+        for (auto &c : contacts) c.capture.reset();
+        multi_touch = false;
+    }
+    CanvasRegion photo_box() {
+        const auto &d = image->descriptor();
+        float sx = float(surface_w) / d.width, sy = float(surface_h) / d.height;
+        float scale = (fill_photo ? std::max(sx, sy) : std::min(sx, sy)) * zoom;
+        int w = std::max(1, int(std::lround(d.width * scale)));
+        int h = std::max(1, int(std::lround(d.height * scale)));
+        float limit_x = std::max(0, w - surface_w) * .5f, limit_y = std::max(0, h - surface_h) * .5f;
+        pan_x = std::clamp(pan_x, -limit_x, limit_x);
+        pan_y = std::clamp(pan_y, -limit_y, limit_y);
+        return {int(std::lround((surface_w - w) * .5f + pan_x)),
+                int(std::lround((surface_h - h) * .5f + pan_y)), w, h};
+    }
     void draw() {
         if (!active || !canvas.mounted())
             return;
         const auto metrics = env.display().get();
         const auto safe = safe_rectangle(metrics);
-        const auto dp = [&](int px) { return int(int64_t(px) * 65536 / std::max(1u, metrics.density_q16)); };
+        const auto dp = [&](int px) { return int((int64_t(px) * 65536 + metrics.density_q16 - 1) / metrics.density_q16); };
+        left = dp(safe.x);
+        top = dp(safe.y);
+        const int full_w = dp(metrics.width), full_h = dp(metrics.height);
+        surface_w = full_w;
+        surface_h = full_h;
         width = std::max(1, dp(safe.width));
         height = std::max(1, dp(safe.height));
         if (width < 90 || height < 120)
             return;
         CanvasCommands<3200> c;
-        c.rect(0, 0, width, height, viewing ? 0x10171bff : paper);
+        c.rect(0, 0, full_w, full_h, viewing ? 0x10171bff : paper);
+        auto label = [&](CanvasRegion box, uint32_t color, std::string_view text, uint8_t font, uint8_t align = 0) {
+            c.clip(box);
+            c.text_box(box, color, text, font, align, 1);
+            c.pop_clip();
+        };
         if (viewing) {
             if (image)
-                c.image({0, 0, width, height}, *image, ImageFit::contain);
+                c.image(photo_box(), *image, ImageFit::stretch);
             else
                 c.text_box({8, 40, width - 16, height - 80}, paper,
                            photo_error.empty() ? "正在打开图片…" : photo_error, 1, 1);
             if (chrome) {
-                c.rect(0, 0, width, 38, 0x192e3aef);
-                c.text_box({5, 0, 45, 38}, paper, "返回", 1, 1);
-                c.text_box({56, 1, width - 62, 36}, paper, title, 1);
+                c.rect(0, 0, full_w, top + 38, 0x192e3aef);
+                media::draw_toolbar_icon(c, media::ToolbarIcon::back, left + 23, top + 19, paper);
+                label({left + 49, top, width - 98, 38}, paper, title, 1);
+                media::draw_toolbar_icon(c, fill_photo ? media::ToolbarIcon::contain : media::ToolbarIcon::expand,
+                                         left + width - 24, top + 19, paper);
             }
         } else {
             const auto slash = path.rfind('/');
-            c.text_box({9, 2, width - 103, 36}, ink, path.empty() ? "图库" : path.substr(slash + 1), 2);
-            c.rect(width - 88, 5, 80, 30, ink, 9).text_box({width - 88, 5, 80, 30}, paper, "选择目录", 1, 1);
+            label({left + 9, top + 2, width - 67, 36}, ink, path.empty() ? "图库" : path.substr(slash + 1),
+                       2);
+            c.rect(left + width - 52, top + 4, 44, 34, ink, 9);
+            media::draw_toolbar_icon(c, media::ToolbarIcon::folder, left + width - 30, top + 21, paper);
             if (!count)
-                c.text_box({10, 41, width - 20, height - 82}, muted,
+                c.text_box({left + 10, top + 41, width - 20, height - 82}, muted,
                            busy               ? "正在读取…"
                            : !message.empty() ? message
                            : root             ? "目录中没有图片"
@@ -102,21 +145,26 @@ struct Gallery {
                            1, 1);
             for (unsigned i = 0; i < visible(); ++i) {
                 auto box = cell(i);
+                box.x += left;
+                box.y += top;
                 const auto &item = entries[i];
                 c.rect(box.x, box.y, box.width, box.height, tile, 5);
                 CanvasRegion preview{box.x + 2, box.y + 2, box.width - 4, box.height - 25};
                 if (item.thumbnail)
                     c.image(preview, *item.thumbnail, ImageFit::cover);
                 else
-                    c.text_box(preview, muted, item.directory() ? "文件夹" : "图片", 1, 1);
-                c.text_box({box.x + 4, box.y + box.height - 23, box.width - 8, 22}, ink, item.entry.name(), 0, 1);
+                    media::draw_toolbar_icon(
+                        c, item.directory() ? media::ToolbarIcon::folder : media::ToolbarIcon::landscape,
+                        preview.x + preview.width / 2, preview.y + preview.height / 2, muted);
+                label({box.x + 4, box.y + box.height - 23, box.width - 8, 22}, ink, item.entry.name(), 0, 1);
             }
             if (!path.empty())
-                c.text_box({5, height - 38, 70, 36}, ink, "上一级", 1);
+                media::draw_toolbar_icon(c, media::ToolbarIcon::back, left + 30, top + height - 20, ink);
             if (page)
-                c.text_box({width / 2 - 46, height - 38, 80, 36}, ink, "上一页", 1, 1);
+                media::draw_toolbar_icon(c, media::ToolbarIcon::previous, left + width / 2, top + height - 20,
+                                         ink);
             if (count > slots)
-                c.text_box({width - 80, height - 38, 75, 36}, ink, "下一页", 1, 1);
+                media::draw_toolbar_icon(c, media::ToolbarIcon::next, left + width - 32, top + height - 20, ink);
         }
         (void)canvas.present(c);
     }
@@ -260,7 +308,12 @@ struct Gallery {
     }
     void begin_photo(std::string name, int index) {
         ++photo_epoch;
-        viewing = chrome = true;
+        if (!viewing && active)
+            (void)ctx->window().fullscreen();
+        viewing = true;
+        chrome = fill_photo = false;
+        reset_view();
+        reset_contacts();
         external = index < 0;
         selected = index;
         title = std::move(name);
@@ -306,15 +359,22 @@ struct Gallery {
         }
     }
     void tap(int x, int y) {
+        x -= left;
+        y -= top;
         if (viewing) {
-            if (chrome && x < 52 && y < 38) {
+            if (chrome && y >= 0 && y < 38 && x >= width - 48) {
+                fill_photo = !fill_photo;
+                reset_view();
+                chrome = false;
+                draw();
+            } else if (chrome && x >= 0 && x < 48 && y >= 0 && y < 38) {
                 (void)ctx->window().request_back();
             } else {
                 chrome = !chrome;
                 draw();
             }
         } else if (!busy) {
-            if (y < 40 && x >= width - 90)
+            if (y < 40 && x >= width - 55)
                 list(select_root(false));
             else if (y >= height - 38) {
                 if (x < 72 && !path.empty())
@@ -338,17 +398,59 @@ struct Gallery {
         }
     }
     void touched(const CanvasPointer &p) {
-        if (p.action() == PointerPhase::down && pointer.try_capture(p)) {
-            down_x = p.x;
-            down_y = p.y;
+        if (p.action() == PointerPhase::down) {
+            for (auto &c : contacts) {
+                if (!c.capture.try_capture(p)) continue;
+                c.x = p.x;
+                c.y = p.y;
+                if (contacts[0].capture.active() && contacts[1].capture.active()) {
+                    multi_touch = true;
+                } else {
+                    down_x = p.x;
+                    down_y = p.y;
+                }
+                break;
+            }
+            return;
         }
-        if (!pointer.owns(p) || !p.ended())
+        auto it = std::find_if(contacts.begin(), contacts.end(), [&](const Contact &c) { return c.capture.owns(p); });
+        if (it == contacts.end()) return;
+        auto &finger = *it;
+        auto &other = &finger == &contacts[0] ? contacts[1] : contacts[0];
+        if (p.action() == PointerPhase::move) {
+            if (viewing && image && (other.capture.active() || multi_touch || zoom > 1.f)) {
+                auto before = photo_box();
+                if (other.capture.active()) {
+                    float old_dist = std::hypot(float(finger.x - other.x), float(finger.y - other.y));
+                    float dist = std::hypot(float(p.x - other.x), float(p.y - other.y));
+                    if (old_dist >= 2.f) {
+                        float next = std::clamp(zoom * dist / old_dist, 1.f, 4.f);
+                        float factor = next / zoom;
+                        float cx = (finger.x + other.x - surface_w) * .5f;
+                        float cy = (finger.y + other.y - surface_h) * .5f;
+                        pan_x = cx + (pan_x - cx) * factor + (p.x - finger.x) * .5f;
+                        pan_y = cy + (pan_y - cy) * factor + (p.y - finger.y) * .5f;
+                        zoom = next;
+                    }
+                } else {
+                    pan_x += p.x - finger.x;
+                    pan_y += p.y - finger.y;
+                }
+                if (photo_box() != before) draw();
+            }
+            finger.x = p.x;
+            finger.y = p.y;
             return;
-        (void)pointer.release(p);
-        if (p.action() != PointerPhase::up)
+        }
+        if (!p.ended()) return;
+        (void)finger.capture.release(p);
+        if (multi_touch) {
+            multi_touch = other.capture.active();
             return;
+        }
+        if (p.action() != PointerPhase::up) return;
         const int dx = p.x - down_x, dy = p.y - down_y;
-        if (viewing && !external && std::abs(dx) > 38 && std::abs(dx) > 2 * std::abs(dy)) {
+        if (viewing && !external && zoom == 1.f && std::abs(dx) > 38 && std::abs(dx) > 2 * std::abs(dy)) {
             const int step = dx < 0 ? 1 : -1;
             for (int i = selected + step; i >= 0 && i < int(visible()); i += step)
                 if (!entries[i].directory()) {
@@ -359,9 +461,8 @@ struct Gallery {
             tap(p.x, p.y);
     }
     auto view() {
-        return SafeArea(
-                   env.display(),
-                   Canvas(canvas).on_pointer([this](const CanvasPointer &p) { touched(p); }).fill().fill_height())
+        return Canvas(canvas)
+            .on_pointer([this](const CanvasPointer &p) { touched(p); })
             .background(paper)
             .fill()
             .fill_height();
@@ -372,6 +473,10 @@ struct Gallery {
     }
     void on_foreground(pxa::Context &) {
         active = true;
+        if (viewing)
+            (void)ctx->window().fullscreen();
+        else
+            media::tint_system_bars(paper, false);
         draw();
         if (!tried_restore && !viewing) {
             tried_restore = true;
@@ -381,7 +486,7 @@ struct Gallery {
     }
     void on_background(pxa::Context &) {
         active = false;
-        pointer.reset();
+        reset_contacts();
     }
     pxa::Result<bool> on_event(pxa::Context &, const pxa::Event &e) {
         pxa_event_t raw{e.service, e.opcode, e.token, reinterpret_cast<const uint8_t *>(e.payload.data()),
@@ -411,9 +516,11 @@ struct Gallery {
         if (viewing) {
             ++photo_epoch;
             viewing = false;
+            reset_contacts();
             image.reset();
             if (external)
                 return pxa::BackAction::close;
+            media::tint_system_bars(paper, false);
             draw();
             start_thumbnails();
             return pxa::BackAction::stay;

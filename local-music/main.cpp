@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "../common/media/chrome.hpp"
 #include "music_file.hpp"
 #include "../common/transfer/transfer.hpp"
 #include <memory>
@@ -25,6 +26,11 @@ constexpr char grant_key[] = "music.directory";
 constexpr uint32_t background = 0x111523ff, panel = 0x20273aff;
 constexpr uint32_t ink = 0xf4f4ffff, muted = 0xb5bfdaff, accent = 0xb7a4ffff;
 
+// Glyphs from PXA's bundled icon font (Font::icon).
+namespace glyph {
+constexpr char play[] = "\uf04b", pause[] = "\uf04c", back[] = "\uf053", next[] = "\uf054";
+constexpr char up[] = "\uf077", folder[] = "\uf07b", upload[] = "\uf093", done[] = "\uf00c";
+}
 std::string time_text(uint64_t ms) {
     char value[24];
     const auto seconds = static_cast<unsigned long long>(ms / 1000);
@@ -42,12 +48,13 @@ struct MusicApp {
     Environment<> environment;
     State<uint32_t> revision{0};
     State<std::string> status{"选择 SD 卡上的音乐目录"};
-    State<std::string> elapsed{"0:00 / 0:00"}, transport_label{"播放"};
+    State<std::string> elapsed{"0:00 / 0:00"}, transport_label{glyph::play};
     State<std::string> repeat_label{"播完停止"};
     State<int> progress{0};
     pxa::Permission directory_permission, audio_permission;
     pxa::Directory root, root_reader;
     std::unique_ptr<media::Transfer> transfer;
+    static constexpr int qr_side = 148;
     CanvasRef qr_canvas;
     bool qr_drawn=false;
     State<bool> sharing{false}, qr_visible{false};
@@ -401,7 +408,7 @@ struct MusicApp {
         (void)context->log().write(pxa::LogLevel::info, "LOCAL_MUSIC rate=" + std::to_string(format.rate) +
             " channels=" + std::to_string(format.channels) + " duration_ms=" + std::to_string(total_ms));
         status.set(aac ? "AAC-LC · ADTS" : format.codec == Codec::mp3 ? "MP3" : "WAV · PCM 16 位");
-        transport_label.set("暂停");
+        transport_label.set(glyph::pause);
         const unsigned stride = format.channels * 2;
         const unsigned quantum = (format.rate / 50) * stride;
         std::span<const std::byte> pending;
@@ -560,7 +567,7 @@ struct MusicApp {
         }
         pump_active = false;
         (void)context->window().keep_screen_on(false);
-        transport_label.set("播放");
+        transport_label.set(glyph::play);
         co_return pxa::Result<void>{};
     }
     void kick() {
@@ -574,7 +581,7 @@ struct MusicApp {
         if (want_play) {
             want_play = false;
             ++playback_epoch;
-            transport_label.set("播放");
+            transport_label.set(glyph::play);
             status.set("已暂停");
         } else {
             if (cursor_ms >= total_ms) cursor_ms = 0;
@@ -601,6 +608,7 @@ struct MusicApp {
     }
     void on_foreground(pxa::Context&) {
         foreground = true;
+        media::tint_system_bars(background, true);
         if (transfer) { transfer->resume(); return; }
         if (!root && !shelf_busy) {
             shelf_busy = true;
@@ -622,8 +630,8 @@ struct MusicApp {
                 auto packets=std::make_unique<std::array<CanvasCommands<4000>,4>>();
                 size_t packet=0;
                 int modules=qrcodegen_getSize(transfer->qr.data())+8;
-                int scale=120/modules;
-                transfer->draw_qr((120-modules*scale)/2,0,scale,[&](int x,int y,int w,int h,bool white){
+                int scale=qr_side/modules;
+                transfer->draw_qr((qr_side-modules*scale)/2,0,scale,environment.display().get().density_q16,[&](int x,int y,int w,int h,bool white){
                     if((*packets)[packet].bytes_used()+32>4000 && packet+1<packets->size())++packet;
                     (*packets)[packet].rect(x,y,w,h,white?0xffffffff:0x000000ff);
                 });
@@ -640,7 +648,7 @@ struct MusicApp {
         if(transfer && !transfer->pause_for_prompt())(void)on_back();
         ++playback_epoch;
         wake_player();
-        transport_label.set("播放");
+        transport_label.set(glyph::play);
     }
     pxa::BackAction on_back() {
         if(transfer) {
@@ -680,44 +688,43 @@ struct MusicApp {
     auto view() {
         return SafeArea(environment.display(), When(sharing, [this] {
             return Column(Row(Text("局域网传输").font(Font::title).rgba(ink).grow(),
-                       Button("完成").on_click([this]{(void)on_back();})).fill(),
-                   Canvas(qr_canvas,120,120).visible(qr_visible),
+                       Button(glyph::done).on_click([this]{(void)on_back();}).font(Font::icon)).fill(),
+                   Canvas(qr_canvas,qr_side,qr_side).visible(qr_visible),
                    Text(share_address).rgba(ink),Text(share_status).rgba(accent))
-                .gap(6_dp).padding(10_dp).fill().fill_height();
+                .gap(6_dp).padding(10_dp).background(background).fill().fill_height();
         }, [this] { return Refresh(revision, [this] {
             std::string directory_name = path.empty() ? "音乐目录" : path.substr(path.rfind('/') + 1);
             return Column(
                 Row(Text("本地音乐").rgba(ink).font(Font::title).grow(),
-                    Button("传输").on_click([this]{
+                    Button(glyph::upload).on_click([this]{
                         if(transfer){(void)on_back();return;}
                         if(shelf_busy)return;
                         transfer=std::make_unique<media::Transfer>([](std::string_view n){return codec(n)!=Codec::none;}, ".mp3,.wav,.aac");
                         qr_drawn=false;transfer_revision=0;sharing.set(true);
                         share_address.set("");share_status.set(transfer->message);
-                    }).visible(!player_open),
-                    Button("选择目录").on_click([this] {
+                    }).font(Font::icon).width(42_dp).visible(!player_open),
+                    Button(glyph::folder).on_click([this] {
                         if (!shelf_busy) { shelf_busy = true; start_work(choose(false)); }
-                    }).background(panel).rgba(ink).visible(!player_open && !transfer)).gap(8_dp).fill(),
+                    }).font(Font::icon).width(42_dp).background(panel).rgba(ink).visible(!player_open && !transfer)).gap(8_dp).fill(),
                 Text(status).visible(!transfer).font(Font::caption).rgba(muted).fill(),
                 Column(
-                    Row(Button("上一级").on_click([this] { go_up(); }).visible(!path.empty()),
+                    Row(Button(glyph::up).on_click([this] { go_up(); }).font(Font::icon).visible(!path.empty()),
                         Text(directory_name).rgba(muted).grow()).gap(8_dp).fill(),
                     Scroll(Column(item(0),item(1),item(2),item(3),item(4),item(5)).gap(4_dp).fill()).grow().fill(),
-                    Row(Button("上一页").on_click([this] { if (page) browse(page - 1, true); }).visible(page != 0),
+                    Row(Button(glyph::back).on_click([this] { if (page) browse(page - 1, true); }).font(Font::icon).visible(page != 0),
                         Text("第 " + std::to_string(page + 1) + " 页").rgba(muted).grow(),
-                        Button("下一页").on_click([this] { if (count > page_size) browse(page + 1, false); }).visible(count > page_size)
+                        Button(glyph::next).on_click([this] { if (count > page_size) browse(page + 1, false); }).font(Font::icon).visible(count > page_size)
                     ).gap(8_dp).fill()
                 ).gap(6_dp).fill().grow().visible(!transfer && !player_open && bool(root)),
                 Column(
-                    Text("♫").font(Font::title).rgba(accent).text_align(TextAlign::center).fill(),
-                    Text(track.name).font(Font::body).rgba(ink).text_align(TextAlign::center).fill().grow(),
+                    Text(track.name).font(Font::body).rgba(ink).text_align(TextAlign::center).fill().height(28_dp),
                     Progress(progress,0,1000).fill(),
                     Text(elapsed).font(Font::caption).rgba(muted).text_align(TextAlign::center).fill(),
                     Row(Button("-15 秒").on_click([this] { seek(-15000); }).grow(),
-                        Button(transport_label).on_click([this] { toggle(); }).background(accent).rgba(background).grow(),
+                        Button(transport_label).on_click([this] { toggle(); }).font(Font::icon).background(accent).rgba(background).grow(),
                         Button("+15 秒").on_click([this] { seek(15000); }).grow()
                     ).gap(8_dp).fill(),
-                    Row(Button("返回目录").on_click([this] { (void)on_back(); }).background(panel).rgba(ink).grow(),
+                    Row(Button(glyph::back).on_click([this] { (void)on_back(); }).font(Font::icon).background(panel).rgba(ink).grow(),
                         Button(repeat_label).on_click([this] { change_repeat_mode(); }).background(panel).rgba(ink).grow()
                     ).gap(8_dp).fill()
                 ).gap(8_dp).fill().grow().visible(player_open)
