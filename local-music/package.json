@@ -1,8 +1,8 @@
 {
   "format": "pxa-package-source-0.2",
   "id": "pxa-local-music",
-  "version": "0.1.0",
-  "release_sequence": 1,
+  "version": "0.1.2",
+  "release_sequence": 3,
   "name": "本地音乐",
   "description": "浏览 SD 卡中的音乐目录，播放 MP3、WAV 和 AAC-LC 音乐。",
   "min_sdk": [2, 1],
@@ -18,11 +18,11 @@
     "id": "main",
     "kind": "ui",
     "cmake_target": "pxa_main",
-    "services": ["ui", "clock", "log", "permission", "storage", "window",
+    "services": ["net", "ui", "clock", "log", "permission", "storage", "window",
       {"name": "fs", "min_version": [0, 3]},
       {"name": "audio", "min_version": [0, 16]}
     ],
-    "wasi": {"version": "preview1", "libc": "wasi-libc", "features": ["monotonic-clock", "wall-clock"]}
+    "wasi": {"version": "preview1", "libc": "wasi-libc", "features": ["monotonic-clock", "random", "wall-clock"]}
   }],
   "interaction": {
     "schema": "pxa-app-interaction-1",
@@ -33,6 +33,8 @@
   },
   "permissions": [
     {"name": "audio.playback", "scope": "media", "required": false},
-    {"name": "fs.user-directory", "scope": "read", "required": false}
+    {"name": "fs.user-directory", "scope": "read", "required": false},
+    {"name": "fs.user-directory", "scope": "read-write", "required": false},
+    {"name": "net.listen", "scope": "local-network", "required": false}
   ]
 }

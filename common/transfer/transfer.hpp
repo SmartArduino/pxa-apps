@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <pxa_fs_roots.h>
+#include <pxa_permission.h>
+#include <pxa_network.h>
+#include <pxa_resource.h>
+#include "../../bilibili/vendor/qrcodegen/qrcodegen.h"
+#include <array>
+#include <string>
+#include <string_view>
+
+namespace media {
+// Owned only while the transfer screen is open. Call from the Guest event loop.
+class Transfer {
+  public:
+    using Filter = bool (*)(std::string_view);
+    explicit Transfer(Filter filter, std::string_view extensions);
+    ~Transfer();
+    Transfer(const Transfer &) = delete;
+    bool event(const pxa_event_t &);
+    static bool orphan(const pxa_event_t &);
+    void tick();
+    const auto &destination() const { return grant; }
+    bool serving() const { return !address.empty(); }
+    bool starting() const { return pending && !peer && !listener; }
+    unsigned revision = 1, saved = 0;
+    std::string address, code, message;
+    std::array<uint8_t, qrcodegen_BUFFER_LEN_FOR_VERSION(4)> qr{};
+    template <class Rect> void draw_qr(int x, int y, int module, Rect rect) const {
+        if (!serving())
+            return;
+        int n = qrcodegen_getSize(qr.data());
+        rect(x, y, (n + 8) * module, (n + 8) * module, true);
+        for (int row = 0; row < n; ++row)
+            for (int col = 0; col < n;) {
+                if (!qrcodegen_getModule(qr.data(), col, row)) {
+                    ++col;
+                    continue;
+                }
+                int start = col++;
+                while (col < n && qrcodegen_getModule(qr.data(), col, row))
+                    ++col;
+                rect(x + (4 + start) * module, y + (4 + row) * module, (col - start) * module, module,
+                     false);
+            }
+    }
+
+  private:
+    enum class Work { fs_permission, picker, net_permission, listen, list_root, entry, upload, download };
+    enum class Phase { idle, headers, receive, send, list, download, drain };
+    Filter supported;
+    std::string_view extensions;
+    uint64_t fs_permission = 0, net_permission = 0, root = 0, listener = 0, peer = 0, file = 0, cursor = 0;
+    uint64_t pending = 0, wait = 0, remaining = 0, expected = 0, activity = 0, session_activity = 0;
+    unsigned failed_pairs = 0;
+    Work work{};
+    Phase phase = Phase::idle, after_send = Phase::drain;
+    std::array<uint8_t, 16> grant{};
+    std::array<uint8_t, 8192> buffer{};
+    size_t first = 0, end = 0, sent = 0;
+    std::string headers, output, cookie;
+    uint64_t request(Work);
+    void acquire(Work, const char *, const char *);
+    void fail(int);
+    void drop_peer();
+    void run();
+    void arm(uint64_t, uint32_t);
+    void route();
+    void respond(int, std::string_view, std::string_view = {}, std::string_view = {});
+    void queue(std::string, Phase);
+    void next_entry();
+};
+} // namespace media

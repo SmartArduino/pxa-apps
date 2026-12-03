@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "music_file.hpp"
+#include "../common/transfer/transfer.hpp"
+#include <memory>
 #include "../common/media/decoder.hpp"
+#include "../common/media/repeat.hpp"
 #include <pxa/app.hpp>
 #include <pxa_audio.h>
 #include <pxa_clock.h>
@@ -40,9 +43,16 @@ struct MusicApp {
     State<uint32_t> revision{0};
     State<std::string> status{"选择 SD 卡上的音乐目录"};
     State<std::string> elapsed{"0:00 / 0:00"}, transport_label{"播放"};
+    State<std::string> repeat_label{"播完停止"};
     State<int> progress{0};
     pxa::Permission directory_permission, audio_permission;
     pxa::Directory root, root_reader;
+    std::unique_ptr<media::Transfer> transfer;
+    CanvasRef qr_canvas;
+    bool qr_drawn=false;
+    State<bool> sharing{false}, qr_visible{false};
+    State<std::string> share_address{""}, share_status{""};
+    unsigned transfer_revision=0;
     pxa::File folder;
     std::array<std::byte, 16> grant{};
     static constexpr unsigned page_size = 6;
@@ -52,6 +62,7 @@ struct MusicApp {
     std::string path;
     Track track;
     bool pump_active = false, want_play = false;
+    media::RepeatMode repeat_mode = media::RepeatMode::off;
     uint64_t cursor_ms = 0, total_ms = 0;
     unsigned playback_epoch = 0;
     media::Decoder decoder;
@@ -96,8 +107,8 @@ struct MusicApp {
         redraw();
         co_return pxa::Result<void>{};
     }
-    pxa::Task<void> open_directory(bool restore) {
-        if (restore) {
+    pxa::Task<void> open_directory(bool restore,bool supplied=false) {
+        if (restore && !supplied) {
             auto loaded = co_await context->storage().get(grant_key, grant);
             if (!loaded || *loaded != grant.size()) co_return pxa::Result<void>{};
         }
@@ -193,6 +204,60 @@ struct MusicApp {
         display_progress();
         redraw();
         kick();
+    }
+
+    void change_repeat_mode() {
+        repeat_mode = media::next_repeat_mode(repeat_mode, true);
+        switch (repeat_mode) {
+        case media::RepeatMode::off: repeat_label.set("播完停止"); break;
+        case media::RepeatMode::one: repeat_label.set("单曲循环"); break;
+        case media::RepeatMode::folder: repeat_label.set("目录循环"); break;
+        }
+    }
+
+    pxa::Task<std::optional<Track>> next_track(pxa::Directory& repeat_root, pxa::File& repeat_folder,
+                                               media::RepeatDirectory& order, unsigned epoch) {
+        if (!repeat_root && !repeat_folder) {
+            if (path.empty()) {
+                auto opened = co_await context->fs().open_grant(directory_permission, grant);
+                if (!opened) co_return std::unexpected(opened.error());
+                repeat_root = std::move(*opened);
+            } else {
+                auto opened = co_await root.open(path, directory_mode);
+                if (!opened) co_return std::unexpected(opened.error());
+                repeat_folder = std::move(*opened);
+            }
+        }
+        unsigned examined = 0;
+        std::string name;
+        uint64_t size = 0;
+        while (current(epoch) && repeat_mode == media::RepeatMode::folder) {
+            auto item = repeat_root ? co_await repeat_root.next() : co_await repeat_folder.next();
+            if (!item) co_return std::unexpected(item.error());
+            if (!current(epoch) || repeat_mode != media::RepeatMode::folder) break;
+            if (!*item) {
+                (void)repeat_root.close();
+                (void)repeat_folder.close();
+                name = std::move(order.first_name);
+                size = order.first_size;
+                order = {};
+                break;
+            }
+            auto& file = **item;
+            if (file.info.kind == pxa::FileKind::regular && codec(file.name()) != Codec::none &&
+                order.consider(file.name(), file.info.size, track.name)) {
+                name = std::move(file.bytes);
+                size = file.info.size;
+                break;
+            }
+            if (++examined % 32 == 0) {
+                if (auto tick = co_await context->clock().yield(); !tick)
+                    co_return std::unexpected(tick.error());
+            }
+        }
+        if (name.empty()) co_return std::optional<Track>{};
+        auto full_path = path.empty() ? name : path + "/" + name;
+        co_return std::optional{Track{std::move(name), std::move(full_path), size}};
     }
 
     pxa::Task<void> read_exact(pxa::File& file, uint64_t offset, std::span<uint8_t> data) {
@@ -301,7 +366,7 @@ struct MusicApp {
     }
 
     bool current(unsigned epoch) const { return foreground && want_play && playback_epoch == epoch; }
-    pxa::Task<void> stream(Track playing, unsigned epoch, uint64_t start_ms) {
+    pxa::Task<bool> stream(Track playing, unsigned epoch, uint64_t start_ms) {
         if (!audio_permission) {
             auto acquired = co_await context->permissions().acquire("audio.playback", "media");
             if (!acquired) co_return std::unexpected(acquired.error());
@@ -313,7 +378,7 @@ struct MusicApp {
         auto decoded = encoding == Codec::wav ? co_await inspect_wave(*file, playing.size)
             : co_await inspect_compressed(*file, playing.size, encoding);
         if (!decoded) co_return std::unexpected(decoded.error());
-        if (!current(epoch)) co_return pxa::Result<void>{};
+        if (!current(epoch)) co_return false;
         const Format format = *decoded;
         total_ms = format.duration_ms();
         start_ms = std::min(start_ms, total_ms);
@@ -321,16 +386,18 @@ struct MusicApp {
         display_progress();
         auto opened = co_await context->audio().open_pcm(audio_permission, format.rate, format.channels, true);
         if (!opened) co_return std::unexpected(opened.error());
-        if (!current(epoch)) co_return pxa::Result<void>{};
+        if (!current(epoch)) co_return false;
         auto& speaker = *opened;
-        if (auto graph=co_await speaker.graph(0); !graph) co_return graph;
+        if (auto graph=co_await speaker.graph(0); !graph) co_return std::unexpected(graph.error());
         const bool aac = encoding == Codec::aac;
         if (aac) {
             const auto configured=pxa_audio_configure_encoded(speaker.handle(),PXA_AUDIO_ENCODED_AAC_ADTS);
             if (configured) co_return std::unexpected(pxa::Error(configured));
             pxa_store_u16(encoded.data(),1); pxa_store_u16(encoded.data()+2,0);
         }
-        if (auto set = co_await setup(*file, format.seek_offset(start_ms), format.end); !set) co_return set;
+        if (auto set = co_await setup(*file, format.seek_offset(start_ms), format.end); !set)
+            co_return std::unexpected(set.error());
+        if (!current(epoch)) co_return false;
         (void)context->log().write(pxa::LogLevel::info, "LOCAL_MUSIC rate=" + std::to_string(format.rate) +
             " channels=" + std::to_string(format.channels) + " duration_ms=" + std::to_string(total_ms));
         status.set(aac ? "AAC-LC · ADTS" : format.codec == Codec::mp3 ? "MP3" : "WAV · PCM 16 位");
@@ -434,24 +501,62 @@ struct MusicApp {
                     if (result) co_return std::unexpected(pxa::Error(result));
                 }
                 if (ended && !state->queued_samples && (encoded_state & PXA_AUDIO_ENCODED_DRAINED)) {
-                    want_play = false;
-                    cursor_ms = total_ms;
-                    status.set("播放结束");
-                    display_progress();
                     (void)context->log().write(pxa::LogLevel::info, "LOCAL_MUSIC finished samples=" + std::to_string(submitted));
-                    break;
+                    co_return true;
                 }
             }
             if (current(epoch)) co_await NextTick{*this};
         }
-        co_return pxa::Result<void>{};
+        co_return false;
     }
     pxa::Task<void> pump() {
         const auto epoch = playback_epoch;
-        auto played = co_await stream(track, epoch, cursor_ms);
-        if (epoch == playback_epoch && !played) {
-            want_play = false;
-            report("播放失败", played.error());
+        pxa::Directory repeat_root;
+        pxa::File repeat_folder;
+        media::RepeatDirectory order;
+        while (current(epoch)) {
+            auto played = co_await stream(track, epoch, cursor_ms);
+            if (!current(epoch)) break;
+            if (!played) {
+                want_play = false;
+                report("播放失败", played.error());
+                break;
+            }
+            if (!*played) break;
+            std::optional<Track> following;
+            if (repeat_mode == media::RepeatMode::folder) {
+                auto next = co_await next_track(repeat_root, repeat_folder, order, epoch);
+                if (!current(epoch)) break;
+                if (repeat_mode == media::RepeatMode::folder) {
+                    if (!next) {
+                        want_play = false;
+                        report("无法继续目录循环", next.error());
+                        break;
+                    }
+                    following = std::move(*next);
+                } else {
+                    (void)repeat_root.close();
+                    (void)repeat_folder.close();
+                    order = {};
+                }
+            }
+            if (repeat_mode == media::RepeatMode::off ||
+                (repeat_mode == media::RepeatMode::folder && !following)) {
+                want_play = false;
+                cursor_ms = total_ms;
+                status.set("播放结束");
+                display_progress();
+                break;
+            }
+            cursor_ms = 0;
+            if (following && following->name != track.name) {
+                track = std::move(*following);
+                total_ms = 0;
+                redraw();
+            }
+            display_progress();
+            // Yield between streams so pause/back can interrupt even very short tracks.
+            co_await NextTick{*this};
         }
         pump_active = false;
         (void)context->window().keep_screen_on(false);
@@ -502,6 +607,28 @@ struct MusicApp {
         }
     }
     pxa::Result<bool> on_event(pxa::Context&, const pxa::Event& event) {
+        pxa_event_t raw{event.service,event.opcode,event.token,
+            reinterpret_cast<const uint8_t*>(event.payload.data()),uint32_t(event.payload.size())};
+        if(transfer) {
+            transfer->event(raw);
+            if(event.service==PXA_CLOCK_SERVICE && event.opcode==PXA_CLOCK_TICK)transfer->tick();
+            if(transfer_revision!=transfer->revision) {
+                transfer_revision=transfer->revision;
+                qr_visible.set(!transfer->code.empty());
+                share_address.set(transfer->address);
+                share_status.set(transfer->code.empty()?transfer->message:"配对码 "+transfer->code);
+            } else if(!qr_drawn && !transfer->code.empty() && qr_canvas.mounted()) {
+                auto packets=std::make_unique<std::array<CanvasCommands<4000>,4>>();
+                size_t packet=0;
+                int modules=qrcodegen_getSize(transfer->qr.data())+8;
+                int scale=120/modules;
+                transfer->draw_qr((120-modules*scale)/2,0,scale,[&](int x,int y,int w,int h,bool white){
+                    if((*packets)[packet].bytes_used()+32>4000 && packet+1<packets->size())++packet;
+                    (*packets)[packet].rect(x,y,w,h,white?0xffffffff:0x000000ff);
+                });
+                qr_drawn=bool(qr_canvas.present(std::span{*packets}.first(packet+1)));
+            }
+        } else if(media::Transfer::orphan(raw))return true;
         auto updated = environment.update(event);
         if (event.service == PXA_CLOCK_SERVICE && event.opcode == PXA_CLOCK_TICK) wake_player();
         kick();
@@ -509,11 +636,20 @@ struct MusicApp {
     }
     void on_background(pxa::Context&) {
         foreground = want_play = false;
+        if(transfer && !transfer->starting())(void)on_back();
         ++playback_epoch;
         wake_player();
         transport_label.set("播放");
     }
     pxa::BackAction on_back() {
+        if(transfer) {
+            bool received=transfer->saved!=0;
+            if(received)std::memcpy(grant.data(),transfer->destination().data(),grant.size());
+            transfer.reset();qr_drawn=false;redraw();
+            sharing.set(false);qr_visible.set(false);
+            if(received){shelf_busy=true;start_work(adopt_transfer_directory());}
+            return pxa::BackAction::stay;
+        }
         if (shelf_busy) return pxa::BackAction::stay;
         if (player_open) {
             want_play = player_open = false;
@@ -526,6 +662,13 @@ struct MusicApp {
         return pxa::BackAction::close;
     }
 
+    pxa::Task<void> adopt_transfer_directory() {
+        (void)co_await context->storage().set(grant_key,grant);
+        auto result=co_await open_directory(true,true);
+        shelf_busy=false;
+        if(!result)report("无法打开接收目录",result.error());
+        redraw();co_return pxa::Result<void>{};
+    }
     auto item(unsigned index) {
         const bool visible = index < std::min(page_size, count);
         std::string label = visible && entries[index].info.kind == pxa::FileKind::directory ? "›  " : "♫  ";
@@ -534,14 +677,27 @@ struct MusicApp {
             .background(panel).rgba(ink).text_align(TextAlign::start).font(Font::body).height(36_dp).fill();
     }
     auto view() {
-        return SafeArea(environment.display(), Refresh(revision, [this] {
+        return SafeArea(environment.display(), When(sharing, [this] {
+            return Column(Row(Text("局域网传输").font(Font::title).rgba(ink).grow(),
+                       Button("完成").on_click([this]{(void)on_back();})).fill(),
+                   Canvas(qr_canvas,120,120).visible(qr_visible),
+                   Text(share_address).rgba(ink),Text(share_status).rgba(accent))
+                .gap(6_dp).padding(10_dp).fill().fill_height();
+        }, [this] { return Refresh(revision, [this] {
             std::string directory_name = path.empty() ? "音乐目录" : path.substr(path.rfind('/') + 1);
             return Column(
                 Row(Text("本地音乐").rgba(ink).font(Font::title).grow(),
+                    Button("传输").on_click([this]{
+                        if(transfer){(void)on_back();return;}
+                        if(shelf_busy)return;
+                        transfer=std::make_unique<media::Transfer>([](std::string_view n){return codec(n)!=Codec::none;}, ".mp3,.wav,.aac");
+                        qr_drawn=false;transfer_revision=0;sharing.set(true);
+                        share_address.set("");share_status.set(transfer->message);
+                    }).visible(!player_open),
                     Button("选择目录").on_click([this] {
                         if (!shelf_busy) { shelf_busy = true; start_work(choose(false)); }
-                    }).background(panel).rgba(ink).visible(!player_open)).gap(8_dp).fill(),
-                Text(status).font(Font::caption).rgba(muted).fill(),
+                    }).background(panel).rgba(ink).visible(!player_open && !transfer)).gap(8_dp).fill(),
+                Text(status).visible(!transfer).font(Font::caption).rgba(muted).fill(),
                 Column(
                     Row(Button("上一级").on_click([this] { go_up(); }).visible(!path.empty()),
                         Text(directory_name).rgba(muted).grow()).gap(8_dp).fill(),
@@ -550,7 +706,7 @@ struct MusicApp {
                         Text("第 " + std::to_string(page + 1) + " 页").rgba(muted).grow(),
                         Button("下一页").on_click([this] { if (count > page_size) browse(page + 1, false); }).visible(count > page_size)
                     ).gap(8_dp).fill()
-                ).gap(6_dp).fill().grow().visible(!player_open && bool(root)),
+                ).gap(6_dp).fill().grow().visible(!transfer && !player_open && bool(root)),
                 Column(
                     Text("♫").font(Font::title).rgba(accent).text_align(TextAlign::center).fill(),
                     Text(track.name).font(Font::body).rgba(ink).text_align(TextAlign::center).fill().grow(),
@@ -560,10 +716,12 @@ struct MusicApp {
                         Button(transport_label).on_click([this] { toggle(); }).background(accent).rgba(background).grow(),
                         Button("+15 秒").on_click([this] { seek(15000); }).grow()
                     ).gap(8_dp).fill(),
-                    Button("返回音乐目录").on_click([this] { (void)on_back(); }).background(panel).rgba(ink).fill()
+                    Row(Button("返回目录").on_click([this] { (void)on_back(); }).background(panel).rgba(ink).grow(),
+                        Button(repeat_label).on_click([this] { change_repeat_mode(); }).background(panel).rgba(ink).grow()
+                    ).gap(8_dp).fill()
                 ).gap(8_dp).fill().grow().visible(player_open)
             ).gap(10_dp).padding(12_dp).background(background).fill().fill_height();
-        })).background(background).fill().fill_height();
+        }); }).fill_height()).background(background).fill().fill_height();
     }
 };
 } // namespace local_music

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "player.hpp"
+#include "../common/transfer/transfer.hpp"
+#include <memory>
 #include "../common/media/canvas.hpp"
+#include "../common/media/repeat.hpp"
 #include "pxa_clock.h"
 #include "pxa_file_view.h"
 #include "pxa_permission.h"
@@ -24,9 +27,9 @@ constexpr uint32_t hud_node = 3;
 constexpr uint64_t scrub_refresh_us = 50000;
 constexpr uint32_t background = 0x111820, panel = 0x1d2935, ink = 0xf1f6fb;
 constexpr uint32_t muted_ink = 0xa9bbcb, accent = 0x85e0cf, accent_ink = 0x102b27;
-enum Action : unsigned { choose = 1, up, playback, back, progress_bar, picture_tap, entry_first = 16 };
+enum Action : unsigned { choose = 1, up, playback, back, progress_bar, picture_tap, repeat, transfer_button, entry_first = 16 };
 enum class Open { none, folder, video };
-enum class Icon { back, play, pause, replay };
+enum class Icon { back, play, pause, replay, repeat };
 struct Entry {
     std::string name;
     uint64_t size;
@@ -72,6 +75,8 @@ void display_size(char* out, size_t len, uint64_t bytes) {
 class App {
 public:
     Player player;
+    std::unique_ptr<media::Transfer> transfer;
+    unsigned transfer_revision=0;
     media::Canvas ui;
     bool dirty = true, backgrounded = false, in_player = false;
     void start(const uint8_t* data, uint32_t size);
@@ -94,6 +99,12 @@ private:
     uint64_t at_request = 0, entry_request = 0;
     Open open_kind = Open::none;
     bool picking = false, deferred_pick = false;
+    media::RepeatMode repeat_mode = media::RepeatMode::off;
+    media::RepeatDirectory repeat_order;
+    uint64_t repeat_directory = 0, repeat_request = 0;
+    bool listed_video = false, repeat_scanning = false, repeat_handled = false;
+    const char* repeat_error = nullptr;
+    std::string repeat_name;
     const char* notice = "选择视频所在的文件夹";
     unsigned down_hit = 0, buttons = 0;
     uint8_t pointer_id = 0;
@@ -122,6 +133,13 @@ private:
     void clear_listing();
     void handle(unsigned id);
     bool go_back();
+    void play_file(pxa_fs_at_result_t file, bool listed);
+    void cancel_repeat();
+    void repeat_failed();
+    void repeat_finished_video();
+    void request_repeat_entry();
+    void open_repeat_video(std::string name);
+    bool repeat_event(const pxa_event_t& e);
     void enter_player();
     void keep_controls();
     void render();
@@ -355,13 +373,7 @@ bool App::storage_event(const pxa_event_t& e) {
             storage_error(opened.status);
         }
         else if (open_kind == Open::folder) directory = opened.handle;
-        else {
-            in_player = true;
-            selected = 0;
-            player.open(opened);
-            enter_player();
-            dirty = true;
-        }
+        else play_file(opened, true);
         return true;
     }
     pxa_fs_directory_result_t found{};
@@ -403,8 +415,21 @@ bool App::storage_event(const pxa_event_t& e) {
 }
 
 bool App::go_back() {
+    if (transfer) {
+        bool received=transfer->saved!=0;
+        if(received)grant=transfer->destination();
+        transfer.reset(); selected=transfer_button; dirty=true;
+        if(received) {
+            clear_listing();close(root);path.clear();parent_scroll.clear();
+            uint8_t packet[80];
+            pxa_storage_request_set(packet,sizeof(packet),token(),grant_key,sizeof(grant_key)-1,grant.data(),grant.size());
+            choose_folder(true);
+        }
+        return true;
+    }
     if (in_player) {
         cancel(at_request);
+        cancel_repeat();
         dragging = false;
         in_player = false;
         if (hud_created) ui.invalidate();
@@ -425,6 +450,111 @@ bool App::go_back() {
     const auto position = parent_scroll.empty() ? 0 : parent_scroll.back();
     if (!parent_scroll.empty()) parent_scroll.pop_back();
     load_listing(position);
+    return true;
+}
+
+void App::play_file(pxa_fs_at_result_t file, bool listed) {
+    in_player = true;
+    listed_video = listed;
+    if (!listed && repeat_mode == media::RepeatMode::folder) repeat_mode = media::RepeatMode::one;
+    dragging = repeat_handled = false;
+    repeat_error = nullptr;
+    selected = 0;
+    player.open(file);
+    enter_player();
+    dirty = true;
+}
+
+void App::cancel_repeat() {
+    cancel(repeat_request);
+    close(repeat_directory);
+    repeat_order = {};
+    repeat_scanning = false;
+    repeat_name.clear();
+}
+
+void App::repeat_failed() {
+    cancel_repeat();
+    repeat_error = "无法继续目录循环";
+    dirty = true;
+}
+
+void App::repeat_finished_video() {
+    if (player.state != Player::State::ended) {
+        repeat_handled = false;
+        return;
+    }
+    if (dragging || repeat_handled) return;
+    repeat_handled = true;
+    if (repeat_mode == media::RepeatMode::one) {
+        player.seek(0, false);
+    } else if (repeat_mode == media::RepeatMode::folder) {
+        repeat_scanning = true;
+        if (repeat_directory) return;
+        repeat_request = token();
+        const auto result = path.empty()
+            ? pxa_fs_request_open_grant(repeat_request, permission, grant.data())
+            : pxa_fs_request_open_at(repeat_request, root, path.data(), path.size(),
+                                   PXA_FS_OPEN_READ | PXA_FS_OPEN_DIRECTORY);
+        if (result) repeat_failed();
+    }
+}
+
+void App::request_repeat_entry() {
+    if (!repeat_scanning || !repeat_directory || repeat_request || !directory_reads) return;
+    --directory_reads;
+    repeat_request = token();
+    const auto status = pxa_fs_request_read_directory(repeat_request, repeat_directory);
+    if (status == PXA_STATUS_BUSY || status == PXA_STATUS_WOULD_BLOCK) repeat_request = 0;
+    else if (status) repeat_failed();
+}
+
+void App::open_repeat_video(std::string name) {
+    repeat_scanning = false;
+    if (name.empty()) return repeat_failed();
+    if (name == video_name && player.can_seek()) {
+        player.seek(0, false);
+        return;
+    }
+    repeat_name = std::move(name);
+    repeat_request = token();
+    const auto status = pxa_fs_request_open_at(repeat_request, path.empty() ? root : directory,
+        repeat_name.data(), repeat_name.size(), PXA_FS_OPEN_READ);
+    if (status) repeat_failed();
+}
+
+bool App::repeat_event(const pxa_event_t& e) {
+    if (!repeat_request || e.token != repeat_request || e.service != PXA_FS_SERVICE) return false;
+    pxa_fs_root_result_t granted{};
+    pxa_fs_at_result_t opened{};
+    pxa_fs_directory_result_t found{};
+    if (pxa_fs_parse_root(&e, repeat_request, &granted)) {
+        repeat_request = 0;
+        if (granted.status) repeat_failed();
+        else repeat_directory = granted.handle;
+    } else if (pxa_fs_parse_open_at(&e, repeat_request, &opened)) {
+        repeat_request = 0;
+        if (opened.status) repeat_failed();
+        else if (repeat_scanning) repeat_directory = opened.handle;
+        else {
+            video_name = std::move(repeat_name);
+            play_file(opened, true);
+        }
+    } else if (pxa_fs_parse_directory(&e, repeat_request, &found)) {
+        repeat_request = 0;
+        if (found.status == PXA_STATUS_WOULD_BLOCK || found.status == PXA_STATUS_BUSY) return true;
+        if (found.status) repeat_failed();
+        else if (found.end) {
+            close(repeat_directory);
+            auto first = std::move(repeat_order.first_name);
+            repeat_order = {};
+            open_repeat_video(std::move(first));
+        } else if (found.kind == PXA_FS_KIND_REGULAR) {
+            const std::string_view name(reinterpret_cast<const char*>(found.name), found.name_size);
+            if (supported(name) && repeat_order.consider(name, found.size, video_name))
+                open_repeat_video(std::string(name));
+        }
+    } else return false;
     return true;
 }
 
@@ -470,21 +600,35 @@ void App::keep_controls() {
 }
 
 void App::handle(unsigned id) {
+    if(transfer){if(id==back)go_back();return;}
+    if(id==transfer_button && !in_player && !permission_request && !root_request && !at_request) {
+        transfer=std::make_unique<media::Transfer>(supported, ".avi,.mp4");
+        selected=back;dirty=true;return;
+    }
     if (in_player) {
         if (id == back) go_back();
         else if (id == picture_tap && player.state == Player::State::playing) {
             if (show_controls) show_controls = false;
             else keep_controls();
         }
+        else if (id == repeat) {
+            cancel_repeat();
+            repeat_error = nullptr;
+            repeat_mode = media::next_repeat_mode(repeat_mode, listed_video);
+            keep_controls();
+        }
         else if (id == playback) {
             if (player.state == Player::State::ended) {
+                cancel_repeat();
+                repeat_error = nullptr;
                 show_controls = false;
                 hide_controls_at = 0;
                 selected = 0;
                 player.seek(0, false);
             } else {
                 keep_controls();
-                if (player.state == Player::State::failed) {
+                if (player.state == Player::State::failed && listed_video) {
+                    cancel_repeat();
                     const auto base = path.empty() ? root : directory;
                     if (!at_request && base) open_child(Open::video, base, video_name);
                 } else player.toggle();
@@ -554,6 +698,17 @@ void App::draw_icon(int cx, int cy, Icon icon, uint32_t color) {
         line(-5, -6, -1, -10);
         line(-5, -6, -1, -2);
         break;
+    case Icon::repeat:
+        line(-8, 1, -8, -5);
+        line(-8, -5, 8, -5);
+        line(8, -5, 4, -9);
+        line(8, -5, 4, -1);
+        line(8, -1, 8, 5);
+        line(8, 5, -8, 5);
+        line(-8, 5, -4, 1);
+        line(-8, 5, -4, 9);
+        if (repeat_mode == media::RepeatMode::one) line(0, -2, 0, 2);
+        break;
     }
 }
 void App::draw_browser() {
@@ -561,7 +716,8 @@ void App::draw_browser() {
     const auto total = int64_t(entry_end()) * row_height;
     const int height = reading ? list_height() : int(std::min<int64_t>(list_height(), total));
     const int bottom = list_top + height;
-    ui.text(x, 12, width - 104, "本地视频", ink, 2);
+    ui.text(x, 12, width - 164, "本地视频", ink, 2);
+    button(transfer_button,right-156,8,60,34,"传输");
     button(choose, right - 92, 8, 92, 34, "选择目录", !root);
     ui.rect(x, path_top, width, 36, panel, 9);
     if (!path.empty()) {
@@ -671,12 +827,17 @@ void App::draw_hud(const Hud& layout, int x, int y) {
                           state == State::paused ? Icon::play : Icon::replay;
         hud_button(playback, layout.w - 44, icon, true);
     }
+    hud_button(repeat, layout.w - (has_playback ? 86 : 44), Icon::repeat,
+               repeat_mode != media::RepeatMode::off);
 
     char timing[64];
     std::string_view caption;
-    const bool status = at_request || !player.presented || state == State::failed || state == State::seeking;
+    const bool status = at_request || repeat_error || repeat_request || repeat_scanning ||
+                        !player.presented || state == State::failed || state == State::seeking;
     if (status) {
-        caption = at_request || !*player.message ? "正在读取视频" : player.message;
+        if (repeat_error) caption = repeat_error;
+        else if (repeat_request || repeat_scanning) caption = "正在打开下一个视频";
+        else caption = at_request || !*player.message ? "正在读取视频" : player.message;
     } else if (duration) {
         char elapsed[20], total[20];
         display_time(elapsed, sizeof(elapsed), pos);
@@ -685,7 +846,7 @@ void App::draw_hud(const Hud& layout, int x, int y) {
         caption = timing;
     }
     constexpr int title_left = 55;
-    const int content_right = layout.w - (has_playback ? 53 : 12);
+    const int content_right = layout.w - (has_playback ? 94 : 52);
     const int caption_width = caption.empty() ? 0 : status || player.muted || duration >= 3600000000 ? 152 : 104;
     if (layout.wide) {
         const int caption_left = content_right - caption_width;
@@ -799,7 +960,20 @@ void App::render() {
         return;
     }
     if (!reading && scroll_y > scroll_limit()) scroll_to(scroll_y);
-    draw_browser();
+    if(transfer) {
+        button(back,ui.margin(10),6,60,34,"返回");
+        ui.text(ui.margin(80),12,ui.w-92,"局域网传输",ink,2);
+        if(!transfer->code.empty()) {
+            int modules=qrcodegen_getSize(transfer->qr.data())+8;
+            int scale=std::clamp((ui.h-112)/modules,1,5);
+            transfer->draw_qr((ui.w-modules*scale)/2,44,scale,[&](int x,int y,int w,int h,bool white){
+                ui.rect(x,y,w,h,white?0xffffff:0);
+            });
+            ui.text(4,ui.h-60,ui.w-8,transfer->address.c_str(),ink,0,1);
+            std::string pairing="配对码 "+transfer->code;
+            ui.text(4,ui.h-32,ui.w-8,pairing.c_str(),accent,0,1);
+        } else ui.text(8,ui.h/2,ui.w-16,transfer->message.c_str(),muted_ink,0,1);
+    } else draw_browser();
     const bool partial = !dirty && browser_damage_top < rect.h;
     const int top = partial ? browser_damage_top : 0;
     const pxa_canvas_dirty_rect_t damage{rect.x, rect.y + top, rect.w, rect.h - top};
@@ -814,16 +988,16 @@ int App::event(const pxa_event_t& e) {
     const auto frames = player.presented;
     const bool was_muted = player.muted;
     pxa_file_view_t view{};
-    if (pxa_file_view_parse(&e, &view)) {
+    bool handled_transfer=transfer ? transfer->event(e) : media::Transfer::orphan(e);
+    if (!handled_transfer && pxa_file_view_parse(&e, &view)) {
+        transfer.reset();
         if (view.file.status == PXA_STATUS_OK) {
             cancel(at_request);
             const std::string_view name(view.name, view.name_size);
             if (supported(name)) {
-                in_player = true;
-                dragging = false;
+                cancel_repeat();
                 video_name.assign(name);
-                player.open(view.file);
-                enter_player();
+                play_file(view.file, false);
             } else {
                 close(view.file.handle);
                 storage_error(PXA_STATUS_UNSUPPORTED);
@@ -832,7 +1006,7 @@ int App::event(const pxa_event_t& e) {
             storage_error(view.file.status);
         }
         dirty = true;
-    } else if (!player.event(e)) storage_event(e);
+    } else if (!handled_transfer && !repeat_event(e) && !player.event(e)) storage_event(e);
     pxa_window_snapshot_t window{};
     if (pxa_window_parse_snapshot(&e, e.token, &window) || pxa_window_parse_metrics_changed(&e, &window)) {
         ui.window(window);
@@ -849,6 +1023,8 @@ int App::event(const pxa_event_t& e) {
         down_hit = buttons = 0;
         dragging = touching_list = scrolling = false;
         if (backgrounded) {
+            if(transfer && !transfer->starting())go_back();
+            cancel_repeat();
             player.suspend();
             pxa_clock_set_period(0);
         } else {
@@ -868,7 +1044,7 @@ int App::event(const pxa_event_t& e) {
         if (pointer.phase == PXA_POINTER_DOWN && pointer.generation == ui.ui_generation) {
             down_hit = id;
             pointer_id = pointer.pointer_id;
-            touching_list = !in_player && x >= ui.margin(12) && x < ui.w - 12 &&
+            touching_list = !transfer && !in_player && x >= ui.margin(12) && x < ui.w - 12 &&
                             y >= list_top && y < list_top + list_height();
             scrolling = false;
             if (touching_list) {
@@ -876,6 +1052,8 @@ int App::event(const pxa_event_t& e) {
                 touch_scroll_y = scroll_y;
             }
             if (id == progress_bar && bar_width > 0 && player.can_seek()) {
+                cancel_repeat();
+                repeat_error = nullptr;
                 keep_controls();
                 dragging = true;
                 drag_paused = player.paused();
@@ -919,6 +1097,8 @@ int App::event(const pxa_event_t& e) {
             if (selected) handle(selected);
             else handle(in_player ? playback : choose);
         } else if (in_player && player.can_seek() && (pressed & (PXA_CONTROLLER_LEFT | PXA_CONTROLLER_RIGHT))) {
+            cancel_repeat();
+            repeat_error = nullptr;
             const auto current = player.position();
             const auto target = pressed & PXA_CONTROLLER_LEFT ? current - std::min<uint64_t>(current, 10000000) :
                                 current + 10000000;
@@ -938,9 +1118,14 @@ int App::event(const pxa_event_t& e) {
     if (!backgrounded) {
         uint64_t tick;
         const bool clock_tick = pxa_clock_parse_tick(&e, &tick);
+        if (transfer) {
+            if(clock_tick)transfer->tick();
+            if(transfer_revision!=transfer->revision){dirty=true;transfer_revision=transfer->revision;}
+        }
         if (clock_tick) directory_reads = directory_reads_per_tick;
         if (clock_tick ||
             (e.service == PXA_VIDEO_SERVICE && e.opcode == PXA_VIDEO_DECODE_READY)) player.tick();
+        if (in_player) repeat_finished_video();
         if (rotation_deadline && now_us() >= rotation_deadline) {
             rotation_deadline = 0;
             dirty = true;
@@ -959,7 +1144,8 @@ int App::event(const pxa_event_t& e) {
             (!in_player && browser_damage_top != no_browser_damage && now_us() >= next_browser_paint))
             render();
         // Scroll and paint work get to run before the next storage import.
-        request_entry();
+        if(!transfer)request_entry();
+        request_repeat_entry();
     }
     return PXA_EVENT_HANDLED;
 }

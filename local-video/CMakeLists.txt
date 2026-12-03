@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
 project(pxa_local_video C CXX)
 include(../common/cpp/Application.cmake)
-pxa_add_callback_component(pxa_main ALLOCATOR COMPONENT_ID main SOURCES main.cpp player.cpp demux.cpp)
+pxa_add_callback_component(pxa_main ALLOCATOR COMPONENT_ID main SOURCES ../common/transfer/transfer.cpp ../bilibili/vendor/qrcodegen/qrcodegen.c main.cpp player.cpp demux.cpp)
 target_link_options(pxa_main PRIVATE -Wl,-z,stack-size=32768)
