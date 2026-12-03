@@ -24,6 +24,22 @@ static u32 digest(void) {
     return crc^reg[OAM_UPDATED];
 }
 
+static void thumb_single_loads(void) {
+    const u32 starts[] = {0x0203ffff, 0x03007fff, 0x08000005};
+    for (unsigned i = 0; i < sizeof(starts) / sizeof(*starts); ++i) {
+        for (unsigned rd = 0; rd < 8; ++rd) {
+            const u32 address = starts[i];
+            /* LDMIA r1!, {rd}; BX r12 */
+            reset(address, 0, 0x4760c900u | (1u << rd));
+            reg[REG_CPSR] |= 0x20;
+            const u32 expected = read_memory32(address & ~3u);
+            execute_arm_vram(10000);
+            assert(reg[rd] == expected);
+            if (rd != 1) assert(reg[1] == address + 4);
+        }
+    }
+}
+
 static void block_transfers(void) {
     const u32 starts[] = {
         0x02007ff8, 0x0203fffc, 0x02fffffc, 0x03000100, 0x03007ffc
@@ -113,6 +129,7 @@ int main(int argc,char **argv) {
     reg[REG_PC]+=4;u32 expected=read_memory32(reg[1]);reg[REG_PC]-=4;
     execute_arm_vram(10000);assert(reg[0]==expected);
     block_transfers();
+    thumb_single_loads();
     emu_core_close();free(rom);
     puts("PASS: scalar stores, mirror windows, palette/OAM/VRAM lanes, unaligned reads and out-of-bus block loads");
 }

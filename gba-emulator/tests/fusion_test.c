@@ -8,7 +8,7 @@
 #include <time.h>
 time_t time(time_t *out) {time_t value=1700000000;if(out)*out=value;return value;}
 extern bool gba_cpu_fusion_enabled;
-extern uint64_t gba_cpu_fusion_hits[8];
+extern uint64_t gba_cpu_fusion_hits[9];
 int main(int argc,char **argv) {
     assert(argc==2);FILE *f=fopen(argv[1],"rb");assert(f);
     u8 *rom=malloc(32768);assert(rom&&fread(rom,1,32768,f)==32768);fclose(f);
@@ -228,7 +228,33 @@ int main(int argc,char **argv) {
         assert(!memcmp(state[0],state[1],size));
     }
     cheat_master_hook=~0u;
-    for(unsigned i=0;i<8;++i)assert(gba_cpu_fusion_hits[i]);
+    /* Exercise both mixer biases, aliasing the first clamp, truncated tails,
+     * hook positions, and budgets that end between the two samples. */
+    for(unsigned kind=0;kind<7;++kind)
+    for(unsigned budget=1;budget<=32;++budget) {
+        u32 result[2];
+        for(unsigned enabled=0;enabled<2;++enabled) {
+            gba_cpu_fusion_enabled=enabled;assert(!emu_core_load(rom,32768));
+            const unsigned bias=kind==1?5:kind==2?7:11+(budget&1);
+            u32 code[]={0xe1b059c5,0xe3750080,0xb3e0507f,0xe355007f,0xc3a0507f,
+                0xe0707826|(bias<<16),0xe1b071c7,0xe3770080,0xb3e0707f,0xe357007f,
+                0xc3a0707f,0xe20550ff,0xe1855407,0xe12fff1d};
+            const unsigned offset=kind==3?0x7fe0:0;
+            if(kind==4)code[12]^=1;
+            memcpy(vram+offset,code,sizeof(code));
+            reg[REG_PC]=0x06000000+offset;
+            cheat_master_hook=kind==5?reg[REG_PC]+24:~0u;
+            idle_loop_target_pc=kind==6?reg[REG_PC]+20:~0u;
+            reg[5]=budget*0x10203040u;reg[6]=budget<<24;
+            reg[bias]=budget%4==0?(reg[6]>>16)-1016:budget*63;
+            reg[13]=0x08000000;reg[REG_CPSR]=((budget&15)<<28)|0x1f;
+            result[enabled]=execute_arm_vram(budget);
+            assert(!emu_state_save(state[enabled],size));emu_core_close();
+        }
+        assert(result[0]==result[1]);assert(!memcmp(state[0],state[1],size));
+    }
+    cheat_master_hook=idle_loop_target_pc=~0u;
+    for(unsigned i=0;i<9;++i)assert(gba_cpu_fusion_hits[i]);
     gba_cpu_fusion_enabled=true;free(state[0]);free(state[1]);free(rom);
     puts("PASS: fused ARM blocks preserve full state, NZCV, cycle edges and modified code");
 }

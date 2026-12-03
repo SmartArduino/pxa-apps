@@ -66,6 +66,27 @@ int main(int argc,char **argv) {
             }
         }
     }
+    /* Change BG priority between lines and draw an 8x8 OBJ only on lines
+     * 4..11. Equal priority draws the OBJ in front of the background. */
+    for(unsigned i=0;i<128;++i)write_memory16(0x07000000+i*8,0x0200);
+    write_memory16(0x07000000,4);
+    write_memory16(0x07000002,0);
+    write_memory16(0x07000004,1u<<10);
+    memset(vram+0x10000,0x11,32);
+    write_memory16(0x05000202,0x7c1f);
+    write_ioreg(REG_BG0HOFS,0);
+    write_ioreg(REG_DISPCNT,0x1100);
+    for(unsigned y=0;y<16;++y) {
+        unsigned priority=(y/2)%3;
+        write_ioreg(REG_BG0CNT,(16<<8)|priority);
+        write_ioreg(REG_VCOUNT,y);
+        update_scanline();
+        for(unsigned x=0;x<16;++x) {
+            unsigned color=pixel(0,x,y);
+            if(x<8 && y>=4 && y<12 && (!color || priority>=1))color=257;
+            assert(screen[y*240+x]==convert_palette(eswap16(palette_ram[color])));
+        }
+    }
     gba_screen_pixels=saved;free(screen);emu_core_close();free(rom);
     puts("PASS: palette writes, backdrop, transparency, flips and odd-pixel scrolling");
 }

@@ -1643,49 +1643,40 @@ static void order_obj(u32 video_mode)
   }
 }
 
-u32 layer_order[16];
-u32 layer_count;
+static u8 layer_order[8];  // Four backgrounds and four OBJ priorities.
+static u32 layer_count;
 
-// Sorts active BG/OBJ layers and generates an ordered list of layers.
-// Things are drawn back to front, so lowest priority goes first.
-static void order_layers(u32 layer_flags, u32 vcnt)
+static void order_layers(u32 layer_flags, u32 vcount)
 {
-  bool obj_enabled = (layer_flags & 0x10);
-  s32 priority;
-
-  // Pre-fetch the 4 layer priorities once instead of reading io_registers
-  // four times per priority (16 reads -> 4 reads per scanline).  The
-  // compiler can't CSE the read across the outer loop because io_registers
-  // is global and could in principle be modified by JIT-translated code
-  // between iterations; that doesn't actually happen here (we are inside
-  // update_scanline which runs to completion before returning to the JIT),
-  // but stating it explicitly costs nothing.
-  const u32 layer_prio[4] = {
-    (u32)(read_ioreg(REG_BGxCNT(0)) & 0x03),
-    (u32)(read_ioreg(REG_BGxCNT(1)) & 0x03),
-    (u32)(read_ioreg(REG_BGxCNT(2)) & 0x03),
-    (u32)(read_ioreg(REG_BGxCNT(3)) & 0x03),
-  };
-
-  layer_count = 0;
-
-  for(priority = 3; priority >= 0; priority--)
-  {
-    bool anyobj = obj_priority_count[priority][vcnt] > 0;
-    s32 lnum;
-
-    for(lnum = 3; lnum >= 0; lnum--)
-    {
-      if(((layer_flags >> lnum) & 1) &&
-         (layer_prio[lnum] == (u32)priority))
-      {
-        layer_order[layer_count++] = lnum;
-      }
-    }
-
-    if(obj_enabled && anyobj)
-      layer_order[layer_count++] = priority | 0x04;
+  const u32 backgrounds = layer_flags & 15;
+  const u32 priorities = (read_ioreg(REG_BG0CNT) & 3) |
+                        ((read_ioreg(REG_BG1CNT) & 3) << 2) |
+                        ((read_ioreg(REG_BG2CNT) & 3) << 4) |
+                        ((read_ioreg(REG_BG3CNT) & 3) << 6);
+  u32 objects = 0;
+  if (layer_flags & 16) {
+    for (unsigned p = 0; p < 4; ++p)
+      objects |= (u32)(obj_priority_count[p][vcount] != 0) << p;
   }
+
+  // Only the order is shared across lines. The renderer still reads the
+  // current scroll, palette, window, and per-line sprite lists.
+  static u32 last_order = ~0u;
+  const u32 order = (objects << 12) | (backgrounds << 8) | priorities;
+  if (order == last_order)
+    return;
+  last_order = order;
+
+  unsigned count = 0;
+  for (int p = 3; p >= 0; --p) {
+    for (int bg = 3; bg >= 0; --bg) {
+      if ((backgrounds & (1u << bg)) && ((priorities >> (2 * bg)) & 3) == (u32)p)
+        layer_order[count++] = bg;
+    }
+    if (objects & (1u << p))
+      layer_order[count++] = p | 4;
+  }
+  layer_count = count;
 }
 
 
@@ -2345,13 +2336,13 @@ void update_scanline(void)
     reg[OAM_UPDATED] = 0;
   }
 
-  order_layers((dispcnt >> 8) & active_layers[video_mode], vcount);
-
   // If the screen is in in forced blank draw pure white.
   if(dispcnt & 0x80)
     memset(screen_offset, 0xff, 240*sizeof(u16));
-  else
+  else {
+    order_layers((dispcnt >> 8) & active_layers[video_mode], vcount);
     render_scanline_window(screen_offset);
+  }
 
   // Mode 0 does not use any affine params at all.
   if (video_mode) {

@@ -1215,6 +1215,15 @@ inline cpu_alert_type exec_thumb_block_mem(u32 rn, u32 reglist, s32 &cycles_rema
 
   // Calcualte base address.
   u32 base = reg[rn];
+  if (mode == AccLoad && addr_mode == AddrPostInc &&
+      reglist && reglist <= 0xff && !(reglist & (reglist - 1))) {
+    // LDMIA with a single low register (also POP). Writeback precedes
+    // the load so a list containing its base leaves the loaded value.
+    reg[rn] = base + 4;
+    thumb_pc_offset(2);
+    load_aligned32(base & ~3u, reg[__builtin_ctz(reglist)]);
+    return cpu_alert;
+  }
   u32 numops = bit_count[reglist & 0xFF] + (bit_count[reglist >> 8] ? 1 : 0);
   s32 addr_off = (addr_mode == AddrPreInc || addr_mode == AddrPostInc) ? 4 : -4;  // Address incr/decr amount.
   u32 endaddr = base + addr_off * numops;
