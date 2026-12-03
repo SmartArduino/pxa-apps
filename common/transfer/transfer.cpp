@@ -122,6 +122,33 @@ void Transfer::acquire(Work what, const char *name, const char *scope) {
     if (int err = pxa_control_packet(p, size))
         fail(err);
 }
+bool Transfer::pause_for_prompt() {
+    foreground = false;
+    return !listener && work != Work::listen && (pending || root);
+}
+void Transfer::resume() {
+    foreground = true;
+    advance_setup();
+}
+void Transfer::advance_setup() {
+    if (!foreground || pending || !root || listener)
+        return;
+    if (!net_permission) {
+        acquire(Work::net_permission, "net.listen", "local-network");
+        return;
+    }
+    pxa_local_request_t req{};
+    req.permission = net_permission;
+    req.kind = PXA_LOCAL_LISTENER;
+    req.bind.family = 4;
+    req.buffer_bytes = 16384;
+    req.max_items = 3;
+    req.flags = PXA_LOCAL_NO_DELAY;
+    uint8_t scratch[48];
+    if (auto status = pxa_local_open(request(Work::listen), &req, scratch, sizeof(scratch)))
+        fail(status);
+}
+
 void Transfer::drop_peer() {
     cancel(wait);
     if (peer)
@@ -225,15 +252,6 @@ bool Transfer::event(const pxa_event_t &e) {
                                               sizeof(purpose) - 1, rights, 1);
         } else {
             net_permission = p.handle;
-            pxa_local_request_t req{};
-            req.permission = p.handle;
-            req.kind = PXA_LOCAL_LISTENER;
-            req.bind.family = 4;
-            req.buffer_bytes = 16384;
-            req.max_items = 3;
-            req.flags = PXA_LOCAL_NO_DELAY;
-            uint8_t scratch[48];
-            status = pxa_local_open(request(Work::listen), &req, scratch, sizeof(scratch));
         }
         break;
     }
@@ -244,7 +262,6 @@ bool Transfer::event(const pxa_event_t &e) {
         }
         root = dir.handle;
         std::copy_n(dir.grant_id, 16, grant.begin());
-        acquire(Work::net_permission, "net.listen", "local-network");
         break;
     case Work::listen:
         if (e.payload_size != 12) {
@@ -305,6 +322,8 @@ bool Transfer::event(const pxa_event_t &e) {
     }
     if (status)
         fail(status);
+    else if (!listener)
+        advance_setup();
     run();
     return true;
 }

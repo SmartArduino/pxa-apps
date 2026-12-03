@@ -22,7 +22,9 @@ class Transfer {
     void tick();
     const auto &destination() const { return grant; }
     bool serving() const { return !address.empty(); }
-    bool starting() const { return pending && !peer && !listener; }
+    // A trusted picker or permission dialog can temporarily cover the player.
+    bool pause_for_prompt();
+    void resume();
     unsigned revision = 1, saved = 0;
     std::string address, code, message;
     std::array<uint8_t, qrcodegen_BUFFER_LEN_FOR_VERSION(4)> qr{};
@@ -52,6 +54,7 @@ class Transfer {
     std::string_view extensions;
     uint64_t fs_permission = 0, net_permission = 0, root = 0, listener = 0, peer = 0, file = 0, cursor = 0;
     uint64_t pending = 0, wait = 0, remaining = 0, expected = 0, activity = 0, session_activity = 0;
+    bool foreground = true;
     unsigned failed_pairs = 0;
     Work work{};
     Phase phase = Phase::idle, after_send = Phase::drain;
@@ -61,6 +64,7 @@ class Transfer {
     std::string headers, output, cookie;
     uint64_t request(Work);
     void acquire(Work, const char *, const char *);
+    void advance_setup();
     void fail(int);
     void drop_peer();
     void run();

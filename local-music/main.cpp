@@ -601,6 +601,7 @@ struct MusicApp {
     }
     void on_foreground(pxa::Context&) {
         foreground = true;
+        if (transfer) { transfer->resume(); return; }
         if (!root && !shelf_busy) {
             shelf_busy = true;
             start_work(choose(true));
@@ -636,7 +637,7 @@ struct MusicApp {
     }
     void on_background(pxa::Context&) {
         foreground = want_play = false;
-        if(transfer && !transfer->starting())(void)on_back();
+        if(transfer && !transfer->pause_for_prompt())(void)on_back();
         ++playback_epoch;
         wake_player();
         transport_label.set("播放");

@@ -1023,11 +1023,12 @@ int App::event(const pxa_event_t& e) {
         down_hit = buttons = 0;
         dragging = touching_list = scrolling = false;
         if (backgrounded) {
-            if(transfer && !transfer->starting())go_back();
+            if(transfer && !transfer->pause_for_prompt())go_back();
             cancel_repeat();
             player.suspend();
             pxa_clock_set_period(0);
         } else {
+            if(transfer)transfer->resume();
             pxa_clock_set_period(PXA_CLOCK_MIN_PERIOD_MS);
             if (deferred_pick) {
                 deferred_pick = false;
