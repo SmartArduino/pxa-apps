@@ -13,6 +13,7 @@
     0
   ],
   "id": "pxa-voxel-craft",
+  "publisher_lineage": "publisher-lineage.pxkl",
   "version": "0.23.0",
   "release_sequence": 50,
   "name": "Voxel Craft",
