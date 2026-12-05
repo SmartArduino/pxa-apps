@@ -1,0 +1,14 @@
+{
+  "format": "pxa-package-source-0.2",
+  "id": "pt-manager", "name": "PT管理器", "version": "1.7.1", "release_sequence": 15,
+  "description": "双栏文件管理器，支持 ZIP 浏览解压、图片预览、文件属性与 PXA 安装包信息。",
+  "publisher": {"handle":"lucinhu","display_name":"lucinhu"},
+  "icon": "assets/icon.png",
+  "min_sdk":[2,1], "target_sdk":[2,1], "compile_sdk":[2,1],
+  "build":{"system":"cmake","source_dir":".","linear_memory":{"maximum_bytes":2097152,"pinned":false}},
+  "components":[{"id":"main","kind":"ui","cmake_target":"pxa_main",
+    "services":["net","log",{"name":"ui","min_version":[0,9],"features":["canvas","dynamic-text"]},"clock","window","permission","storage",{"name":"fs","min_version":[0,3]},{"name":"assets","min_version":[2,7]}],
+    "wasi":{"version":"preview1","libc":"wasi-libc","features":["monotonic-clock","random","wall-clock"]}}],
+  "permissions":[{"name":"fs.user-directory","scope":"read-write","required":false},{"name":"net.listen","scope":"local-network","required":false}],
+  "interaction":{"schema":"pxa-app-interaction-1","profiles":[{"id":"touch","kind":"touch","complete":true,"contacts":1,"min_width":220,"min_height":210,"requires":{"tap":"tap"}}]}
+}

@@ -14,13 +14,14 @@ namespace media {
 class Transfer {
   public:
     using Filter = bool (*)(std::string_view);
-    explicit Transfer(Filter filter, std::string_view extensions);
-    ~Transfer();
+    explicit Transfer(Filter filter, std::string_view extensions, bool use_private = false);
+    virtual ~Transfer();
     Transfer(const Transfer &) = delete;
     bool event(const pxa_event_t &);
     static bool orphan(const pxa_event_t &);
     void tick();
     const auto &destination() const { return grant; }
+    bool has_peer() const { return peer != 0; }
     bool serving() const { return !address.empty(); }
     // A trusted picker or permission dialog can temporarily cover the player.
     bool pause_for_prompt();
@@ -55,8 +56,21 @@ class Transfer {
             }
     }
 
-  private:
-    enum class Work { fs_permission, picker, net_permission, listen, list_root, entry, upload, download };
+  protected:
+    virtual void peer_closed() {}
+    static uint64_t detached_token();
+    void opened_directory(uint64_t handle);
+    virtual bool serve_files(std::string_view, std::string_view, std::string_view) { return false; }
+    virtual bool custom_result(const pxa_event_t &) { return false; }
+    virtual bool finish_upload() { return false; }
+    virtual std::string_view web_page() const;
+    virtual void append_entry(const pxa_fs_directory_result_t &);
+    void opened_file(uint64_t handle, uint64_t size, bool receiving);
+    void uploaded(int status);
+    static std::string decode_name(std::string_view);
+    static std::string encode_name(std::string_view);
+    bool private_share;
+    enum class Work { fs_permission, picker, net_permission, listen, list_root, entry, upload, download, custom };
     enum class Phase { idle, headers, receive, send, list, download, drain };
     Filter supported;
     std::string_view extensions;

@@ -1,0 +1,17 @@
+{
+  "format": "pxa-package-source-0.2", "id": "pxa-localsend",
+  "name": "LocalSend", "description": "使用 LocalSend 协议在局域网中发现设备并收发文件。",
+  "version": "0.2.2", "release_sequence": 4, "icon": "assets/icon.png",
+  "min_sdk": [2,1], "target_sdk": [2,1], "compile_sdk": [2,1],
+  "build": {"system":"cmake","source_dir":".","linear_memory":{"maximum_bytes":2097152,"pinned":false}},
+  "components": [{"id":"main","kind":"ui","cmake_target":"pxa_main",
+    "services":[{"name":"device","min_version":[0,2]},"ui","clock","permission","storage","window","log",{"name":"net","min_version":[0,7]},{"name":"fs","min_version":[0,6]}],
+    "wasi":{"version":"preview1","libc":"wasi-libc","features":["monotonic-clock","random","wall-clock"]}}],
+  "permissions": [
+    {"name":"fs.user-directory","scope":"read-write","required":false},
+    {"name":"net.datagram","scope":"network","required":false},
+    {"name":"net.listen","scope":"local-network","required":false},
+    {"name":"net.socket","scope":"outbound","required":false}
+  ],
+  "interaction":{"schema":"pxa-app-interaction-1","profiles":[{"id":"touch","kind":"touch","complete":true,"contacts":1,"min_width":240,"min_height":210,"requires":{"tap":"tap"}}]}
+}

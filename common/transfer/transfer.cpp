@@ -48,7 +48,8 @@ int hex(char c) {
         return c - 'A' + 10;
     return -1;
 }
-std::string decode_name(std::string_view path) {
+} // namespace
+std::string Transfer::decode_name(std::string_view path) {
     std::string name;
     for (size_t i = 0; i < path.size(); ++i) {
         unsigned char c = path[i];
@@ -67,7 +68,7 @@ std::string decode_name(std::string_view path) {
     }
     return name;
 }
-std::string encode_name(std::string_view name) {
+std::string Transfer::encode_name(std::string_view name) {
     static constexpr char digits[] = "0123456789ABCDEF";
     std::string out;
     for (unsigned char c : name) {
@@ -82,6 +83,7 @@ std::string encode_name(std::string_view name) {
     }
     return out;
 }
+namespace {
 std::string response_head(int status, std::string_view type) {
     const char *reason = status == 200   ? "OK"
                          : status == 201 ? "Created"
@@ -97,7 +99,12 @@ std::string response_head(int status, std::string_view type) {
            std::string(type) + "\r\n";
 }
 } // namespace
-Transfer::Transfer(Filter filter, std::string_view accepted) : supported(filter), extensions(accepted) {
+Transfer::Transfer(Filter filter, std::string_view accepted, bool use_private) : private_share(use_private), supported(filter), extensions(accepted) {
+    if (private_share) {
+        message = "正在开启文件管理";
+        acquire(Work::net_permission, "net.listen", "local-network");
+        return;
+    }
     message = "选择允许手机传入文件的目录";
     acquire(Work::fs_permission, "fs.user-directory", "read-write");
 }
@@ -131,7 +138,7 @@ void Transfer::resume() {
     advance_setup();
 }
 void Transfer::advance_setup() {
-    if (!foreground || pending || !root || listener)
+    if (!foreground || pending || (!root && !private_share) || listener)
         return;
     if (!net_permission) {
         acquire(Work::net_permission, "net.listen", "local-network");
@@ -149,7 +156,9 @@ void Transfer::advance_setup() {
         fail(status);
 }
 
+uint64_t Transfer::detached_token() { return ++sequence; }
 void Transfer::drop_peer() {
+    peer_closed();
     cancel(wait);
     if (peer)
         cancel(pending);
@@ -186,7 +195,7 @@ bool Transfer::orphan(const pxa_event_t &e) {
     if ((e.token >> 48) != (token_base >> 48))
         return false;
     if (e.payload_size >= 12 && !pxa_load_u32(e.payload) &&
-        ((e.service == PXA_FS_SERVICE && (e.opcode == PXA_FS_OPEN_AT || e.opcode == PXA_FS_REQUEST_ACCESS ||
+        ((e.service == PXA_FS_SERVICE && (e.opcode == PXA_FS_OPEN || e.opcode == PXA_FS_OPEN_AT || e.opcode == PXA_FS_REQUEST_ACCESS ||
                                           e.opcode == PXA_FS_OPEN_ROOT)) ||
          (e.service == PXA_PERMISSION_SERVICE && e.opcode == PXA_PERMISSION_ACQUIRE) ||
          (e.service == PXA_NETWORK_SERVICE && e.opcode == PXA_NETWORK_OPEN)))
@@ -276,8 +285,7 @@ bool Transfer::event(const pxa_event_t &e) {
             status = -1;
             break;
         }
-        cursor = dir.handle;
-        queue(response_head(200, "text/plain; charset=utf-8") + "\r\n", Phase::list);
+        opened_directory(dir.handle);
         break;
     case Work::entry: {
         pxa_fs_directory_result_t entry{};
@@ -293,13 +301,9 @@ bool Transfer::event(const pxa_event_t &e) {
                 queue(std::move(output), Phase::drain);
             break;
         }
-        std::string_view name(reinterpret_cast<const char *>(entry.name), entry.name_size);
-        if (entry.kind == PXA_FS_KIND_REGULAR && supported(name)) {
-            output += encode_name(name);
-            output += '\n';
-            if (output.size() >= 2048)
-                queue(std::move(output), Phase::list);
-        }
+        append_entry(entry);
+        if (output.size() >= 2048)
+            queue(std::move(output), Phase::list);
         break;
     }
     case Work::download:
@@ -308,20 +312,11 @@ bool Transfer::event(const pxa_event_t &e) {
             status = -1;
             break;
         }
-        file = opened.handle;
-        if (work == Work::upload) {
-            // The initial socket read may contain both HTTP headers and file bytes.
-            end -= first;
-            std::memmove(buffer.data(), buffer.data() + first, end);
-            first = 0;
-            phase = Phase::receive;
-        } else {
-            remaining = opened.size;
-            queue(response_head(200, "application/octet-stream") +
-                      "Content-Disposition: attachment\r\nContent-Length: " + std::to_string(remaining) +
-                      "\r\n\r\n",
-                  Phase::download);
-        }
+        opened_file(opened.handle, opened.size, work == Work::upload);
+        break;
+    case Work::custom:
+        if (!custom_result(e))
+            status = PXA_STATUS_PROTOCOL_ERROR;
         break;
     }
     if (status)
@@ -331,6 +326,32 @@ bool Transfer::event(const pxa_event_t &e) {
     run();
     return true;
 }
+void Transfer::opened_directory(uint64_t handle) {
+    cursor = handle;
+    queue(response_head(200, "text/plain; charset=utf-8") + "\r\n", Phase::list);
+}
+void Transfer::append_entry(const pxa_fs_directory_result_t &entry) {
+    std::string_view name(reinterpret_cast<const char *>(entry.name), entry.name_size);
+    if (entry.kind == PXA_FS_KIND_REGULAR && supported(name))
+        output += encode_name(name) + "\n";
+}
+void Transfer::opened_file(uint64_t handle, uint64_t size, bool receiving) {
+        file = handle;
+        if (receiving) {
+            // The initial socket read may contain both HTTP headers and file bytes.
+            end -= first;
+            std::memmove(buffer.data(), buffer.data() + first, end);
+            first = 0;
+            phase = Phase::receive;
+        } else {
+            remaining = size;
+            queue(response_head(200, "application/octet-stream") +
+                      "Content-Disposition: attachment\r\nContent-Length: " + std::to_string(remaining) +
+                      "\r\n\r\n",
+                  Phase::download);
+        }
+}
+std::string_view Transfer::web_page() const { return transfer_page; }
 void Transfer::queue(std::string bytes, Phase next) {
     output = std::move(bytes);
     sent = 0;
@@ -381,15 +402,15 @@ void Transfer::route() {
         return respond(403, "text/plain");
     if (method == "GET" && path == "/") {
         constexpr std::string_view marker = "@ACCEPT@";
-        static_assert(transfer_page.find(marker) != std::string_view::npos);
-        constexpr auto offset = transfer_page.find(marker);
-        const auto length = transfer_page.size() - marker.size() + extensions.size();
+        auto html = web_page();
+        auto offset = html.find(marker);
+        size_t length = html.size() + (offset == html.npos ? 0 : extensions.size() - marker.size());
         auto page = response_head(200, "text/html; charset=utf-8") +
                     "Content-Length: " + std::to_string(length) + "\r\n\r\n";
         page.reserve(page.size() + length);
-        page.append(transfer_page.substr(0, offset))
-            .append(extensions)
-            .append(transfer_page.substr(offset + marker.size()));
+        page.append(html.substr(0, offset));
+        if (offset != html.npos)
+            page.append(extensions).append(html.substr(offset + marker.size()));
         return queue(std::move(page), Phase::drain);
     }
     if (method == "POST" && path == "/pair") {
@@ -422,6 +443,8 @@ void Transfer::route() {
     if (!authenticated)
         return respond(403, "text/plain");
     session_activity = now();
+    if (serve_files(method, path, length))
+        return;
     if (method == "GET" && path == "/files") {
         if (pxa_fs_request_open_grant(request(Work::list_root), fs_permission, grant.data())) {
             pending = 0;
@@ -463,6 +486,14 @@ void Transfer::next_entry() {
         pending = 0;
         drop_peer();
     }
+}
+void Transfer::uploaded(int err) {
+    if (!err) {
+        ++saved;
+        ++revision;
+        message = "已保存 " + std::to_string(saved) + " 个文件";
+    }
+    respond(err == PXA_STATUS_BUSY ? 409 : err ? 500 : 201, "text/plain");
 }
 void Transfer::tick() {
     if (!listener)
@@ -596,14 +627,11 @@ void Transfer::run() {
                 session_activity = activity = now();
             }
             if (!remaining) {
-                int err = pxa_fs_publish(file, expected);
-                close(file);
-                if (!err) {
-                    ++saved;
-                    ++revision;
-                    message = "已保存 " + std::to_string(saved) + " 个文件";
+                if (!finish_upload()) {
+                    int err = pxa_fs_publish(file, expected);
+                    close(file);
+                    uploaded(err);
                 }
-                respond(err == PXA_STATUS_BUSY ? 409 : err ? 500 : 201, "text/plain");
             }
         } else if (phase == Phase::send) {
             int n =

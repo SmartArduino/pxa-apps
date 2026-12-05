@@ -1,0 +1,5 @@
+LocalSend for PXA is an independent implementation of the LocalSend protocol.
+Application icon: LocalSend contributors, Apache License 2.0.
+TLS and SHA-256: Mbed TLS 3.6.8, Copyright The Mbed TLS Contributors.
+This application selects the Apache License 2.0 option for Mbed TLS.
+JSON: cJSON, Copyright (c) 2009-2017 Dave Gamble and cJSON contributors, MIT.
