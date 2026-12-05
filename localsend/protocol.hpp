@@ -35,6 +35,7 @@ struct Item {
     std::string id, name, digest, token;
     uint64_t size;
     bool uploading = false, done = false;
+    uint64_t written = 0;
 };
 std::vector<Item> offer(const cJSON *files);
 struct Head {

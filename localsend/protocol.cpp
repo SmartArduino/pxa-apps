@@ -118,6 +118,10 @@ std::optional<Peer> device(const cJSON *obj, std::string ip) {
         (!p.tls && scheme != "http") || !cJSON_IsNumber(port) || port->valueint < 1 ||
         port->valueint > 65535 || port->valueint != port->valuedouble)
         return {};
+    if (p.tls) {
+        for (auto &digit : p.fingerprint)
+            if (digit >= 'a' && digit <= 'f') digit -= 'a' - 'A';
+    }
     p.port = uint16_t(port->valueint);
     p.model = peer_model(obj);
     return p;

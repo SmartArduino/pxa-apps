@@ -29,6 +29,8 @@ struct Session {
     std::string id, ip, certificate;
     std::vector<Item> items;
     uint64_t activity = now_ms();
+    uint64_t total_bytes = 0, next_progress = 0;
+    bool progress_dirty = false;
     int decision = 0;
 };
 struct LocalSend {
@@ -44,7 +46,9 @@ struct LocalSend {
     std::array<std::unique_ptr<Channel>, 4> channels;
     std::unique_ptr<Channel> registration_channel;
     bool registering = false, registration_denied = false;
-    uint64_t next_broadcast = 0;
+    uint64_t next_broadcast = 0, broadcast_again = 0, announcement_window = 0;
+    struct CallbackAddress { std::string ip; uint64_t expires; bool pending; };
+    std::deque<CallbackAddress> callback_addresses;
     std::shared_ptr<Session> session;
     std::vector<Peer> peers;
     size_t selected_peer = 0;
@@ -54,7 +58,9 @@ struct LocalSend {
     uint64_t next_announce = 0;
     bool choosing = false, listing = false, sending = false, network_setup = false;
     bool stop_send = false, accepting = false;
-    State<bool> can_cancel{false};
+    State<bool> can_cancel{false}, receiving_page{false};
+    State<int> receive_percent{0};
+    State<std::string> percent_label{""}, received_size{""}, received_files{""};
     State<std::string> device_name{"本机设备"}, endpoint{"正在连接"}, status{"正在加载设备身份"},
         file_label{"选择文件"}, offer_label{""}, offer_from{""}, offer_summary{""};
     struct Choice { std::string name; uint64_t size; };
@@ -68,7 +74,7 @@ struct LocalSend {
     State<bool> rename_page{false}, home_page{true}, send_page{false}, confirm{false}, address_page{false};
     State<std::string> list_note{"未发现设备"}, edit_name{""}, target_ip{""};
     TextInputRef name_input;
-    enum class Panel { home, send, incoming, address, files, rename };
+    enum class Panel { home, send, incoming, receiving, address, files, rename };
     Panel current = Panel::home;
     void sync_rows(bool reset = false) {
         const auto count = current == Panel::files ? known_files + (!file_eof && !file_failed)
@@ -102,6 +108,7 @@ struct LocalSend {
         home_page.set(p == Panel::home);
         send_page.set(p == Panel::send);
         confirm.set(p == Panel::incoming);
+        receiving_page.set(p == Panel::receiving);
         address_page.set(p == Panel::address);
     }
     void report(std::string s) {
@@ -212,16 +219,23 @@ struct LocalSend {
         report(folder ? "等待接收" : "请选择收发文件夹");
         co_return Result<void>{};
     }
-    bool announce() {
-        next_announce = now_ms() + 30000;
+    bool announce(bool explicit_refresh = true) {
+        const auto now = now_ms();
+        // Net 0.7 cannot subscribe to the LocalSend multicast group. A peer
+        // which opens its scanner after us must hear a fresh announcement.
+        next_announce = now + 6500;
         if (!udp)
             return false;
+        announcement_window = now_ms() + 4500;
         auto msg = info(identity.fingerprint, device_name.get(), model, true);
         const bool multicast = send_discovery(NetworkEndpoint::ipv4(224, 0, 0, 167, 53317), msg);
         // A listener on both addresses dials back for each announcement. Give its
         // first TLS handshake time to finish before announcing to broadcast peers.
         if (multicast) {
-            next_broadcast = now_ms() + 1800;
+            if (explicit_refresh || now >= broadcast_again) {
+                next_broadcast = now + 1800;
+                broadcast_again = now + 30000;
+            }
             return true;
         }
         next_broadcast = 0;
@@ -295,6 +309,7 @@ struct LocalSend {
                            info(identity.fingerprint, device_name.get(), model, true));
         }
         if (!registering && !registration_denied && !sending && !session && ctx->foreground()) {
+            std::erase_if(callback_addresses, [](const auto &a) { return now_ms() >= a.expires; });
             for (auto &peer : peers) {
                 if (!peer.registration_pending) continue;
                 peer.registration_pending = false;
@@ -302,10 +317,20 @@ struct LocalSend {
                 start(register_back(peer));
                 break;
             }
+            for (auto &a : callback_addresses) {
+                if (registering || !a.pending) continue;
+                a.pending = false;
+                if (!std::any_of(peers.begin(), peers.end(), [&](const Peer &p) { return p.ip == a.ip; }))
+                    start(register_back(Peer{{}, a.ip, {}, 53317, true}));
+                break;
+            }
         }
         if (registration_channel) registration_channel->tick();
-        if (listener && now_ms() >= next_announce)
-            announce();
+        if (udp && !session && !sending && ctx->foreground() && now_ms() >= next_announce)
+            announce(false);
+        if (session && current == Panel::receiving && session->progress_dirty &&
+            now_ms() >= session->next_progress)
+            update_receive_progress(*session);
         if (session && now_ms() - session->activity > 120000)
             end_session("接收请求已过期");
         for (auto &c : channels)
@@ -320,6 +345,26 @@ struct LocalSend {
             if (slot != end)
                 start(accept_one(*slot));
         }
+    }
+    void update_receive_progress(Session &job) {
+        uint64_t written = 0;
+        size_t saved = 0;
+        for (const auto &item : job.items) {
+            written += item.written;
+            saved += item.done;
+        }
+        // Count zero-byte batches by files. Reserve completion for verified,
+        // published files, including when all the payload bytes have arrived.
+        const double fraction = job.total_bytes ? double(written) / job.total_bytes
+                                                : double(saved) / job.items.size();
+        const int percent = saved == job.items.size() ? 100 : std::min(99, int(fraction * 100));
+        receive_percent.set(percent);
+        percent_label.set(std::to_string(percent) + "%");
+        received_size.set(bytes_label(written) + " / " + bytes_label(job.total_bytes));
+        received_files.set("已保存 " + std::to_string(saved) + " / " +
+                           std::to_string(job.items.size()) + " 个文件");
+        job.progress_dirty = false;
+        job.next_progress = now_ms() + 200;
     }
     void end_session(const std::string &message) {
         session.reset();
@@ -468,7 +513,7 @@ struct LocalSend {
             const bool changed = it->alias != p.alias || it->ip != p.ip || it->port != p.port || it->model != p.model;
             p.last_registration = changed ? 0 : it->last_registration;
             p.registration_pending = it->registration_pending;
-            if (register_back && (!p.last_registration || now_ms() - p.last_registration >= 30000))
+            if (register_back && (!p.last_registration || now_ms() - p.last_registration >= 12000))
                 p.registration_pending = true;
             p.last_seen = now_ms();
             *it = std::move(p);
@@ -488,6 +533,7 @@ struct LocalSend {
             listener = Listener{};
             udp = DatagramSocket{};
             peers.clear();
+            callback_addresses.clear();
             selected_peer = 0;
             if (current == Panel::send) sync_rows(true);
             endpoint.set("等待网络");
@@ -503,6 +549,7 @@ struct LocalSend {
         co_return Result<void>{};
     }
     Task<void> incoming(Channel &c, std::string ip) {
+        const bool after_announcement = now_ms() < announcement_window;
         auto tls = co_await c.handshake(identity, true, {});
         if (tls) {
             auto h = co_await c.head(false);
@@ -510,7 +557,18 @@ struct LocalSend {
                 auto served = co_await route(c, *h, ip);
                 if (!served && !c.cancelled)
                     (void)co_await c.reply(400);
+                co_return Result<void>{};
             }
+        }
+        // A desktop can close its discovery connection before it sends HTTP.
+        // Only probe the connecting address after our announcement and after
+        // the TLS server sent a handshake flight. Keep hints out of the UI.
+        if (after_announcement && listener && callback_addresses.size() < 8) {
+            const auto stats = c.socket.stats();
+            if (stats && stats->sent_bytes > 256 &&
+                std::none_of(callback_addresses.begin(), callback_addresses.end(),
+                             [&](const auto &a) { return a.ip == ip; }))
+                callback_addresses.push_back({std::move(ip), now_ms() + 30000, true});
         }
         co_return Result<void>{};
     }
@@ -556,7 +614,6 @@ struct LocalSend {
             if (job->id.empty())
                 co_return co_await c.reply(500);
             std::string tokens;
-            uint64_t bytes = 0;
             for (auto &f : job->items) {
                 f.token = random_id();
                 if (f.token.empty())
@@ -564,7 +621,7 @@ struct LocalSend {
                 if (!tokens.empty())
                     tokens += ',';
                 tokens += quote(f.id) + ":" + quote(f.token);
-                bytes += f.size;
+                job->total_bytes += f.size;
             }
             session = job;
             panel(Panel::incoming);
@@ -577,7 +634,7 @@ struct LocalSend {
                 names += f.name + "\n";
             }
             offer_from.set(p->alias);
-            offer_summary.set(std::to_string(job->items.size()) + " 个文件 · " + bytes_label(bytes));
+            offer_summary.set(std::to_string(job->items.size()) + " 个文件 · " + bytes_label(job->total_bytes));
             if (!names.empty() && names.back() == '\n') names.pop_back();
             offer_label.set(std::move(names));
             report("等待确认接收");
@@ -594,7 +651,8 @@ struct LocalSend {
                     end_session("已拒绝接收");
                 co_return co_await c.reply(403);
             }
-            panel(Panel::home);
+            update_receive_progress(*job);
+            panel(Panel::receiving);
             job->activity = now_ms();
             can_cancel.set(true);
             report("等待对方上传");
@@ -626,20 +684,30 @@ struct LocalSend {
         f->uploading = true;
         auto code = co_await receive_file(c, h, job, *f);
         f->uploading = false;
-        if (session == job && code && *code == 200) {
-            f->done = true;
+        if (session == job) {
+            f->done = code && *code == 200;
+            if (!f->done) {
+                f->written = 0;
+                report("文件未保存 · " + f->name);
+            } else {
+                auto next = std::find_if(job->items.begin(), job->items.end(),
+                                         [](const Item &item) { return item.uploading; });
+                if (next != job->items.end()) status.set(next->name);
+                else status.set("等待下一个文件");
+            }
+            update_receive_progress(*job);
             if (std::all_of(job->items.begin(), job->items.end(), [](const auto &i) { return i.done; }))
                 end_session("已接收 " + std::to_string(job->items.size()) + " 个文件");
-        } else if (session == job)
-            report("文件未保存 · " + f->name);
+        }
         co_return co_await c.reply(code ? *code : 500);
     }
     struct Writer {
         LocalSend &app;
         Session &job;
         File &file;
+        Item &item;
         mbedtls_sha256_context hash{};
-        Writer(LocalSend &a, Session &j, File &f) : app(a), job(j), file(f) { mbedtls_sha256_init(&hash); }
+        Writer(LocalSend &a, Session &j, File &f, Item &i) : app(a), job(j), file(f), item(i) { mbedtls_sha256_init(&hash); }
         ~Writer() { mbedtls_sha256_free(&hash); }
         static bool append(void *state, std::string_view chunk) {
             auto &w = *static_cast<Writer *>(state);
@@ -653,6 +721,8 @@ struct LocalSend {
                 auto bytes = w.file.write(std::as_bytes(std::span(chunk)));
                 if (!bytes || !*bytes)
                     return false;
+                w.item.written += *bytes;
+                w.job.progress_dirty = true;
                 chunk.remove_prefix(*bytes);
             }
             return true;
@@ -662,8 +732,9 @@ struct LocalSend {
         auto dest = co_await folder.open(f.name, OpenMode::staged_create);
         if (!dest)
             co_return dest.error() == Error::busy ? 409 : 500;
-        report("正在接收 · " + f.name);
-        Writer w(*this, *job, *dest);
+        if (session != job) co_return 403;
+        status.set(f.name);
+        Writer w(*this, *job, *dest, f);
         if (mbedtls_sha256_starts(&w.hash, 0))
             co_return 500;
         auto size = co_await c.body(h, f.size, &w, Writer::append);
@@ -865,7 +936,7 @@ struct LocalSend {
             registration_denied = false;
             send_perm = std::move(*p);
         }
-        auto r = co_await connect_peer(peer, channel, !automatic);
+        auto r = co_await connect_peer(peer, channel, peer.fingerprint.empty());
         if (!r)
             co_return r;
         auto &c = *channel;
@@ -886,7 +957,7 @@ struct LocalSend {
         if (peer.alias.empty() || peer.alias.size() > 96 || !field(obj.get(), "version").starts_with("2.") ||
             peer.fingerprint.empty() || peer.fingerprint.size() > 128 || peer.fingerprint == identity.fingerprint)
             co_return std::unexpected(Error::protocol_error);
-        if (automatic && !listener) co_return std::unexpected(Error::unavailable);
+        if (automatic && (!listener || !ctx->foreground())) co_return std::unexpected(Error::unavailable);
         remember(peer);
         if (automatic) co_return Result<void>{};
         auto it = std::find_if(peers.begin(), peers.end(), [&](const Peer &p) {
@@ -966,6 +1037,21 @@ struct LocalSend {
                 .radius(18_dp).background(deep).fill().grow(),
             Text(status).font(Font::label).rgba(muted).fill())
             .gap(6_dp).fill().grow().visible(home_page);
+    }
+    auto receive_progress_view() {
+        return Column(
+            Row(Text("正在接收").font(Font::title).rgba(ink),
+                Text(offer_from).font(Font::label).rgba(muted).text_align(TextAlign::end)
+                    .max_height(25_dp).grow())
+                .align(Align::center).gap(6_dp).fill(),
+            Column(Text(percent_label).font(Font::headline).rgba(white).fill(),
+                   Progress(receive_percent).height(8_dp).radius(4_dp).fill(),
+                   Text(received_size).font(Font::label).rgba(mint).fill())
+                .justify(Justify::center).padding(9_dp).gap(4_dp).radius(14_dp)
+                .background(deep).fill().grow(),
+            Text(status).font(Font::label).rgba(ink).max_height(32_dp).fill(),
+            Text(received_files).font(Font::caption).rgba(muted).fill())
+            .gap(4_dp).fill().grow().visible(receiving_page);
     }
     auto selection(const char *glyph, State<std::string> &value, Click click) {
         return Row(Text(glyph).font(Font::icon).rgba(teal),
@@ -1052,7 +1138,7 @@ struct LocalSend {
     }
     auto view() {
         return SafeArea(env.display(), Column(
-            receive_view(),
+            receive_view(), receive_progress_view(),
             browser_view(),
             Scroll(Column(offer_view(), address_form(), rename_form(),
                 Text(status).font(Font::label).rgba(muted).fill().visible(feedback))

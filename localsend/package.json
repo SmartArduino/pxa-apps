@@ -1,7 +1,7 @@
 {
   "format": "pxa-package-source-0.2", "id": "pxa-localsend",
   "name": "LocalSend", "description": "使用 LocalSend 协议在局域网中发现设备并收发文件。",
-  "version": "0.2.2", "release_sequence": 4, "icon": "assets/icon.png",
+  "version": "0.2.3", "release_sequence": 5, "icon": "assets/icon.png",
   "min_sdk": [2,1], "target_sdk": [2,1], "compile_sdk": [2,1],
   "build": {"system":"cmake","source_dir":".","linear_memory":{"maximum_bytes":2097152,"pinned":false}},
   "components": [{"id":"main","kind":"ui","cmake_target":"pxa_main",
