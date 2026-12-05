@@ -765,7 +765,7 @@ struct LocalSend {
         co_return Result<void>{};
     }
     Task<void> upload(const Peer &p, File &file, uint64_t size, std::string route) {
-        auto connected = co_await connect_peer(p);
+        auto connected = co_await connect_peer(p, channels.back());
         if (!connected)
             co_return std::unexpected(connected.error());
         auto &c = *channels.back();
