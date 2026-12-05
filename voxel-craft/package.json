@@ -38,10 +38,10 @@
         "assets",
         "game-render",
         "ui",
-        "surface",
-        "fs",
+        {"name": "surface", "min_version": [0, 2]},
+        {"name": "fs", "min_version": [0, 6]},
         "storage",
-        "audio"
+        {"name": "audio", "min_version": [0, 16]}
       ],
       "wasi": {
         "version": "preview1",
