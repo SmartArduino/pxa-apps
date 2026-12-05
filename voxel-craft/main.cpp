@@ -16,11 +16,13 @@
 #include <chrono>
 #endif
 #include <cstdio>
+#include <cstring>
 #include <optional>
 #include <span>
 #include <string>
 
 #include "voxel_mesher.hpp"
+#include "voxel_atmosphere.hpp"
 #include "../common/voxel_benchmark.h"
 #include "voxel_render.hpp"
 #include "voxel_world.hpp"
@@ -32,6 +34,7 @@
 #include "voxel_sound.hpp"
 #include "voxel_item_draw.hpp"
 #include "voxel_controller_look.hpp"
+#include "voxel_pad.hpp"
 
 #ifndef VOXEL_BENCH_DISTANCE
 #define VOXEL_BENCH_DISTANCE 0
@@ -77,7 +80,7 @@ constexpr float kReach = 5.5f;
 struct VoxelCraft {
     // 10 Hz rendering needs six 16 ms simulation steps. The former four-step
     // budget discarded movement and gravity time on every slow frame.
-    static constexpr pxa::game::LoopOptions loop_options{.maximum_updates = 8};
+    static constexpr pxa::game::LoopOptions loop_options{.maximum_updates=8};
     pxa::game::DrawBuffer<49152> commands;
     std::optional<pxa::game::Renderer> renderer;
     std::optional<pxa::game3d::Projector> projector;
@@ -109,13 +112,160 @@ struct VoxelCraft {
         else{audio_permission.reset();(void)context.log().write(pxa::LogLevel::warning,"Voxel audio open failed");}
         co_return pxa::Result<void>{};
     }
-    void play_effect(std::uint8_t block,unsigned action)noexcept {
-        if(!audio)return;
-        voxel::ContactSound sound(block,action,next_random());
+    std::array<std::optional<pxa::Asset>,std::size(voxel::cues)> sound_assets;
+    unsigned used_sound_tracks=0,reported_cues=0;
+    static_assert(unsigned(voxel::Cue::count)<=32);
+    voxel::Cue wanted_break=voxel::Cue::count,cached_break=voxel::Cue::count;
+    bool fetching_break=false;
+    using SoundPoint=pxa::game3d::Vec3;
+    SoundPoint strike_point{},voice_point{};
+    voxel::Cue pending_voice=voxel::Cue::count;
+    bool loading_voice=false;
+    float aim_audio_wait=0;
+    std::uint8_t pending_strike=voxel::kAir;
+    std::uint64_t first_contact_key=0;
+    float step_distance=0,animal_call_in=5,water_tick=0,splash_wait=0;
+    bool water_known=false,was_in_water=false;
+    float shore_top=-1,shore_dx=0,shore_dz=0;
+
+    [[gnu::noinline]] pxa::Task<void> load_sound_assets(pxa::Context& context){
+        unsigned loaded=0;
+        const auto regular=unsigned(voxel::Cue::break_leaves);
+        for(unsigned n=0;n<=regular;++n){
+            const unsigned i=n==regular?unsigned(voxel::Cue::hit_animal):n;
+            if(!audio)break;
+            auto clip=co_await context.assets().load(pxa::AssetKind::audio,voxel::cues[i].path);
+            if(clip&&audio){sound_assets[i].emplace(std::move(*clip));++loaded;}
+        }
+        char message[48];
+        std::snprintf(message,sizeof(message),"Voxel Foley loaded %u/%u",loaded,regular+1);
+        (void)context.log().write(pxa::LogLevel::info,message);
+        co_return pxa::Result<void>{};
+    }
+    pxa::Task<pxa::Asset> load_material_sound(voxel::Cue id){
+        for(int attempt=0;attempt<4;++attempt){
+            auto clip=co_await app_context->assets().load(pxa::AssetKind::audio,voxel::cues[unsigned(id)].path);
+            if(clip)co_return std::move(*clip);
+            if(clip.error()!=pxa::Error::would_block || attempt==3)co_return std::unexpected(clip.error());
+            // Under cache pressure the Host reclaims an unpinned entry after
+            // the request returns. Give it a service round before retrying.
+            (void)co_await app_context->clock().yield();
+        }
+        co_return std::unexpected(pxa::Error::would_block);
+    }
+    pxa::Task<void> fetch_break(){
+        while(audio && wanted_break!=voxel::Cue::count){
+            const auto cue=wanted_break;
+            if(cached_break!=cue){
+                if(cached_break!=voxel::Cue::count){
+                    sound_assets[unsigned(cached_break)].reset();
+                    sound_assets[unsigned(voxel::hit_cue(cached_break))].reset();
+                }
+                cached_break=cue;
+            }
+            const auto hit=voxel::hit_cue(cue);
+            for(const auto id:{hit,cue}){
+                auto& slot=sound_assets[unsigned(id)];
+                if(!slot){
+                    auto clip=co_await load_material_sound(id);
+                    if(!audio||wanted_break!=cue)break;
+                    if(clip)slot.emplace(std::move(*clip));
+                }
+                if(id==hit && pending_strike!=voxel::kAir && voxel::break_cue(pending_strike)==cue){
+                    const int loss=sound_loss(strike_point,12.f);
+                    if(screen==voxel::Screen::game && loss>=0 && !play_cue(hit,loss))play_effect(pending_strike,0,loss);
+                    pending_strike=voxel::kAir;
+                }
+            }
+            if(cue==wanted_break)break;
+        }
+        fetching_break=false;
+        co_return pxa::Result<void>{};
+    }
+    void prepare_break(std::uint8_t block) noexcept {
+        if(!audio||!app_context||!settings.sound||!voxel::mining_seconds(block))return;
+        const auto cue=voxel::break_cue(block);
+        if(wanted_break!=cue && pending_strike!=voxel::kAir){
+            const int loss=sound_loss(strike_point,12.f);
+            if(loss>=0)play_effect(pending_strike,0,loss);
+            pending_strike=voxel::kAir;
+        }
+        wanted_break=cue;
+        if(fetching_break || (cached_break==wanted_break && sound_assets[unsigned(cached_break)] &&
+                             sound_assets[unsigned(voxel::hit_cue(cached_break))]))return;
+        fetching_break=true;
+        if(!app_context->tasks().start(fetch_break()))fetching_break=false;
+    }
+    int sound_loss(SoundPoint point,float range) const noexcept {
+        const float dx=point.x-camera.x,dy=point.y-camera.y-kEyeHeight,dz=point.z-camera.z;
+        return voxel::distance_attenuation(dx*dx+dy*dy+dz*dz,range);
+    }
+    bool play_cue(voxel::Cue id,int attenuation=0) noexcept {
+        const auto& clip=sound_assets[unsigned(id)];
+        return clip && play_asset(id,*clip,attenuation);
+    }
+    bool play_asset(voxel::Cue id,const pxa::Asset& asset,int attenuation) noexcept {
+        if(!audio||!settings.sound||attenuation<0)return false;
+        const auto index=unsigned(id);
+        const auto& spec=voxel::cues[index];
+        if(audio->sound_track(asset,pxa::SoundTrack(spec.track),false,(spec.gain_db-attenuation)*256)){
+            used_sound_tracks|=1u<<spec.track;
+            if(app_context&&!(reported_cues&(1u<<index))){
+                reported_cues|=1u<<index;
+                (void)app_context->log().write(pxa::LogLevel::info,spec.path);
+            }
+            return true;
+        }
+        return false;
+    }
+    pxa::Task<void> play_hurt_voice(){
+        // Short-lived handle: the mixer owns the playing sound. Coalesce
+        // pending voices on this track while an asset read is in flight.
+        while(audio && pending_voice!=voxel::Cue::count){
+            const auto cue=pending_voice;
+            auto clip=co_await load_material_sound(cue);
+            if(cue!=pending_voice)continue;
+            pending_voice=voxel::Cue::count;
+            if(clip && screen==voxel::Screen::game)play_asset(cue,*clip,sound_loss(voice_point,16.f));
+        }
+        loading_voice=false;
+        co_return pxa::Result<void>{};
+    }
+    void hurt_voice(const voxel::Creature& mob) noexcept {
+        const SoundPoint position{mob.x,mob.y+.5f,mob.z};
+        if(!audio||!app_context||!settings.sound||sound_loss(position,16.f)<0)return;
+        voice_point=position;
+        pending_voice=voxel::Cue(unsigned(voxel::Cue::hurt_grazer)+unsigned(mob.kind));
+        if(loading_voice)return;
+        loading_voice=true;
+        if(!app_context->tasks().start(play_hurt_voice())){loading_voice=false;pending_voice=voxel::Cue::count;}
+    }
+    void strike_block(std::uint8_t block,const voxel::RayHit& hit) noexcept {
+        strike_point={hit.x+.5f,hit.y+.5f,hit.z+.5f};
+        const int loss=sound_loss(strike_point,12.f);
+        if(loss<0)return;
+        const auto cue=voxel::break_cue(block);
+        if(play_cue(voxel::hit_cue(cue),loss))return;
+        if(fetching_break && wanted_break==cue){pending_strike=block;return;}
+        play_effect(block,0,loss);
+    }
+    void stop_cues() noexcept {
+        pending_voice=voxel::Cue::count;
+        pending_strike=voxel::kAir;
+        if(audio)for(unsigned track=0;track<5;++track){
+            if(used_sound_tracks&(1u<<track))(void)audio->control_sound(pxa::SoundTrack(track),pxa::MusicAction::stop);
+        }
+        used_sound_tracks=0;
+    }
+
+    void play_effect(std::uint8_t block,unsigned action,int loss=0)noexcept {
+        if(loss<0)return;
+        if(!audio||!settings.sound)return;
+        voxel::ContactSound sound(block,action,next_random(),loss);
         std::array<std::int16_t,voxel::ContactSound::packet_samples> samples;
         pxa::Result<void> result;
         if(audio->format().sample_rate!=voxel::ContactSound::sample_rate||audio->format().channels!=1)
-            result=audio->tone({.frequency_hz=220,.duration_ms=40,.gain_db_q8=-24*256,.waveform=pxa::Waveform::triangle,.attack_ms=2,.release_ms=30});
+            result=audio->tone({.frequency_hz=220,.duration_ms=40,.gain_db_q8=std::int16_t((-24-loss)*256),.waveform=pxa::Waveform::triangle,.attack_ms=2,.release_ms=30});
         else while(sound.remaining()){
             const auto n=sound.render(samples);
             auto written=audio->write_pcm(std::as_writable_bytes(std::span{samples}.first(n)));
@@ -153,39 +303,28 @@ struct VoxelCraft {
         return static_cast<float>(next_random() & 0xffffu) / 65535.0f;
     }
 
-    /* Flat debris colour per block, kept close to the texture's average. */
-    static std::uint16_t block_color(std::uint8_t block) noexcept {
-        switch (block) {
-            case voxel::kGrass: return 0x4d44;   /* green */
-            case voxel::kDirt: return 0x6b2a;    /* brown */
-            case voxel::kStone: return 0x8410;   /* grey */
-            case voxel::kSand: return 0xdeca;    /* pale yellow */
-            case voxel::kWood: return 0x8a20;    /* dark wood */
-            case voxel::kLeaves: return 0x3c85;  /* leaf green */
-            case voxel::kWater: return 0x2c9d;   /* blue */
-            case voxel::kPlank: return 0xb4a1;
-            case voxel::kBrick: return 0x9a40;
-            case voxel::kGlass: return 0xc71a;
-            default: return 0x8410;
+    void emit_chips(float x,float y,float z,std::uint8_t block,int count,
+                    float spread,int nx=0,int ny=0,int nz=0,voxel::ParticleKind kind=voxel::ParticleKind::chip) noexcept {
+        if(!settings.effects)return;
+        const auto face=ny>0?voxel::kFaceTop:ny<0?voxel::kFaceBottom:voxel::kFaceSide;
+        const auto slot=voxel::block_info(block).texture[face];
+        for(int i=0;i<count;++i){
+            const float dx=random_unit()-.5f,dy=random_unit()-.5f,dz=random_unit()-.5f;
+            auto& p=particles.acquire();
+            p.x=x+dx*spread*(1-std::abs(nx));p.y=y+dy*spread*(1-std::abs(ny));p.z=z+dz*spread*(1-std::abs(nz));
+            p.vx=dx*2.8f+nx*.95f;p.vy=1.3f+dy*2.f+ny*.75f;p.vz=dz*2.8f+nz*.95f;
+            p.life=.26f+random_unit()*.28f;p.slot=slot;p.patch=std::uint8_t(next_random());p.kind=kind;
         }
     }
 
-    void spawn_debris(int x, int y, int z, std::uint8_t block) noexcept {
-        const std::uint16_t color = block_color(block);
-        for (int index = 0; index < 10; ++index) {
-            auto& particle = particles.acquire();
-            particle.x = static_cast<float>(x) + 0.15f + random_unit() * 0.7f;
-            particle.y = static_cast<float>(y) + 0.15f + random_unit() * 0.7f;
-            particle.z = static_cast<float>(z) + 0.15f + random_unit() * 0.7f;
-            particle.vx = (random_unit() - 0.5f) * 2.6f;
-            particle.vy = 1.2f + random_unit() * 2.4f;
-            particle.vz = (random_unit() - 0.5f) * 2.6f;
-            particle.life = 0.45f + random_unit() * 0.35f;
-            particle.color = color;
-        }
+    void spawn_debris(int x,int y,int z,std::uint8_t block) noexcept {
+        emit_chips(x+.5f,y+.5f,z+.5f,block,6+6*settings.quality,.88f);
+        if(block==voxel::kIronOre||block==voxel::kCopperOre)
+            emit_chips(x+.5f,y+.6f,z+.5f,block,2+settings.quality,.55f,0,1,0,voxel::ParticleKind::spark);
     }
-
     bool initializing = false;
+    bool dense_leaves_available=false;
+    bool sky_texture_available=false;
     std::uint32_t frames = 0;
     std::uint32_t last_faces = 0;
     std::uint32_t last_batches = 0;
@@ -197,11 +336,30 @@ struct VoxelCraft {
     voxel::HudLayout hud;
     pxa::input::Controller controller;
     voxel::ControllerLookAxis controller_yaw,controller_pitch;
+    voxel::PadMap pad_map=voxel::preset(voxel::PadLayout::xbox);
+    unsigned pad_actions=0,chord_suppressed=0,stick_menu_dir=0,stick_quarantine=0;
+    voxel::StickVector left_stick{},right_stick{};
+    unsigned stick_presence=0;
+    int bind_index=0;
+    unsigned capture_keys=0;
+    std::uint64_t capture_start=0;
+    std::optional<voxel::PadMap> custom_pad;
+    bool capture_invalid=false;
+    char use_help[64]="R 操作",bag_help[72]="L/SELECT+A 背包";
+    void refresh_pad_help() noexcept {
+        char key[40];
+        voxel::binding_name(pad_map.keys[unsigned(voxel::PadAction::use)],key);
+        std::snprintf(use_help,sizeof(use_help),"%s 操作",key);
+        voxel::binding_name(pad_map.keys[unsigned(voxel::PadAction::bag)],key);
+        std::snprintf(bag_help,sizeof(bag_help),"%s 背包",key);
+    }
     std::uint32_t controller_blocked=0;
     std::uint64_t menu_repeat_us=0;
     float place_repeat_seconds=0;
     int menu_focus=-1;
     bool controller_navigation=false,controller_wait_release=false;
+    bool touch_input=true;
+#include "voxel_creatures.inc"
 #include "voxel_session.inc"
 #include "voxel_menu.inc"
 
@@ -230,6 +388,8 @@ struct VoxelCraft {
         const float x = camera.x + (axis == 0 ? amount : 0.0f);
         const float y = camera.y + (axis == 1 ? amount : 0.0f);
         const float z = camera.z + (axis == 2 ? amount : 0.0f);
+        if(axis!=1&&world.streaming()&&(!world.in_bounds(int(std::floor(x-kPlayerRadius)),0,int(std::floor(z-kPlayerRadius)))||
+           !world.in_bounds(int(std::floor(x+kPlayerRadius)),0,int(std::floor(z+kPlayerRadius)))))return;
         if (!collides(x, y, z)) {
             camera.x = x;
             camera.y = y;
@@ -239,17 +399,60 @@ struct VoxelCraft {
         }
     }
 
+    void update_stream(bool warm=false) noexcept {
+        if(!world.streaming())return;
+        const int ox=world.origin_x(),oz=world.origin_z();
+        world.focus(ox+int(std::floor(camera.x)),oz+int(std::floor(camera.z)),budget_max_distance,warm);
+        const int dx=world.origin_x()-ox,dz=world.origin_z()-oz;
+        if(dx||dz){
+            camera.x-=dx;camera.z-=dz;
+            digging.rebase(dx,dz);
+            strike_point.x-=dx;strike_point.z-=dz;voice_point.x-=dx;voice_point.z-=dz;
+            for(auto& mob:creatures)if(mob.active()||mob.loot||mob.flash>0){mob.x-=dx;mob.z-=dz;}
+            for(auto& p:particles.items())if(p.life>0){p.x-=dx;p.z-=dz;}
+        }
+        world.pump(1);
+    }
+
     void respawn() noexcept {
-        int spot_x = voxel::kWorldX / 2;
-        int spot_z = voxel::kWorldZ / 2;
-        for (int radius = 0; radius < 12; ++radius) {
+        shore_top=-1;
+        if(world.streaming()){
+            // Snap directly to spawn, including after death very far from home.
+            world.focus(voxel::kWorldX/2,voxel::kWorldZ/2,budget_max_distance,true);
+        }
+        const int home_x=voxel::kWorldX/2-(world.streaming()?world.origin_x():0);
+        const int home_z=voxel::kWorldZ/2-(world.streaming()?world.origin_z():0);
+        int spot_x=home_x;
+        int spot_z=home_z;
+        if(world.streaming()){
+            int best=-1000;
+            for(int z=home_z-6;z<=home_z+6;++z)for(int x=home_x-6;x<=home_x+6;++x){
+                if(!world.in_bounds(x,0,z))continue;
+                const int ground=world.highest_block(x,z);
+                const auto base=world.at(x,ground,z);
+                if(base!=voxel::kGrass&&base!=voxel::kSand&&base!=voxel::kSnow)continue;
+                if(world.at(x,ground+1,z)!=voxel::kAir||world.at(x,ground+2,z)!=voxel::kAir)continue;
+                int clear=0;
+                for(int step=1;step<=6;++step){
+                    bool open=true;
+                    for(int side=-1;side<=1;++side)
+                        open&=world.in_bounds(x+side,0,z+step)&&!world.solid(x+side,ground+2,z+step);
+                    if(!open)break;
+                    ++clear;
+                }
+                int score=16*clear-std::abs(x-home_x)-std::abs(z-home_z);
+                if(score>best){best=score;spot_x=x;spot_z=z;}
+            }
+        }else for (int radius = 0; radius < 12; ++radius) {
             bool found = false;
             for (int offset = -radius; offset <= radius && !found; offset += 2) {
-                const int x = voxel::kWorldX / 2 + offset;
-                const int z = voxel::kWorldZ / 2 + (radius - std::abs(offset));
+                const int x=home_x+offset;
+                const int z=home_z+(radius-std::abs(offset));
                 if (!world.in_bounds(x, 2, z)) continue;
                 const int ground = world.highest_block(x, z);
-                if (ground + 3 >= voxel::kWorldY) continue;
+                const auto surface=world.at(x,ground,z);
+                if(surface==voxel::kWood||surface==voxel::kLeaves||surface==voxel::kCactus||
+                   ground+3>=voxel::kWorldY)continue;
                 if (world.at(x, ground + 1, z) != voxel::kAir ||
                     world.at(x, ground + 2, z) != voxel::kAir)
                     continue;
@@ -262,7 +465,7 @@ struct VoxelCraft {
         const int ground = world.highest_block(spot_x, spot_z);
         camera.x = static_cast<float>(spot_x) + 0.5f;
         camera.z = static_cast<float>(spot_z) + 0.5f;
-        camera.y = static_cast<float>(ground) + 1.05f;
+        camera.y = static_cast<float>(world.streaming()?std::max(ground,voxel::kSeaLevel):ground) + 1.05f;
         camera.yaw = 0.0f;
         camera.pitch = 0.0f;
         velocity_y = 0.0f;
@@ -276,25 +479,52 @@ struct VoxelCraft {
         if (camera.yaw < -3.14159265f) camera.yaw += 6.28318531f;
     }
 
-    voxel::RayHit target() const noexcept {
-        float dx = 0.0f;
-        float dy = 0.0f;
-        float dz = 0.0f;
-        camera.forward(dx, dy, dz);
-        return voxel::raycast(world, camera.x, camera.y + kEyeHeight, camera.z,
-                              dx, dy, dz, kReach);
+    pxa::game3d::Vec3 action_direction(bool finger) const noexcept {
+        pxa::game3d::Vec3 ray;
+        if(!finger||!projector||!renderer){camera.forward(ray.x,ray.y,ray.z);return ray;}
+        const auto basis=pxa::game3d::CameraBasis::from_pose({},camera.yaw,camera.pitch);
+        const auto& info=renderer->info();
+        const float u=(mine_x/hud.width-.5f)*info.render_width/projector->focal_length();
+        const float v=(mine_y/hud.height-.5f)*info.render_height/projector->focal_length();
+        const float inv=1.f/std::sqrt(1+u*u+v*v);
+        auto component=[&](const auto& axis){return (axis.x*u+axis.y*v+axis.z)*inv;};
+        return {component(basis.axes[0]),component(basis.axes[1]),component(basis.axes[2])};
+    }
+    bool finger_mining() const noexcept {
+        return mining&&direct_mine;
+    }
+    voxel::RayHit target(pxa::game3d::Vec3 ray) const noexcept {
+        return voxel::raycast(world,camera.x,camera.y+kEyeHeight,camera.z,ray.x,ray.y,ray.z,kReach);
+    }
+    voxel::RayHit target(bool finger=false) const noexcept {return target(action_direction(finger));}
+
+    bool collect(std::uint8_t item) noexcept {
+        const bool empty=!inventory.slots[hotbar].count;
+        if(!inventory.add(item))return false;
+        if(empty)for(int i=0;i<kQuickCount;++i)
+            if(inventory.slots[i].block==item&&inventory.slots[i].count){hotbar=i;break;}
+        return true;
+    }
+
+    bool hint(const char* message) noexcept {
+        action_hint=message;action_hint_seconds=1.8f;return false;
+    }
+
+    void jump() noexcept {
+        if(!flying&&on_ground){velocity_y=kJumpSpeed;on_ground=false;}
     }
 
     bool mine(const voxel::RayHit& hit) noexcept {
         if (!hit.hit) return false;
         const std::uint8_t removed = world.at(hit.x, hit.y, hit.z),tool=selected_block();
-        const bool empty_hand=!inventory.slots[hotbar].count;
-        if(voxel::mining_seconds(removed)==0||!inventory.add(removed))return false;
-        // An empty selected slot should not hide newly collected quickbar
-        // blocks. Preserve an equipped tool or an explicitly selected material.
-        if(empty_hand)for(int i=0;i<kQuickCount;++i)
-            if(inventory.slots[i].block==removed&&inventory.slots[i].count){hotbar=i;break;}
+        const auto drop=survival.enabled()&&removed==voxel::kBush?std::uint8_t(voxel::kBerry):removed==voxel::kCoalOre?std::uint8_t(voxel::kCoal):removed;
+        if(voxel::mining_seconds(removed)==0)return false;
+        if(survival.enabled()&&!voxel::can_harvest(removed,tool))return hint(removed==voxel::kIronOre?"需要石镐":"需要镐");
+        if(!world.can_edit(hit.x,hit.y,hit.z))return hint("方块修改已满");
+        if(!collect(drop))return false;
         world.set(hit.x, hit.y, hit.z, voxel::kAir);
+        const int loss=sound_loss({hit.x+.5f,hit.y+.5f,hit.z+.5f},12.f);
+        if(loss>=0 && !play_cue(voxel::break_cue(removed),loss))play_effect(removed,1,loss);
         action_hint_seconds=0;dirty_save=true;
 #if VOXEL_VALIDATE
         record_edit(hit.x, hit.y, hit.z, removed, 1);
@@ -302,25 +532,32 @@ struct VoxelCraft {
 #endif
         spawn_debris(hit.x, hit.y, hit.z, removed);
         if(voxel::tool_life(tool))inventory.damage(hotbar);
-        play_effect(removed,1);return true;
+        return true;
     }
 
-    bool place() noexcept {
-        const auto reject=[this](const char* message){
-            action_hint=message;action_hint_seconds=1.8f;return false;
-        };
+    bool place(bool finger=false) noexcept {
         const auto stack=inventory.slots[hotbar];
-        if(!stack.count||stack.block==voxel::kAir)return reject("空手 先挖掘方块");
+        if(!stack.count||stack.block==voxel::kAir)return hint("空手 先挖掘方块");
         const auto block=stack.block;
-        if(block>=voxel::kBedrock||!voxel::valid_item(block))return reject("请选择方块");
-        const voxel::RayHit hit = target();
-        if (!hit.hit) return reject("准星未指向方块");
+        if(survival.enabled()&&voxel::nutrition(block)){
+            if(survival.hunger==voxel::kVitalsMax)return hint("饱食度已满");
+            auto bag=inventory;
+            if(!bag.consume(hotbar))return false;
+            if((block==voxel::kSoup||block==voxel::kBerryBowl)&&!bag.add(voxel::kBowl))return hint("背包已满");
+            survival.eat(voxel::nutrition(block));inventory=bag;dirty_save=true;action_hint_seconds=0;
+            play_cue(voxel::Cue::crunch);
+            return true;
+        }
+        if(block>=voxel::kBlockCount||!voxel::valid_item(block))return hint("请选择方块");
+        const voxel::RayHit hit = target(finger);
+        if (!hit.hit) return hint("准星未指向方块");
         const int x = hit.x + hit.nx;
         const int y = hit.y + hit.ny;
         const int z = hit.z + hit.nz;
-        if (!world.in_bounds(x, y, z)) return reject("此处无法放置");
+        if (!world.in_bounds(x, y, z)) return hint("此处无法放置");
         // Leaves and glass are real blocks; placing cannot delete them for free.
-        if (world.at(x, y, z) != voxel::kAir) return reject("此处无法放置");
+        const auto displaced=world.at(x,y,z);
+        if (displaced!=voxel::kAir && displaced!=voxel::kWater) return hint("此处无法放置");
         const float fx = static_cast<float>(x);
         const float fy = static_cast<float>(y);
         const float fz = static_cast<float>(z);
@@ -330,60 +567,68 @@ struct VoxelCraft {
                               fz < camera.z + kPlayerRadius &&
                               fy + 1.0f > camera.y &&
                               fy < camera.y + kPlayerHeight;
-        if (overlaps) return reject("此处无法放置");
-        if(!inventory.consume(hotbar))return reject("空手 先挖掘方块");
+        if (overlaps) return hint("此处无法放置");
+        if(!world.can_edit(x,y,z))return hint("方块修改已满");
+        if(!inventory.consume(hotbar))return hint("空手 先挖掘方块");
         world.set(x, y, z, block);digging.reset();
         action_hint_seconds=0;
         dirty_save=true;
 #if VOXEL_VALIDATE
         record_edit(x, y, z, block, 2);
 #endif
-        spawn_debris(x, y, z, block);play_effect(block,2);
+        emit_chips(x+.5f+hit.nx*.52f,y+.5f+hit.ny*.52f,z+.5f+hit.nz*.52f,block,2,.35f,hit.nx,hit.ny,hit.nz);play_effect(block,2,sound_loss({x+.5f,y+.5f,z+.5f},12.f));
         return true;
     }
 
     void cycle_hotbar(int delta) noexcept {
         hotbar = (hotbar + delta + kQuickCount) % kQuickCount;
-        action_hint_seconds=0;
+        action_hint_seconds=0;ui_dirty=true;
     }
 
     std::uint8_t selected_block() const noexcept {
         return inventory.slots[hotbar % kQuickCount].block;
     }
 
-    /* ---- UI ------------------------------------------------------------ */
-
     /* ---- application input -------------------------------------------- */
 
-    /* Left half drives a movement stick, the right half looks around, the
-     * right-hand buttons mine/place/jump/fly and the hotbar selects a block:
-     * the same scheme as the reference app. */
+    // The lower-left stick and swipe-to-look each own a touch until release.
     bool stick_active = false;
     int stick_pointer = -1;
     float stick_origin_x = 0.0f;
     float stick_origin_y = 0.0f;
+    int stick_draw_x=0,stick_draw_y=0;
     float move_right = 0.0f;
     float move_forward = 0.0f;
-    bool look_active = false;
+    bool look_active = false,look_dragged=false,touch_sprinting=false;
+    float mine_x=0,mine_y=0;
+    std::uint64_t last_jump_tap=0;
+    bool action_visible(int index) const noexcept {
+        if(index==2)return true;
+        if(index==4)return flying;
+        if(index==3)return false; // Jump also ascends in flight.
+        return !settings.tap_blocks;
+    }
     int look_pointer = -1;
-    int mine_pointer = -1, up_pointer = -1, down_pointer = -1;
+    int mine_pointer = -1, up_pointer = -1, down_pointer = -1, place_pointer = -1;
     float look_last_x = 0.0f;
     float look_last_y = 0.0f;
     std::uint64_t last_draw_tick_us = 0;
-    float last_tap_x = 0.0f;
-    float last_tap_y = 0.0f;
     bool mining = false;
-    float mine_timer = 0.0f;
+    static constexpr std::uint64_t kHoldUs=300000;
+    std::uint64_t mine_down_us=0,mine_sample_us=0;
+    bool direct_mine=false,creature_gesture=false;
     bool up_held = false;
     bool down_held = false;
 
     void on_pointer(pxa::Context&,const pxa::input::Pointer& pointer)noexcept {on_pointer(pointer);}
 
-    static constexpr int kActionButtons = 5;
-
+    voxel::Rect action_rect(int index) const noexcept {
+        return controls.action(index,settings.tap_blocks);
+    }
     void button_center(int index, float& cx, float& cy) const noexcept {
-        cx=static_cast<float>(controls.actions[index].cx());
-        cy=static_cast<float>(controls.actions[index].cy());
+        const auto rect=action_rect(index);
+        cx=static_cast<float>(rect.cx());
+        cy=static_cast<float>(rect.cy());
     }
 
     void on_pointer(const pxa::ui::CanvasPointer& input) noexcept {
@@ -391,11 +636,14 @@ struct VoxelCraft {
         pointer.x=pxa::ui::canvas_to_surface_coordinate(input.x,display);
         pointer.y=pxa::ui::canvas_to_surface_coordinate(input.y,display);
         using namespace pxa::ui;using enum voxel::Screen;
-        if(pointer.phase==pointer_phase_down){controller_navigation=false;ui_dirty=true;}
+        if(pointer.phase==pointer_phase_down){touch_input=true;controller_navigation=false;ui_dirty=true;}
         if(screen!=game){
             if(busy||initializing)return;
             if(pointer.phase==pointer_phase_down&&ui_pointer<0){
                 for(unsigned i=0;i<menu_hit_count;++i)if(menu_hits[i].rect.contains(pointer.x,pointer.y)){ui_pointer=pointer.pointer_id;ui_pressed=menu_focus=int(i);ui_dirty=true;break;}
+            }else if(pointer.phase==pointer_phase_move&&pointer.pointer_id==ui_pointer&&menu_focus>=0&&unsigned(menu_focus)<menu_hit_count){
+                const int active=menu_hits[menu_focus].rect.contains(pointer.x,pointer.y)?menu_focus:-1;
+                if(active!=ui_pressed){ui_pressed=active;ui_dirty=true;}
             }else if(pointer.pointer_id==ui_pointer&&(pointer.phase==pointer_phase_up||pointer.phase==pointer_phase_cancel)){
                 int pressed=ui_pressed;ui_pointer=ui_pressed=-1;ui_dirty=true;
                 if(pointer.phase==pointer_phase_up&&pressed>=0&&unsigned(pressed)<menu_hit_count&&menu_hits[pressed].rect.contains(pointer.x,pointer.y)){auto hit=menu_hits[pressed];menu_action(hit.action,hit.argument);}
@@ -405,11 +653,23 @@ struct VoxelCraft {
         if(pointer.phase==pointer_phase_down){
             if(controls.menu.contains(pointer.x,pointer.y)){show(pause);return;}
             if(controls.bag.contains(pointer.x,pointer.y)){show(inventory);return;}
-            for(int i=0;i<(flying?5:3);++i)if(controls.actions[i].contains(pointer.x,pointer.y)){
+            for(int i=0;i<(flying?5:3);++i)if(action_visible(i)&&action_rect(i).contains(pointer.x,pointer.y)){
                 if(i==0){
-                    begin_mining(pointer.pointer_id);
-                }else if(i==1)place();
-                else if(i==2){if(!flying&&on_ground){velocity_y=kJumpSpeed;on_ground=false;}}
+                    begin_mining(pointer.pointer_id,pointer.timestamp_us);
+                }else if(i==1&&place_pointer<0){
+                    place_pointer=pointer.pointer_id;
+                    (void)place();place_repeat_seconds=.35f;
+                }
+                else if(i==2&&up_pointer<0&&swim_pointer<0){
+                    const auto now=pointer.timestamp_us;
+                    const bool twice=last_jump_tap&&now>last_jump_tap&&now-last_jump_tap<=310000;
+                    if(!survival.enabled()&&twice){
+                        settings.flight=flying=!flying;velocity_y=0;dirty_save=true;
+                        last_jump_tap=0;
+                    }else last_jump_tap=now;
+                    if(flying){up_pointer=pointer.pointer_id;up_held=true;}
+                    else{jump();swim_pointer=pointer.pointer_id;swim_held=true;}
+                }
                 else if(i==3&&up_pointer<0){up_pointer=pointer.pointer_id;up_held=true;}
                 else if(i==4&&down_pointer<0){down_pointer=pointer.pointer_id;down_held=true;}
                 return;
@@ -418,69 +678,78 @@ struct VoxelCraft {
                 int rel=pointer.x-controls.hotbar.x;int slot=rel/(controls.slot+controls.gap);
                 if(slot<kQuickCount&&rel%(controls.slot+controls.gap)<controls.slot){hotbar=slot;dirty_save=true;}return;
             }
-            if(pointer.x<hud.width/2&&!stick_active){
+            const bool in_stick=controls.movement_zone(settings.tap_blocks).contains(pointer.x,pointer.y);
+            if(in_stick&&!stick_active){
+                const auto center=controls.stick_center(pointer.x,pointer.y,settings.tap_blocks);
+                stick_draw_x=center.first;stick_draw_y=center.second;
                 stick_pointer=pointer.pointer_id;stick_active=true;stick_origin_x=float(pointer.x);stick_origin_y=float(pointer.y);move_right=move_forward=0;
-            }else if(pointer.x>=hud.width/2&&!look_active){
-                look_pointer=pointer.pointer_id;look_active=true;look_last_x=float(pointer.x);look_last_y=float(pointer.y);
+            }else if(!in_stick){
+                // A stationary action finger can keep digging while a new finger turns.
+                const bool owns_view=!look_active||(finger_mining()&&mine_pointer==look_pointer);
+                if(owns_view){
+                    look_pointer=pointer.pointer_id;look_active=true;look_dragged=false;
+                    look_last_x=float(pointer.x);look_last_y=float(pointer.y);
+                }
+                if(settings.tap_blocks&&!mining){
+                    mine_x=float(pointer.x);mine_y=float(pointer.y);
+                    begin_mining(pointer.pointer_id,pointer.timestamp_us,true);
+                }
             }return;
         }
         if(pointer.phase==pointer_phase_move){
             if(stick_active&&pointer.pointer_id==stick_pointer){
                 float x=(float(pointer.x)-stick_origin_x)/controls.stick_radius,y=(stick_origin_y-float(pointer.y))/controls.stick_radius;
                 float length=std::sqrt(x*x+y*y);
+                touch_sprinting=y>(touch_sprinting?.98f:1.18f)&&std::abs(x)<y*.75f;
+                ui_dirty=true;
                 if(length<.10f)move_right=move_forward=0;
                 else{float gain=(std::min(length,1.f)-.10f)/(.90f*length);move_right=x*gain;move_forward=y*gain;}
-            }else if(look_active&&pointer.pointer_id==look_pointer){
-                float dx=float(pointer.x)-look_last_x,dy=float(pointer.y)-look_last_y;look_last_x=float(pointer.x);look_last_y=float(pointer.y);
+            }else if((look_active&&pointer.pointer_id==look_pointer)||
+                     (finger_mining()&&pointer.pointer_id==mine_pointer)){
+                float dx=float(pointer.x)-look_last_x,dy=float(pointer.y)-look_last_y;
+                if(finger_mining()&&pointer.pointer_id==mine_pointer){
+                    dx=float(pointer.x)-mine_x;dy=float(pointer.y)-mine_y;
+                    const float slop=touch_slop(pointer.timestamp_us);
+                    if(dx*dx+dy*dy<=slop*slop)return;
+                    finish_mining(false);
+                    if(pointer.pointer_id!=look_pointer)return;
+                }else if(settings.tap_blocks&&!look_dragged){
+                    const float slop=std::max(3.f,5.f*controls.scale);
+                    if(dx*dx+dy*dy<=slop*slop)return;
+                }
+                look_dragged=true;
+                look_last_x=float(pointer.x);look_last_y=float(pointer.y);
                 const float sensitivity[]={.65f,1.f,1.5f};
                 float gain=sensitivity[settings.sensitivity]/std::max(.5f,controls.scale);
                 look(dx*.006f*gain,dy*.005f*gain*(settings.invert_y?-1.f:1.f));dirty_save=true;
-            }return;
+            }
+            if(pointer.pointer_id==place_pointer&&!controls.actions[1].contains(pointer.x,pointer.y)){
+                place_pointer=-1;place_repeat_seconds=0;
+            }
+            return;
         }
         if(pointer.phase==pointer_phase_up||pointer.phase==pointer_phase_cancel){
-            if(pointer.pointer_id==mine_pointer){
-                finish_mining(pointer.phase==pointer_phase_up&&controls.actions[0].contains(pointer.x,pointer.y));
+            ui_dirty=true;
+            if(pointer.pointer_id==mine_pointer&&finger_mining()){
+                const float dx=pointer.x-mine_x,dy=pointer.y-mine_y,slop=touch_slop(pointer.timestamp_us);
+                finish_mining(pointer.phase==pointer_phase_up&&dx*dx+dy*dy<=slop*slop,true,pointer.timestamp_us);
             }
+            if(pointer.pointer_id==place_pointer){place_pointer=-1;place_repeat_seconds=0;}
+            if(pointer.pointer_id==mine_pointer){
+                finish_mining(pointer.phase==pointer_phase_up&&controls.actions[0].contains(pointer.x,pointer.y),false,pointer.timestamp_us);
+            }
+            if(pointer.pointer_id==swim_pointer){swim_pointer=-1;swim_held=false;}
             if(pointer.pointer_id==up_pointer){up_held=false;up_pointer=-1;}
             if(pointer.pointer_id==down_pointer){down_held=false;down_pointer=-1;}
-            if(pointer.pointer_id==stick_pointer){stick_active=false;stick_pointer=-1;move_right=move_forward=0;}
-            if(pointer.pointer_id==look_pointer){look_active=false;look_pointer=-1;}
+            if(pointer.pointer_id==stick_pointer){stick_active=touch_sprinting=false;stick_pointer=-1;move_right=move_forward=0;}
+            if(pointer.pointer_id==look_pointer){
+                look_active=finger_mining();look_pointer=look_active?mine_pointer:-1;
+                look_last_x=mine_x;look_last_y=mine_y;look_dragged=false;
+            }
         }
     }
 
 #include "voxel_controller.inc"
-
-    /* C-style built-in HUD drawn from the atlas asset: bottom hotbar with
-     * block icons and stack counts, round action buttons on the right. */
-    template<class Qx, class Qy>
-    void blit_hud(pxa::game::Frame& frame, float x, float y, float w, float h,
-                  float u0, float v0, float u1, float v1,
-                  const Qx& qx,
-                  const Qy& qy,
-                  pxa::game::Color565 flat) const noexcept {
-        const std::array<pxa::game::Vertex, 4> quad{{
-            {.x_q4 = qx(x), .y_q4 = qy(y), .u_q4 = static_cast<std::int16_t>(u0),
-             .v_q4 = static_cast<std::int16_t>(v0), .light = 0,
-             .depth_q8 = 1},
-            {.x_q4 = qx(x + w), .y_q4 = qy(y),
-             .u_q4 = static_cast<std::int16_t>(u1),
-             .v_q4 = static_cast<std::int16_t>(v0), .light = 0, .depth_q8 = 1},
-            {.x_q4 = qx(x + w), .y_q4 = qy(y + h),
-             .u_q4 = static_cast<std::int16_t>(u1),
-             .v_q4 = static_cast<std::int16_t>(v1), .light = 0, .depth_q8 = 1},
-            {.x_q4 = qx(x), .y_q4 = qy(y + h),
-             .u_q4 = static_cast<std::int16_t>(u0),
-             .v_q4 = static_cast<std::int16_t>(v1), .light = 0, .depth_q8 = 1}}};
-        pxa::game::PolygonOptions options;
-        options.affine_uv = true;
-        // HUD is ordered after the world: use palette row 0 and the 2D
-        // scanline path, with no Z reads/writes or depth interpolation.
-        options.painter = true;
-        options.transparent_index0 = true;
-        frame.textured_quad(pxa::game::AtlasBinding{
-                                static_cast<std::uint8_t>(kHudTexture)},
-                            quad, options);
-    }
 
     static float text_width(std::string_view text,float scale)noexcept {
         int width=0;
@@ -489,18 +758,24 @@ struct VoxelCraft {
     }
 
     void draw_text(pxa::game::Frame& frame,std::string_view message,float x,float y,
-                   float scale,float sx,float sy)const noexcept {
+                   float scale,float sx,float sy,std::uint16_t color=0xffff)const noexcept {
         // Fixed small batches use 16 bytes per glyph; INDEX8 is interpreted
         // as grayscale coverage, blended against the actual background.
-        std::array<pxa::game::Sprite,8> batch{};unsigned count=0;
-        auto flush=[&]{if(count){frame.sprites({46},std::span{batch}.first(count),{.transparent_index0=true,.solid_color=true,.texel_alpha=true,.color={0xffff}});count=0;}};
+        std::array<pxa::game::Sprite,8> batch{};unsigned count=0;std::uint8_t slot=46;
+        auto flush=[&]{if(count){frame.sprites({slot},std::span{batch}.first(count),{.transparent_index0=true,.solid_color=true,.texel_alpha=true,.color={color}});count=0;}};
         const int cell=font_size;
         for(std::size_t at=0;at<message.size();){auto c=voxel::font_next(message,at);auto index=voxel::font_index(c);
-            if(index>=0&&c!=' '){batch[count++]={
-                .x=std::int16_t(std::lround(x*sx/16)),.y=std::int16_t(std::lround(y*sy/16)),
-                .width=std::uint16_t(std::max(1l,std::lround(12*scale*sx/16))),.height=std::uint16_t(std::max(1l,std::lround(12*scale*sy/16))),
-                .source_x=std::uint16_t((index%11)*cell),.source_y=std::uint16_t((index/11)*cell),
-                .source_width=std::uint16_t(cell),.source_height=std::uint16_t(cell)};
+            if(index>=0&&c!=' '){
+                unsigned columns=voxel::kFontColumns,top=0;
+                const bool extra=cell==18&&index>=voxel::kLargeFontPageGlyphs;
+                const std::uint8_t next=extra?kHudTexture:46;
+                if(next!=slot){flush();slot=next;}
+                if(extra){index-=voxel::kLargeFontPageGlyphs;columns=voxel::kHudFontColumns;top=voxel::kHudFontTop;}
+                batch[count++]={
+                    .x=std::int16_t(std::lround((x-(c<128?2*scale:0))*sx/16)),.y=std::int16_t(std::lround(y*sy/16)),
+                    .width=std::uint16_t(std::max(1l,std::lround(12*scale*sx/16))),.height=std::uint16_t(std::max(1l,std::lround(12*scale*sy/16))),
+                    .source_x=std::uint16_t((index%columns)*cell),.source_y=std::uint16_t(top+(index/columns)*cell),
+                    .source_width=std::uint16_t(cell),.source_height=std::uint16_t(cell)};
                 if(count==batch.size())flush();
             }x+=(c<128?8:12)*scale;
         }flush();
@@ -520,25 +795,36 @@ struct VoxelCraft {
         };
         auto rect = [&](float x0, float y0, float x1, float y1,
                         pxa::game::Color565 color) {
-            frame.quad({qx(x0), qy(y0), qx(x1), qy(y0), qx(x1), qy(y1),
-                        qx(x0), qy(y1)},
-                       color);
+            const auto left=qx(x0),top=qy(y0),right=qx(x1),bottom=qy(y1);
+            if(left<right&&top<bottom)
+                frame.quad({left,top,right,top,right,bottom,left,bottom},color);
         };
-        constexpr pxa::game::Color565 kPanel{0x2104};
+        constexpr pxa::game::Color565 kPanel{0x1124};
         constexpr pxa::game::Color565 kIcon{0xef7d};
-        constexpr pxa::game::Color565 kSelect{0xffe0};
-        constexpr pxa::game::Color565 kActive{0xf800};
-        /* Atlas layout: 16x16 cells. (0,0) round button, (1,0) pickaxe,
-         * (2,0) block, (3,0) jump, (0,1) fly, digits from (4,1) at 4 px pitch. */
-        const float uv = 16.0f; /* one atlas texel in q4 units */
-        const float cell = 16.0f * uv;
+        constexpr pxa::game::Color565 kSelect{0xef08};
+        // All touch controls and item counts share one indexed sprite batch.
+        std::array<pxa::game::Sprite,40> sprites;
+        unsigned sprite_count=0;
+        const auto sprite=[&](float x,float y,float w,float h,int u,int v,int sw,int sh){
+            const auto left=std::int16_t(std::lround(x*scale_x/16));
+            const auto top=std::int16_t(std::lround(y*scale_y/16));
+            const auto right=std::int16_t(std::lround((x+w)*scale_x/16));
+            const auto bottom=std::int16_t(std::lround((y+h)*scale_y/16));
+            if(right<=left||bottom<=top)return;
+            sprites[sprite_count++]={left,top,std::uint16_t(right-left),std::uint16_t(bottom-top),
+                std::uint16_t(u),std::uint16_t(v),std::uint16_t(sw),std::uint16_t(sh)};
+        };
 
+        const float bar_left=hud.hotbar_x,bar_top=hud.hotbar_y;
+        const float bar_width=(VOXEL_BENCH_SCENE?8:kQuickCount)*(hud.slot+hud.slot_gap);
+        rect(bar_left-2,bar_top-2,bar_left+bar_width,bar_top+hud.slot+2,{0x08e2});
         for (int index = 0; index < (VOXEL_BENCH_SCENE?8:kQuickCount); ++index) {
             const float slot = static_cast<float>(hud.slot);
             const float x0 = static_cast<float>(hud.hotbar_x) +
                              static_cast<float>(index) * (slot + hud.slot_gap);
             const float y0 = static_cast<float>(hud.hotbar_y);
-            rect(x0, y0, x0 + slot, y0 + slot, kPanel);
+            rect(x0,y0,x0+slot,y0+slot,kPanel);
+            rect(x0,y0,x0+slot,y0+1,{0x3288});
             const std::uint8_t block = inventory.slots[index].block;
             if(block!=voxel::kAir){
             if(!VOXEL_BENCH_SCENE&&block>=voxel::kStick)voxel::draw_tool_icon(frame,block,x0+2,y0+2,slot-4,slot-4);
@@ -572,15 +858,11 @@ struct VoxelCraft {
             const float digit_h = digit_w * 6.0f / 4.0f;
             const unsigned count=inventory.slots[index].count;
             if(count>=10)
-            blit_hud(frame, x0 + slot - digit_w * 2.4f,
-                     y0 + slot - digit_h - 1.0f, digit_w, digit_h,
-                     16.0f * uv + (count/10) * 4.0f * uv, 20.0f * uv,
-                     16.0f * uv + (count/10+1) * 4.0f * uv, 25.0f * uv, qx, qy, kIcon);
+                sprite(x0+slot-digit_w*2.4f,y0+slot-digit_h-1,digit_w,digit_h,
+                       16+4*(count/10),20,4,5);
             if(count>1)
-            blit_hud(frame, x0 + slot - digit_w * 1.1f,
-                     y0 + slot - digit_h - 1.0f, digit_w, digit_h,
-                     16.0f * uv + (count%10) * 4.0f * uv, 20.0f * uv,
-                     16.0f * uv + (count%10+1) * 4.0f * uv, 25.0f * uv, qx, qy, kIcon);
+                sprite(x0+slot-digit_w*1.1f,y0+slot-digit_h-1,digit_w,digit_h,
+                       16+4*(count%10),20,4,5);
             if(const auto wear=inventory.slots[index].wear){
                 const float used=(slot-4)*wear/voxel::tool_life(block);
                 rect(x0+2,y0+slot-3,x0+slot-2,y0+slot-2,kPanel);
@@ -588,13 +870,43 @@ struct VoxelCraft {
             }
         }
 
-        if(controller.connected()){
+        if(survival.enabled()){
+            const float y=controls.hotbar.y-15*controls.scale;
+            const float h=4*controls.scale,w=52*controls.scale;
+            const auto [left,right]=controls.horizontal(int(y)-1,int(2*h)+4);
+            // Keep the gauges between the thumb controls even on 320 px screens.
+            // Reserve the bubble row when dry so the health bar stays in place.
+            const float x=(left+right-100*controls.scale)*.5f;
+            rect(x-1,y-1,x+w+1,y+2*h+3,kPanel);
+            rect(x,y,x+w*survival.health/voxel::kVitalsMax,y+h,{0xf986});
+            rect(x,y+h+1,x+w*survival.hunger/voxel::kVitalsMax,y+2*h+1,{0xf5a2});
+            if(survival.submerged_ms){
+                const unsigned air=survival.air_segments();
+                const float size=8*controls.scale;
+                for(int i=0;i<5;++i){
+                    const int level=std::clamp(int(air)-2*i,0,2);
+                    const int tile=air<=2&&(level||air==0)?level+3:level;
+                    sprite(x+w+(4+9*i)*controls.scale,y,size,size,72+8*tile,0,7,7);
+                }
+            }
+        }
+        if((touch_input||!controller.connected())&&!VOXEL_BENCH_SCENE){
+            const float radius=controls.stick_radius*.82f;
+            const float x=stick_active?stick_draw_x:controls.stick_home_x;
+            const float y=stick_active?stick_draw_y:controls.stick_home_y;
+            sprite(x-radius,y-radius,2*radius,2*radius,96,64,32,32);
+            const float knob=radius*.39f;
+            const float kx=x+move_right*radius*.55f,ky=y-move_forward*radius*.55f;
+            sprite(kx-knob,ky-knob,2*knob,2*knob,0,96,32,32);
+        }
+
+        if(controller.connected()&&!touch_input){
             using namespace pxa::input;
-            const bool aiming=(controller.buttons()&~controller_blocked&controller_select)!=0;
+            const bool aiming=chord_suppressed!=0;
             const float x=controls.display.safe.left+5*controls.scale;
             const float y=controls.display.safe.top+6*controls.scale;
             const float text_scale=controls.text_scale*.8f;
-            constexpr std::string_view help="SELECT 上下视角",actions="X 挖掘  B 放置";
+            const std::string_view help=use_help,actions=bag_help;
             const float line=12*text_scale;
             const float w=std::max(text_width(help,text_scale),text_width(actions,text_scale))+6*controls.scale;
             const float h=2*line+4*controls.scale;
@@ -604,7 +916,7 @@ struct VoxelCraft {
             draw_text(frame,actions,x+3*controls.scale,y+2*controls.scale+line,text_scale,scale_x,scale_y);
         }
         if(action_hint_seconds>0){
-            const float y=controls.hotbar.y-18*controls.scale;
+            const float y=controls.hotbar.y-(survival.enabled()?35:18)*controls.scale;
             const auto [left,right]=controls.horizontal(int(y),int(16*controls.scale));
             float scale=controls.text_scale*.85f;
             const float available=std::max(1.f,float(right-left)-12*controls.scale);
@@ -617,123 +929,76 @@ struct VoxelCraft {
         }
 
         for (int index = 0; index < (flying?5:3); ++index) {
+            if(!action_visible(index)||(controller.connected()&&!touch_input))continue;
             float cx = 0.0f;
             float cy = 0.0f;
             button_center(index, cx, cy);
-            const float radius = static_cast<float>(hud.button) * 0.5f;
-            const bool active = (index == 0 && mining) || (index == 3 && up_held) || (index == 4 && down_held);
-            if (active)
-                rect(cx - radius - 1.5f, cy - radius - 1.5f, cx + radius + 1.5f,
-                     cy + radius + 1.5f, kActive);
-            blit_hud(frame, cx - radius, cy - radius, radius * 2.0f,
-                     radius * 2.0f, 0.0f, 0.0f, cell, cell, qx, qy, kPanel);
-            if(index>=3){
-                // Distinct up/down arrows without another texture or buffer.
-                const float direction=index==3?-1.f:1.f;
-                const float tip_y=cy+direction*radius*.55f;
-                const float base_y=cy-direction*radius*.10f;
-                frame.quad({qx(cx-radius*.45f),qy(base_y),qx(cx),qy(tip_y),
-                            qx(cx+radius*.45f),qy(base_y),qx(cx+radius*.45f),qy(base_y)},kIcon);
-                rect(cx-radius*.13f,std::min(cy-direction*radius*.48f,base_y),
-                     cx+radius*.13f,std::max(cy-direction*radius*.48f,base_y),kIcon);
-                continue;
-            }
-            /* 0 pickaxe, 1 block, 2 jump */
-            float glyph_u = 0.0f;
-            float glyph_v = 0.0f;
-            switch (index) {
-                case 0: glyph_u = cell; break;
-                case 1: glyph_u = 2.0f * cell; break;
-                case 2: glyph_u = 3.0f * cell; break;
-                default: glyph_u = 0.0f; glyph_v = cell; break;
-            }
-            blit_hud(frame, cx - radius, cy - radius, radius * 2.0f,
-                     radius * 2.0f, glyph_u, glyph_v, glyph_u + cell,
-                     glyph_v + cell, qx, qy, kIcon);
+            const float radius = action_rect(index).w*.5f;
+            const bool active = (index == 0 && mining) || (index == 1 && place_pointer>=0) || (index==2&&(swim_held||up_held)) || (index == 4 && down_held);
+            if(active)rect(cx-radius*.38f,cy+radius-1,cx+radius*.38f,cy+radius+2,kSelect);
+            const auto button=action_rect(index);
+            const int inset=active?std::max(1,int(controls.scale)):0;
+            sprite(button.x+inset,button.y+inset,button.w-2*inset,button.h-2*inset,(index%4)*32,32+(index/4)*32,32,32);
         }
+        const auto menu=controls.menu,bag=controls.bag;
+        sprite(menu.x,menu.y,menu.w,menu.h,32,64,32,32);
+        sprite(bag.x,bag.y,bag.w,bag.h,64,64,32,32);
+        frame.sprites({kHudTexture},std::span{sprites}.first(sprite_count));
 
-        // Menu and backpack are separate from look gestures, with identical
-        // visual/hit rectangles and no double-tap flight shortcut.
-        auto menu=controls.menu;rect(menu.x,menu.y,menu.x+menu.w,menu.y+menu.h,kPanel);
-        for(int i=0;i<3;++i)rect(menu.x+menu.w*.25f,menu.y+menu.h*(.28f+.20f*i),menu.x+menu.w*.75f,menu.y+menu.h*(.34f+.20f*i),kIcon);
-        auto bag=controls.bag;rect(bag.x,bag.y,bag.x+bag.w,bag.y+bag.h,kPanel);
-        for(int i=0;i<9;++i){float x=bag.x+bag.w*(.20f+.23f*(i%3)),y=bag.y+bag.h*(.20f+.23f*(i/3));rect(x,y,x+bag.w*.14f,y+bag.h*.14f,kIcon);}
-        const std::int16_t cross_x = static_cast<std::int16_t>(width * 8);
-        const std::int16_t cross_y = static_cast<std::int16_t>(height * 8);
-        constexpr std::int16_t arm = 12 * 16;
-        constexpr std::int16_t thin = 1 * 16;
-        rect(static_cast<float>(cross_x - arm) / 16.0f,
-             static_cast<float>(cross_y - thin) / 16.0f,
-             static_cast<float>(cross_x + arm) / 16.0f,
-             static_cast<float>(cross_y + thin) / 16.0f, kIcon);
-        rect(static_cast<float>(cross_x - thin) / 16.0f,
-             static_cast<float>(cross_y - arm) / 16.0f,
-             static_cast<float>(cross_x + thin) / 16.0f,
-             static_cast<float>(cross_y + arm) / 16.0f, kIcon);
+        const bool direct=settings.tap_blocks&&(touch_input||!controller.connected());
+        const float x=direct?mine_x:hud.width*.5f,y=direct?mine_y:hud.height*.5f;
+        if(direct&&(!finger_mining()||!mine_long_pressed))return;
+        const float arm=std::clamp(6*controls.scale,5.f,12.f);
+        rect(x-arm,y-.7f,x+arm,y+.7f,kIcon);
+        rect(x-.7f,y-arm,x+.7f,y+arm,kIcon);
         if(mining&&digging.key){
-            const float x=width*.5f,y=height*.5f+18*controls.scale,w=44*controls.scale,h=4*controls.scale;
-            rect(x-w/2-1,y-1,x+w/2+1,y+h+1,kPanel);
-            rect(x-w/2,y,x-w/2+w*digging.progress(),y+h,kSelect);
+            const float bar_y=y+18*controls.scale,w=44*controls.scale,h=4*controls.scale;
+            rect(x-w/2-1,bar_y-1,x+w/2+1,bar_y+h+1,kPanel);
+            rect(x-w/2,bar_y,x-w/2+w*digging.progress(),bar_y+h,kSelect);
         }
     }
 
-    static void line_quad(pxa::game::Frame& frame, std::int16_t x0,
-                          std::int16_t y0, std::int16_t x1, std::int16_t y1,
-                          float thickness, float sx, float sy,
-                          pxa::game::Color565 color) noexcept {
-        const float dx = static_cast<float>(x1 - x0);
-        const float dy = static_cast<float>(y1 - y0);
-        const float length = std::sqrt(dx * dx + dy * dy);
-        if (length < 0.5f) return;
-        const float half = thickness * 0.5f;
-        const float nx = -dy / length * half;
-        const float ny = dx / length * half;
-        frame.quad({static_cast<std::int16_t>(x0 + nx),
-                    static_cast<std::int16_t>(y0 + ny),
-                    static_cast<std::int16_t>(x1 + nx),
-                    static_cast<std::int16_t>(y1 + ny),
-                    static_cast<std::int16_t>(x1 - nx),
-                    static_cast<std::int16_t>(y1 - ny),
-                    static_cast<std::int16_t>(x0 - nx),
-                    static_cast<std::int16_t>(y0 - ny)},
-                   color);
-        (void)sx;
-        (void)sy;
-    }
-
-    void draw_mining_cracks(pxa::game::Frame& frame,const voxel::Camera& eye)noexcept {
+    void draw_mining_cracks(pxa::game::Frame& frame,const voxel::Camera& eye,const voxel::RayHit& h,bool precise_depth=false)noexcept {
         if(!mining||!digging.key||digging.progress()<=0)return;
-        const auto h=target();
         if(!h.hit||(!h.nx&&!h.ny&&!h.nz)||voxel::block_info(world.at(h.x,h.y,h.z)).cutout)return;
         const auto key=voxel::MiningProgress::target_key(h,world.at(h.x,h.y,h.z),selected_block());
         if(key!=digging.key)return;
         const auto basis=pxa::game3d::CameraBasis::from_pose({eye.x,eye.y,eye.z},eye.yaw,eye.pitch);
-        const pxa::game3d::Vec3 origin{float(h.x+(h.nx>0))+h.nx*.008f,float(h.y+(h.ny>0))+h.ny*.008f,float(h.z+(h.nz>0))+h.nz*.008f};
-        const pxa::game3d::Vec3 u{h.nx?0.f:1.f,0,h.nx?1.f:0.f},v{0,h.ny?0.f:1.f,h.ny?1.f:0.f};
-        constexpr float lines[][4]={{.12f,.80f,.44f,.52f},{.44f,.52f,.28f,.28f},{.28f,.28f,.56f,.05f},{.44f,.52f,.78f,.68f},{.78f,.68f,.94f,.42f},{.44f,.52f,.73f,.22f}};
-        const int count=std::min(6,1+int(digging.progress()*6));
-        // Keep the crack stroke visible at the far end of the interaction
-        // range, where a fixed world-space width falls below one pixel.
-        const float half_width=std::max(.007f,.8f*std::max(.25f,h.distance)/projector->focal_length());
-        for(int i=0;i<count;++i){
-            const auto* l=lines[i];const float dx=l[2]-l[0],dy=l[3]-l[1],length=std::sqrt(dx*dx+dy*dy);
-            const float nx=-dy/length*half_width,ny=dx/length*half_width;
-            const float points[][2]={{l[0]+nx,l[1]+ny},{l[2]+nx,l[3]+ny},{l[2]-nx,l[3]-ny},{l[0]-nx,l[1]-ny}};
-            std::array<pxa::game3d::MeshVertex,4> face;
-            for(int j=0;j<4;++j)face[j]={{basis.to_view({origin.x+u.x*points[j][0]+v.x*points[j][1],origin.y+u.y*points[j][0]+v.y*points[j][1],origin.z+u.z*points[j][0]+v.z*points[j][1]})},0,0,0};
-            std::array<pxa::game::Vertex,pxa::game3d::Projector::max_polygon_vertices> projected;
-            if(auto n=projector->project_polygon(face,projected);n&&*n>=3){
-                auto vertices=std::span{projected}.first(*n);
-                // The Host stores floor(524288 / z_q8) and the scanline
-                // kernel rejects equal depth. A tiny geometric offset can
-                // quantize to the block's own depth. Bias the decal by two
-                // stored units; nearer foreground still wins the same Z test.
-                for(auto& vertex:vertices){
+        using namespace pxa::game3d;
+        const int stage=std::min(9,int(digging.progress()*10));
+        const int radius=std::min(8,stage+2);
+        const float low=(8-radius)/16.f,high=(8+radius)/16.f;
+        const float tile_x=129+(stage%4)*18,tile_y=1+(stage/4)*18;
+        // At most three front-facing, exposed surfaces. Early stages shade only
+        // the small rectangle occupied by the fracture around the centre.
+        const int normals[]={eye.x<h.x?-1:int(eye.x>h.x+1),
+                             eye.y<h.y?-1:int(eye.y>h.y+1),
+                             eye.z<h.z?-1:int(eye.z>h.z+1)};
+        for(int axis=0;axis<3;++axis){
+            const int n=normals[axis];
+            if(!n||world.opaque(h.x+(axis==0?n:0),h.y+(axis==1?n:0),h.z+(axis==2?n:0)))continue;
+            std::array<MeshVertex,4> face;
+            for(int i=0;i<4;++i){
+                const float u=i==1||i==2?high:low,v=i>=2?high:low;
+                const float plane=float(n>0)+n*.002f;
+                const Vec3 point{h.x+(axis==0?plane:u),h.y+(axis==1?plane:1-v),
+                                 h.z+(axis==0?u:axis==1?v:plane)};
+                face[i]={basis.to_view(point),tile_x+u*15.9375f,tile_y+v*15.9375f,0};
+            }
+            std::array<pxa::game::Vertex,Projector::max_polygon_vertices> projected;
+            auto count=projector->project_polygon(face,projected);
+            if(!count||*count<3)continue;
+            auto vertices=std::span{projected}.first(*count);
+            if(precise_depth)voxel::encode_scene_depth(vertices);
+            for(auto& vertex:vertices){
+                if(precise_depth){
+                    if(vertex.depth_q8>9)--vertex.depth_q8;
+                }else{
                     const auto reciprocal=524288u/vertex.depth_q8;
                     vertex.depth_q8=std::uint16_t(std::max(1u,524288u/(reciprocal+2u)));
                 }
-                frame.solid_depth_polygon(vertices,{0x2104});
             }
+            frame.textured_depth_polygon({kHudTexture},vertices,{.transparent_index0=true});
         }
     }
 
@@ -743,30 +1008,34 @@ struct VoxelCraft {
 #if VOXEL_VALIDATE
         (void)context.log().write(pxa::LogLevel::info,"VOXEL-INIT window");
 #endif
-        auto window = co_await context.window().snapshot();
-        if (!window) {
-            initializing = false;
-            co_return std::unexpected(window.error());
-        }
-        // Attach the Host window before requesting its optional modal grant,
-        // but complete the decision before allocating the world Surface,
-        // depth buffer and mailbox. Their lifetime must not overlap the
-        // permission dialog's backing store at the first-launch peak.
-        if constexpr(!VOXEL_BENCH_SCENE&&!VOXEL_BENCH_DISTANCE) {
-            auto initialized_audio=co_await initialize_audio(context);
-            if(!initialized_audio){
-                char message[96];const auto stats=pxa::task_pool_stats();
-                std::snprintf(message,sizeof(message),"Voxel audio task failed: error=%d pool_fail=%u pool_peak=%u",int(initialized_audio.error()),stats.allocation_failures,stats.peak_slots);
-                (void)context.log().write(pxa::LogLevel::warning,message);
+        if(!bootstrapped){
+            auto window=co_await context.window().snapshot(true);
+            if(!window&&window.error()==pxa::Error::unsupported)
+                window=co_await context.window().snapshot();
+            if(!window){initializing=false;co_return std::unexpected(window.error());}
+            on_window_changed(*window);
+            // The second snapshot follows the orientation request on the
+            // Window service. A newer event may already have updated metrics.
+            if(orientation_requested){
+                if(auto rotated=co_await context.window().snapshot(true))on_window_changed(*rotated);
+            }
+            if constexpr(!VOXEL_BENCH_SCENE&&!VOXEL_BENCH_DISTANCE){
+                if(!audio_permission&&!audio){
+                    (void)co_await initialize_audio(context);
+                    if(audio)(void)co_await load_sound_assets(context);
+                }
             }
         }
-        /* Full screen: whatever the compositor reports, no downscale. */
-        std::uint16_t width = static_cast<std::uint16_t>(window->pixel_width);
-        std::uint16_t height = static_cast<std::uint16_t>(window->pixel_height);
-        if (width < 64) width = 64;
-        if (height < 64) height = 64;
+        const auto width=window_metrics.pixel_width,height=window_metrics.pixel_height;
+        if(!width||!height||width>2047||height>2047){
+            initializing=false;
+            co_return std::unexpected(pxa::Error::invalid_argument);
+        }
+        // Release the old depth buffer before allocating another native-size
+        // surface. The world and session survive orientation changes.
+        renderer.reset();
+        projector.reset();
         pxa::game::RenderOptions options;
-        on_window_changed(*window);
         options.width = width;
         options.height = height;
         options.scratch = pxa::game::Scratch::depth16;
@@ -776,41 +1045,18 @@ struct VoxelCraft {
         // Consume commands during submit; only Host-owned pixels survive the
         // call. This removes the queued command copies on both supported Hosts.
         options.borrow_commands = true;
-        /* Render scaling needs the automatic target (width/height zero plus
-         * RenderOptions::scale). That path does not come up on this host yet,
-         * so render at native size and let the quality ladder manage cost. */
-        options.scale = 0;
-        /* The default 4 KiB draw list is far too small for a voxel mesh; the
-         * host accepts up to 48 KiB and PXA_RASTER_MAX_DRAW_BYTES is 49152. */
-        options.max_draw_bytes = pxa::game::limits::draw_list_bytes;
-        std::optional<pxa::game::Renderer> created_renderer;
-        pxa::Error create_error = pxa::Error::internal;
-        {
-            auto created = co_await context.game().create(options);
-            if (created) {
-                created_renderer.emplace(std::move(*created));
-            } else {
-                create_error = created.error();
-                if (options.scale != 0) {
-                    /* Unsupported scale: retry with the host default. */
-                    options.scale = 0;
-                    auto fallback = co_await context.game().create(options);
-                    if (fallback)
-                        created_renderer.emplace(std::move(*fallback));
-                    else
-                        create_error = fallback.error();
-                }
-            }
+        options.max_draw_bytes=commands.capacity();
+        auto created=co_await context.game().create(options);
+        if(!created){initializing=false;co_return std::unexpected(created.error());}
+        if(width!=window_metrics.pixel_width||height!=window_metrics.pixel_height){
+            initializing=false;
+            co_return pxa::Result<void>{};
         }
-        if (!created_renderer) {
-            initializing = false;
-            co_return std::unexpected(create_error);
-        }
-        auto created = std::move(created_renderer);
         const auto render_info = created->info();
+        const float fov=std::min(1.15f,2*std::atan(float(render_info.render_height)/render_info.render_width));
         auto projection = pxa::game3d::Projector::create(
             render_info.render_width, render_info.render_height,
-            VOXEL_BENCH_SCENE ? VOXEL_BENCH_FOV : 1.15f, 0.25f,
+            VOXEL_BENCH_SCENE ? VOXEL_BENCH_FOV : fov, 0.25f,
             VOXEL_BENCH_SCENE ? VOXEL_BENCH_FAR : 64.0f);
         if (!projection) {
             initializing = false;
@@ -820,6 +1066,7 @@ struct VoxelCraft {
         /* "assets/bNN.pxr": 'b' sits at 7, the two digits at 8 and 9. */
         char path[] = "assets/b00.pxr";
         for (int index = 0; index < kBlockTextures; ++index) {
+            if(index==voxel::kSkyTextureSlot)continue;
             path[8] = static_cast<char>('0' + index / 10);
             path[9] = static_cast<char>('0' + index % 10);
             auto loaded =
@@ -857,7 +1104,8 @@ struct VoxelCraft {
             if (!bound) { initializing = false; co_return std::unexpected(bound.error()); }
         }
         auto loaded_palette = co_await context.assets().load(
-            pxa::AssetKind::palette, "assets/palette-lit.pxr");
+            pxa::AssetKind::palette,
+            (VOXEL_BENCH_SCENE||VOXEL_BENCH_DISTANCE)?"assets/palette-lit.pxr":"assets/palette-world.pxr");
         if (!loaded_palette) {
             initializing = false;
             co_return std::unexpected(loaded_palette.error());
@@ -874,6 +1122,16 @@ struct VoxelCraft {
             if(!font){initializing=false;co_return std::unexpected(font.error());}
             auto bound_font=created->bind_asset(*font,{46});
             if(!bound_font){initializing=false;co_return std::unexpected(bound_font.error());}
+        }
+        dense_leaves_available=false;
+        sky_texture_available=false;
+        if constexpr(!VOXEL_BENCH_SCENE&&!VOXEL_BENCH_DISTANCE){
+            auto sky=co_await context.assets().load(pxa::AssetKind::texture,"assets/sky-ramp.pxr");
+            if(sky)sky_texture_available=bool(created->bind_asset(*sky,{voxel::kSkyTextureSlot}));
+            if(render_info.max_textures>voxel::kDenseLeavesSlot){
+                auto leaves=co_await context.assets().load(pxa::AssetKind::texture,"assets/leaves-dense.pxr");
+                if(leaves)dense_leaves_available=bool(created->bind_asset(*leaves,{voxel::kDenseLeavesSlot}));
+            }
         }
         renderer.emplace(std::move(*created));
         projector.emplace(*projection);
@@ -912,18 +1170,21 @@ struct VoxelCraft {
                                      static_cast<std::size_t>(written)));
         }
 
-        if constexpr (VOXEL_BENCH_SCENE||VOXEL_BENCH_DISTANCE){world.generate(0x5ae1u);respawn();session_ready=true;}
-        else {if(!catalog_ready)(void)co_await read_catalog();auto now=co_await context.clock().now();if(now)rng^=std::uint32_t(*now);}
-        if constexpr(VOXEL_BENCH_SCENE||VOXEL_BENCH_DISTANCE){
-            constexpr std::uint8_t blocks[]={1,2,3,4,5,6,8,12};
-            for(unsigned i=0;i<std::size(blocks);++i)inventory.slots[i]={blocks[i],64};
-        }
+        if(!bootstrapped){
+            if constexpr (VOXEL_BENCH_SCENE||VOXEL_BENCH_DISTANCE){world.generate(0x5ae1u);respawn();session_ready=true;}
+            else {if(!catalog_ready)(void)co_await read_catalog();auto now=co_await context.clock().now();if(now)rng^=std::uint32_t(*now);}
+            if constexpr(VOXEL_BENCH_SCENE||VOXEL_BENCH_DISTANCE){
+                constexpr std::uint8_t blocks[]={1,2,3,4,5,6,8,12};
+                for(unsigned i=0;i<std::size(blocks);++i)inventory.slots[i]={blocks[i],64};
+            }
 
 #if VOXEL_BENCH_SCENE
-        camera.x=VOXEL_BENCH_X; camera.y=VOXEL_BENCH_EYE_Y-kEyeHeight;
-        camera.z=VOXEL_BENCH_Z; camera.yaw=VOXEL_BENCH_YAW; camera.pitch=VOXEL_BENCH_PITCH;
-        budget_max_distance=VOXEL_BENCH_FAR;
+            camera.x=VOXEL_BENCH_X; camera.y=VOXEL_BENCH_EYE_Y-kEyeHeight;
+            camera.z=VOXEL_BENCH_Z; camera.yaw=VOXEL_BENCH_YAW; camera.pitch=VOXEL_BENCH_PITCH;
+            budget_max_distance=VOXEL_BENCH_FAR;
 #endif
+            bootstrapped=true;
+        }
         initializing = false;
         ui_dirty = true;
         // A modal grant or Window attachment may replace the system's active
@@ -933,59 +1194,165 @@ struct VoxelCraft {
         co_return pxa::Result<void>{};
     }
 
-    /* Adaptive view distance, mirroring the reference app: shrink when the
-     * frame rate dips, grow back when there is headroom. */
-    std::uint32_t fps_window_frames = 0;
-    std::uint32_t fps_window_us = 0;
-    float budget_max_distance = 32.0f;
-    bool low_quality = false; /* tier 2: unshaded palette colors */
-    bool quality_painter = true;
-    bool host_slow = false;
-    std::uint64_t last_dropped_frames = 0;
+    std::uint32_t fps_window_frames = 0, fps_window_us = 0;
+    float budget_max_distance = 18.f;
+    std::uint32_t host_raster_us = 0;
 
-    /* The Guest submit rate says nothing about what the player sees: the host
-     * raster is the real cost, and telemetry reports it directly. */
-    void sample_host_cost(pxa::game::Renderer& renderer) noexcept {
-        auto telemetry = renderer.telemetry();
-        if (!telemetry) return;
-        const std::uint64_t dropped = telemetry->dropped_frames;
-        const std::uint64_t dropped_delta =
-            dropped >= last_dropped_frames ? dropped - last_dropped_frames : 0;
-        last_dropped_frames = dropped;
-        host_raster_us = telemetry->last_host_raster_us;
-        /* 16 fps leaves about 60 ms per frame, and the host also needs to
-         * present the frame after rasterising it. */
-        host_slow = host_raster_us > 45000u || dropped_delta > 2;
+    void reset_view_budget() noexcept {
+        const float starting_distance=window_metrics.pixel_width>=700?16.f:18.f;
+        budget_max_distance=settings.auto_distance?std::min(starting_distance,settings.max_distance()):settings.max_distance();
+        fps_window_frames=fps_window_us=0;
+        last_draw_tick_us=0;
     }
 
-    std::uint32_t host_raster_us = 0;
-    bool host_sample_due = false;
-
-    void update_view_distance(std::uint32_t delta_us) noexcept {
-        fps_window_us += delta_us;
+    void update_view_distance(std::uint32_t delta_us, bool exhausted) noexcept {
+        fps_window_us+=delta_us;
         ++fps_window_frames;
-        if (fps_window_us < 2000000u) return; /* two second window */
-        const std::uint32_t fps10 =
-            fps_window_frames * 10000000u / fps_window_us;
-        float distance = budget_max_distance;
-        if (host_slow && distance > 12.0f)
-            distance = distance > 14.0f ? distance - 2.0f : 12.0f;
-        else if (!host_slow && fps10 > 190u && distance < 32.0f)
-            distance += 1.0f;
-        if (distance < 12.0f) distance = 12.0f;
-        if (distance > 32.0f) distance = 32.0f;
-        budget_max_distance = distance;
-        /* Second tier: once the distance is already at the floor and the frame
-         * rate is still poor, use unshaded palette colors. Restore shading only
-         * with clear headroom so the tier does not oscillate. */
-        if (!low_quality && host_slow && distance <= 12.5f) {
-            low_quality = true; /* tier 2: select the unshaded palette row */
-        } else if (low_quality && !host_slow && fps10 > 200u) {
-            low_quality = false;
+        if(fps_window_us<1000000u)return;
+        const unsigned pace=fps_window_us/fps_window_frames;
+        const unsigned target_us=settings.quality==0?30000u:settings.quality==1?38000u:46000u;
+        if(exhausted||host_raster_us>target_us||pace>target_us+18000u)
+            budget_max_distance=std::max(12.f,budget_max_distance-2.f);
+        else if(host_raster_us+7000u<target_us&&pace<target_us)
+            budget_max_distance=std::min(settings.max_distance(),budget_max_distance+1.f);
+        fps_window_frames=fps_window_us=0;
+    }
+
+    struct FrameState {
+        voxel::Camera camera;
+        unsigned world_revision=0,mining_progress=0;
+        unsigned darkness=0,health=0,hunger=0,air=0;
+        bool has_hint=false,controller=false,aiming=false,underwater=false,hit_flash=false;
+        bool operator==(const FrameState&)const = default;
+    } last_state;
+
+    void draw_sky(pxa::game::Frame& frame,int width,int height,
+                                 unsigned dark) const noexcept {
+        const auto phase=voxel::sky_phase(dark);
+        const pxa::game::Color565 horizon{voxel::kFogColors[phase]};
+        if(!settings.effects){frame.clear(horizon);return;}
+        const auto rect=[&](int x0,int y0,int x1,int y1,std::uint16_t color){
+            if(x0>=x1||y0>=y1)return;
+            auto q=[](int x){return std::int16_t(x*16);};
+            frame.quad({q(x0),q(y0),q(x1),q(y0),q(x1),q(y1),q(x0),q(y1)},{color});
+        };
+        const float focal=projector->focal_length();
+        const int horizon_y=int(height*.5f-std::tan(camera.pitch)*focal);
+        const int sky_height=std::clamp(horizon_y,0,height);
+        if(sky_texture_available){
+            const int length=std::max(1,int(focal*.72f));
+            const int start=horizon_y-length;
+            const int top=std::clamp(start,0,sky_height);
+            // Let the accelerated full-width clear cover the larger solid band.
+            // At the zenith this avoids painting the entire surface twice.
+            if(top>height-sky_height){
+                frame.clear({voxel::kZenithColors[phase]});
+                rect(0,sky_height,width,height,horizon.value);
+            }else{
+                frame.clear(horizon);
+                rect(0,0,width,top,voxel::kZenithColors[phase]);
+            }
+            if(top<sky_height){
+                constexpr int uv_height=256*16;
+                const auto v=[&](int y){return std::int16_t((y-start)*uv_height/length);};
+                const auto light=std::uint8_t(voxel::kSkyPaletteRow+phase);
+                const auto right=std::int16_t(width*16);
+                const auto y0=std::int16_t(top*16),y1=std::int16_t(sky_height*16);
+                const auto v0=v(top),v1=v(sky_height);
+                const std::array<pxa::game::Vertex,4> gradient{{
+                    {0,y0,0,v0,light,0},{right,y0,right,v0,light,0},
+                    {right,y1,right,v1,light,0},{0,y1,0,v1,light,0}}};
+                frame.textured_quad({voxel::kSkyTextureSlot},gradient,{.affine_uv=true,.painter=true});
+            }
+        }else{
+            frame.clear(horizon);
+            // Sample by elevation above the horizon. Looking up reveals
+            // more of the gradient without stretching it over the viewport.
+            const int ramp_step=std::max(1,int(float(voxel::kSkyRampSteps*1024)/(focal*.72f)));
+            auto sky_color=[&](int y){
+                const int level=std::clamp(((horizon_y-y)*ramp_step)>>10,0,int(voxel::kSkyRampSteps));
+                return voxel::kSkyRamp[phase][level];
+            };
+            int top=0;
+            auto previous=sky_color(0);
+            for(int y=1;y<sky_height;++y){
+                const auto next=sky_color(y);
+                if(next==previous)continue;
+                if(previous!=horizon.value)rect(0,top,width,y,previous);
+                top=y;previous=next;
+            }
+            if(previous!=horizon.value)rect(0,top,width,sky_height,previous);
         }
-        fps_window_us = 0;
-        fps_window_frames = 0;
-        host_sample_due = true;
+        // Both bodies follow an arc. CameraBasis already returns screen-down Y.
+        const bool moon=survival.night();
+        constexpr float half_day=voxel::kDaySeconds*.5f;
+        const float progress=(survival.time-(moon?half_day:0.f))/half_day;
+        const float bearing=(moon?2.55f:0.f)+(progress-.5f)*2.1f;
+        const float elevation=.38f*std::sin(progress*3.14159265f);
+        const auto basis=pxa::game3d::CameraBasis::from_pose({},camera.yaw,camera.pitch);
+        const auto body=basis.to_view({std::sin(bearing),elevation,std::cos(bearing)});
+        if(body.z>.10f){
+            const int x=int(width*.5f+body.x/body.z*focal);
+            const int radius=std::clamp(int(focal*(moon?.023f:.030f)),4,28);
+            const int y=int(height*.5f+body.y/body.z*focal);
+            auto disk=[&](int left,int top,int right,int bottom,std::uint16_t color){
+                rect(std::clamp(left,0,width),std::clamp(top,0,height),
+                     std::clamp(right,0,width),std::clamp(bottom,0,height),color);
+            };
+            disk(x-radius,y-radius,x+radius,y+radius,moon?0xdebf:0xffd0);
+            if(moon){
+                disk(x-radius/2,y-radius/2,x,y,0xb55a);
+                disk(x+1,y+radius/4,x+radius*3/4,y+radius*3/4,0xc63c);
+            }else disk(x-radius/2,y-radius/2,x+radius/2,y+radius/2,0xfffb);
+        }
+        if(horizon_y>=0)draw_clouds(frame,basis,phase);
+    }
+
+    void draw_clouds(pxa::game::Frame& frame,const pxa::game3d::CameraBasis& sky,
+                     unsigned phase) const noexcept {
+        struct Patch { float x,z,w,d; };
+        constexpr Patch patches[]={
+            {-15,24,13,3},{-12,27,15,4},{-8,31,7,3},
+            {12,17,10,3},{10,20,15,4},{17,24,8,2},
+            {-31,0,9,5},{-34,5,13,3},{-25,-5,12,5},
+            {23,-28,11,3},{17,-25,14,4},{22,-21,7,3},
+            {0,-17,10,3},{3,-14,12,3},{5,-11,5,2}};
+        constexpr std::uint16_t colors[]={0xf7ff,0xd61f,0x5b35};
+        auto projection=*projector;
+        (void)projection.clip_range(.25f,64.f);
+        const unsigned stride=settings.quality==0?3:1;
+        for(unsigned index=0;index<std::size(patches);index+=stride){
+            const auto patch=patches[index];
+            const auto drift=[&](float position,int origin,float center){
+                if(!world.streaming())return center-(position-32)*.08f;
+                const float offset=(float(origin%800)+position-32)*.08f;
+                return std::remainder(center-offset,64.f);
+            };
+            const float x=drift(camera.x,world.origin_x(),patch.x),z=drift(camera.z,world.origin_z(),patch.z);
+            const float w=patch.w,d=patch.d,y=5.5f;
+            const std::array<pxa::game3d::MeshVertex,4> cloud{{
+                {sky.to_view({x,y,z}),0,0,0},{sky.to_view({x+w,y,z}),0,0,0},
+                {sky.to_view({x+w,y,z+d}),0,0,0},{sky.to_view({x,y,z+d}),0,0,0}}};
+            std::array<pxa::game::Vertex,pxa::game3d::Projector::max_polygon_vertices> vertices;
+            auto count=projection.project_polygon(cloud,vertices);
+            if(!count||*count<3)continue;
+            const auto& a=vertices[0];
+            const auto area=[&](const auto& b,const auto& c){
+                return (b.x_q4-a.x_q4)*(c.y_q4-a.y_q4)-(b.y_q4-a.y_q4)*(c.x_q4-a.x_q4);
+            };
+            for(std::size_t i=1;i+1<*count;++i){
+                const auto& b=vertices[i];const auto& c=vertices[i+1];
+                const int turn=area(b,c);
+                if(!turn)continue;
+                const auto* d=&c;
+                if(i+2<*count){
+                    const auto& next=vertices[i+2];
+                    const int next_turn=area(c,next);
+                    if(next_turn&&(next_turn>0)==(turn>0)){d=&next;++i;}
+                }
+                frame.quad({a.x_q4,a.y_q4,b.x_q4,b.y_q4,c.x_q4,c.y_q4,d->x_q4,d->y_q4},{colors[phase]});
+            }
+        }
     }
 
     void on_foreground(pxa::Context& context) {
@@ -996,25 +1363,24 @@ struct VoxelCraft {
                 (void)context.log().write(pxa::LogLevel::warning,
                                           "fullscreen request failed");
         }
-        if (renderer || initializing) return;
-        initializing = true;
-        auto started = context.tasks().start(initialize(context));
-        if (!started) {
-            initializing = false;
-#if VOXEL_VALIDATE
-            const auto pool=pxa::task_pool_stats();char message[96];std::snprintf(message,sizeof(message),"VOXEL-INIT failed=%d pool_fail=%u pool_peak=%u",int(started.error()),pool.allocation_failures,pool.peak_slots);(void)context.log().write(pxa::LogLevel::error,message);
-#endif
-            (void)context.log().write(pxa::LogLevel::error, "init task failed");
+        request_layout_orientation();
+        if(!surface_matches_window()&&!initializing)start_surface(context);
+    }
+
+    void start_surface(pxa::Context& context) {
+        initializing=true;
+        if(auto started=context.tasks().start(initialize(context));!started){
+            initializing=false;
+            (void)context.log().write(pxa::LogLevel::error,"Voxel surface task failed");
         }
     }
 
     void on_background(pxa::Context&) {
+        stop_cues();
+        if(smelt_duration){smelt_duration=0;ui_status="";}
+        orientation_requested=false;surface_retry_at=0;
         controller.reset();controller_wait_release=true;
         cancel_controls();ui_dirty=true;
-        stick_active = look_active = mining = up_held = down_held = false;
-        stick_pointer = look_pointer = mine_pointer = up_pointer = down_pointer = -1;
-        move_right = move_forward = 0.0f;
-        last_draw_tick_us = 0;
         hud_window_us = fps_frames = fps_window_us = fps_window_frames = 0;
     }
 
@@ -1026,37 +1392,55 @@ struct VoxelCraft {
 #endif
             return;
         }
-        if (!renderer||screen!=voxel::Screen::game||busy) return;
+        if (!renderer||initializing||screen!=voxel::Screen::game||busy) return;
 #if VOXEL_PROFILE
         const auto update_start=std::chrono::steady_clock::now();
 #endif
         const float dt =
             std::min(static_cast<float>(delta_us) / 1000000.0f, 0.05f);
         action_hint_seconds=std::max(0.f,action_hint_seconds-dt);
-        const auto buttons=controller.buttons()&~controller_blocked;
-        using namespace pxa::input;
+        using P=voxel::PadAction;
+        auto held=[&](P a){return bool(pad_actions&voxel::action_bit(a));};
         if(place_repeat_seconds>0){
-            if(!(buttons&controller_b)||(buttons&controller_select))place_repeat_seconds=0;
-            else if((place_repeat_seconds-=dt)<=0){
-                (void)place();place_repeat_seconds+=.18f;
-            }
+            if(place_pointer<0&&!held(P::place))place_repeat_seconds=0;
+            else if((place_repeat_seconds-=dt)<=0){(void)place();place_repeat_seconds+=.18f;}
         }
-        const bool aiming=(buttons&controller_select)!=0;
-        const bool fly_up=flying&&!aiming&&(buttons&controller_a);
-        const bool fly_down=fly_up&&(buttons&controller_down);
-        const float forward=move_forward+(aiming||fly_down?0.f:
-            float(bool(buttons&controller_up))-float(bool(buttons&controller_down)));
-        const float right=move_right+(aiming?0.f:
-            float(bool(buttons&controller_right))-float(bool(buttons&controller_left)));
-        const float sensitivity[]={.65f,1.f,1.5f};
-        const int yaw=int(bool(buttons&controller_r))-int(bool(buttons&controller_l))+
-            (aiming?int(bool(buttons&controller_right))-int(bool(buttons&controller_left)):0);
-        const int pitch=aiming?int(bool(buttons&controller_down))-int(bool(buttons&controller_up)):0;
-        const float turn=controller_yaw.step(yaw,dt,2.f*sensitivity[settings.sensitivity]);
-        const float tilt=controller_pitch.step(pitch,dt,1.4f*sensitivity[settings.sensitivity]);
+        const bool fly_up=flying&&held(P::jump),fly_down=fly_up&&held(P::back);
+        auto move=(stick_quarantine&1)?voxel::StickVector{}:left_stick;
+        auto aim=(stick_quarantine&2)?voxel::StickVector{}:right_stick;
+        using S=voxel::StickMode;
+        switch(pad_map.sticks){
+        case S::dual:break;
+        case S::swap:std::swap(move,aim);break;
+        case S::move:aim={};break;
+        case S::look:aim=move;move={};break;
+        case S::off:move=aim={};break;
+        }
+        const bool swap_digital=!stick_presence&&(pad_map.sticks==S::swap||pad_map.sticks==S::look);
+        const int horizontal=int(held(P::right))-int(held(P::left));
+        const int vertical=int(held(P::back))-int(held(P::forward));
+        const int face_x=int(held(P::look_right))-int(held(P::look_left));
+        const int face_y=int(held(P::look_down))-int(held(P::look_up));
+        const float forward=move_forward-move.y-(swap_digital?face_y:vertical-int(fly_down));
+        const float right=move_right+move.x+(swap_digital?face_x:horizontal);
+        constexpr float sensitivities[]={.65f,1.f,1.5f};
+        const float gain=sensitivities[settings.sensitivity];
+        const int yaw=swap_digital?horizontal:face_x,pitch=swap_digital?vertical:face_y;
+        const float turn=controller_yaw.step(yaw,dt,2.f*gain)+aim.x*dt*2.f*gain;
+        const float tilt=controller_pitch.step(pitch,dt,1.4f*gain)+aim.y*dt*1.4f*gain;
         if(turn||tilt){look(turn,tilt*(settings.invert_y?-1.f:1.f));dirty_save=true;}
+        update_stream();
+        if(audio&&settings.sound&&!mining&&(aim_audio_wait-=dt)<=0){
+            aim_audio_wait=.24f;
+            const auto hit=target();
+            if(hit.hit)prepare_break(world.at(hit.x,hit.y,hit.z));
+        }
+        water_tick+=std::min(.15f,float(delta_us)*1.e-6f);
+        if(water_tick>=.09f){water_tick-=.09f;if(world.advance_sand())dirty_save=true;world.advance_water();}
+        splash_wait=std::max(0.f,splash_wait-dt);
         const float old_x=camera.x,old_y=camera.y,old_z=camera.z;
-        const float speed = flying ? kFlySpeed : kWalkSpeed;
+        const bool swimming=!flying&&water_at(camera.x,camera.y+.45f,camera.z);
+        const float speed=flying?kFlySpeed:swimming?kWalkSpeed*.58f:kWalkSpeed*(touch_sprinting?1.3f:1.f);
         const float rx = std::cos(camera.yaw);
         const float rz = -std::sin(camera.yaw);
         // Ground movement follows yaw independently of look pitch. Preserve
@@ -1074,13 +1458,30 @@ struct VoxelCraft {
         // Only probe extra collision cells after walking is actually blocked.
         // One-block clearance and current headroom prevent jumps into walls
         // or low ceilings. Flying and airborne movement never auto-jump.
-        if(settings.auto_jump&&!flying&&on_ground&&length_squared>.04f&&
+        const bool rise=swim_held||held(P::jump);
+        const float dive=std::clamp(forward,0.f,1.f)*std::sin(camera.pitch);
+        const bool auto_swim=settings.auto_jump && length_squared>.04f && dive<.32f;
+        const float surface=swimming?swim_surface():0.f;
+        if(shore_top>=0 && (flying || (!rise&&!auto_swim) || wish_x*shore_dx+wish_z*shore_dz<=.05f))
+            shore_top=-1;
+        if(!flying && shore_top<0 && ((swimming&&(rise||auto_swim))||(!swimming&&settings.auto_jump&&on_ground)) &&
+           length_squared>.04f&&
            std::fabs(camera.x-old_x)+std::fabs(camera.z-old_z)+.0001f<
                (std::fabs(wish_x)+std::fabs(wish_z))*speed*dt){
             const float length=std::sqrt(wish_x*wish_x+wish_z*wish_z);
             const float px=camera.x+wish_x/length*.5f,pz=camera.z+wish_z/length*.5f;
-            if(collides(px,camera.y,pz)&&!collides(px,camera.y+1.05f,pz)&&
-               !collides(camera.x,camera.y+1.05f,camera.z)){
+            if(swimming){
+                const int bx=int(std::floor(px)),bz=int(std::floor(pz));
+                if(surface-camera.y<=kEyeHeight+.18f){
+                    for(int bank=int(std::floor(camera.y))+1;bank<=int(std::floor(surface+1.001f));++bank){
+                        if(!world.solid(bx,bank-1,bz)||collides(px,bank+.015f,pz)||
+                           collides(camera.x,bank+.015f,camera.z))continue;
+                        shore_top=bank+.015f;shore_dx=wish_x/length;shore_dz=wish_z/length;
+                        break;
+                    }
+                }
+            }else if(collides(px,camera.y,pz)&&!collides(px,camera.y+1.05f,pz)&&
+                     !collides(camera.x,camera.y+1.05f,camera.z)){
                 velocity_y=kJumpSpeed;on_ground=false;
             }
         }
@@ -1096,23 +1497,79 @@ struct VoxelCraft {
             velocity_y = 0.0f;
             const bool rise=up_held||(fly_up&&!fly_down),descend=down_held||fly_down;
             if(rise!=descend)move_axis(1,(rise?1.f:-1.f)*kFlySpeed*dt);
+        } else if(shore_top>=0){
+            const float before=camera.y;
+            move_axis(1,std::min(shore_top-camera.y,5.4f*dt));
+            velocity_y=0;on_ground=false;
+            if(camera.y>=shore_top-.001f){shore_top=-1;velocity_y=1.2f;}
+            else if(camera.y==before)shore_top=-1;
+        } else if(swimming){
+            const bool head_wet=water_at(camera.x,camera.y+kEyeHeight,camera.z);
+            // Forward swimming with auto-jump keeps the eyes just above the
+            // waterline. Looking down deliberately still lets the player dive.
+            const float float_speed=std::clamp((surface+.20f-camera.y-kEyeHeight)*3.5f,-1.3f,2.9f);
+            const float target_speed=rise?3.45f:auto_swim?float_speed:
+                (head_wet||dive>.15f)?-.55f-2.6f*dive:-.30f;
+            velocity_y=std::clamp(velocity_y,-3.7f,3.7f);
+            velocity_y+=(target_speed-velocity_y)*std::min(1.f,dt*7.f);
+            move_axis(1,velocity_y*dt);
+            on_ground=false;
         } else {
+            const bool airborne=!on_ground;
+            const float landing_speed=-velocity_y;
             velocity_y -= kGravity * dt;
             if (velocity_y < -30.0f) velocity_y = -30.0f;
             move_axis(1, velocity_y * dt);
             on_ground = collides(camera.x, camera.y - 0.06f, camera.z);
-            if (on_ground && velocity_y < 0.0f) velocity_y = 0.0f;
+            if(on_ground){
+                if(airborne&&landing_speed>4.5f&&(settings.effects||(audio&&settings.sound))){
+                    const auto ground=world.at(int(std::floor(camera.x)),int(std::floor(camera.y-.08f)),int(std::floor(camera.z)));
+                    if(ground!=voxel::kAir&&ground!=voxel::kWater){
+                        emit_chips(camera.x,camera.y+.08f,camera.z,ground,2+settings.quality,.55f,0,1,0);
+                        play_cue(voxel::step_cue(ground));
+                        step_distance=0;
+                    }
+                }
+                if(landing_speed>12.f)survival.damage(unsigned((landing_speed-10.f)*.55f));
+                if(velocity_y<0)velocity_y=0;
+            }
         }
+        if(!flying&&swimming&&water_known&&!was_in_water&&splash_wait==0){
+            splash_wait=.7f;
+            play_cue(voxel::Cue::splash);
+            emit_chips(camera.x,camera.y+1.05f,camera.z,voxel::kWater,4+2*settings.quality,1.4f,0,1,0,voxel::ParticleKind::drop);
+        }
+        was_in_water=swimming;water_known=true;
+        if(audio&&settings.sound&&!flying&&!swimming&&on_ground){
+            const float dx=camera.x-old_x,dz=camera.z-old_z;
+            step_distance+=std::sqrt(dx*dx+dz*dz);
+            if(step_distance>=1.65f){
+                step_distance-=1.65f;
+                play_cue(voxel::step_cue(world.at(int(std::floor(camera.x)),int(std::floor(camera.y-.08f)),int(std::floor(camera.z)))));
+            }
+        }else step_distance=0;
         if(camera.x!=old_x||camera.y!=old_y||camera.z!=old_z)dirty_save=true;
-        if (mining) {
-            mine_timer += dt;
-            if (mine_timer >= .30f) {
-                mine_long_pressed=true;
-                const auto hit=target();const auto block=hit.hit?world.at(hit.x,hit.y,hit.z):voxel::kAir;
-                const bool done=digging.advance(hit,block,std::min(dt,mine_timer-.30f),selected_block());
-                const auto stage=std::uint8_t(1+digging.elapsed/.25f);
-                if(!done&&digging.key&&stage!=digging.stage){play_effect(block,0);digging.stage=stage;}
-                if(done&&mine(hit))digging.reset();
+        if(camera.y < -6) {
+            if(survival.enabled())survival.health=0;
+            else respawn();
+        }
+        if constexpr(!VOXEL_PLAYTEST_SCENE){
+            const auto health=survival.health,hunger=survival.hunger;
+            if(survival.enabled()){
+                const auto previous=survival.submerged_ms;
+                survival.breathe((std::min(delta_us,50000u)+500)/1000,
+                                water_at(camera.x,camera.y+kEyeHeight,camera.z));
+                if(previous!=survival.submerged_ms)dirty_save=true;
+            }
+            survival.advance(dt,length_squared>.04f);
+            update_creatures(dt);
+            if(survival.health!=health||survival.hunger!=hunger)dirty_save=true;
+            if(!survival.health){
+                survival.health=survival.hunger=voxel::kVitalsMax;
+                survival.hurt=2;survival.metabolism=survival.recovery=0;survival.submerged_ms=0;
+                respawn();cancel_controls();reset_creatures();
+                hint("已重生");
+                dirty_save=true;
             }
         }
 #if VOXEL_PROFILE
@@ -1123,42 +1580,127 @@ struct VoxelCraft {
     }
 
 
+    // Contact time uses the input and frame clocks. The physics loop can discard
+    // elapsed time under load and can run several steps before a single picture.
+    voxel::RayHit sample_mining(std::uint64_t now) noexcept {
+        if(!mining||!now)return {};
+        if(!mine_down_us)mine_down_us=mine_sample_us=now;
+        if(now<=mine_sample_us)return {};
+        const auto previous=mine_sample_us;
+        mine_sample_us=now;
+        if(now-mine_down_us<kHoldUs)return {};
+        mine_long_pressed=true;
+        const auto ray=action_direction(finger_mining());
+        const auto hit=target(ray);
+        if(auto* mob=aimed_creature(hit,ray)){
+            creature_gesture=true;digging.reset();attack(*mob);return {};
+        }
+        if(creature_gesture)return {};
+        const auto block=hit.hit?world.at(hit.x,hit.y,hit.z):voxel::kAir;
+        const auto tool=selected_block();
+        if(survival.enabled()&&!voxel::can_harvest(block,tool)){
+            digging.reset();
+            if(action_hint_seconds<.3f)hint(block==voxel::kIronOre?"需要石镐":"需要镐");
+            return {};
+        }
+        prepare_break(block);
+        const auto threshold=mine_down_us+kHoldUs;
+        // An interval spent on a previous target cannot finish the next block.
+        const bool same_target=hit.hit&&digging.key==voxel::MiningProgress::target_key(hit,block,tool);
+        const auto elapsed=previous<=threshold||same_target?now-std::max(previous,threshold):0;
+        const bool done=digging.advance(hit,block,float(elapsed)*1.e-6f,tool);
+        if(done){
+            if(mine(hit))digging.reset();
+        }else if(digging.key){
+            const auto stage=std::uint8_t(1+digging.elapsed/.25f);
+            if(stage!=digging.stage){
+                if(first_contact_key!=digging.key || stage!=1)strike_block(block,hit);
+                first_contact_key=0;
+                digging.stage=stage;
+                if(settings.effects)emit_chips(camera.x+ray.x*hit.distance+hit.nx*.025f,
+                    camera.y+kEyeHeight+ray.y*hit.distance+hit.ny*.025f,
+                    camera.z+ray.z*hit.distance+hit.nz*.025f,block,1+settings.quality,.13f,hit.nx,hit.ny,hit.nz);
+            }
+        }
+        return hit;
+    }
+
     void on_frame(pxa::Context& context, pxa::game::FrameTick tick) {
-        if (!renderer || !projector || initializing) return;
-        if(screen!=voxel::Screen::game){if(ui_dirty)draw_menu(*renderer);return;}
-        // Avoid competing with the rasterizer for external memory. Scanout
-        // still overlaps the next build; simulation/input keep their tick.
-        if (auto pipeline = renderer->telemetry();
-            pipeline && !pxa::game::can_build_frame(*pipeline, 1)) return;
-        // Skipped render ticks still count toward displayed pacing and the
-        // adaptive view budget.
-        if (last_draw_tick_us && tick.timestamp_us >= last_draw_tick_us)
-            tick.frame_delta_us = static_cast<std::uint32_t>(std::min(
-                tick.timestamp_us - last_draw_tick_us, std::uint64_t(UINT32_MAX)));
-        last_draw_tick_us = tick.timestamp_us;
+        if(initializing)return;
+        if(!surface_matches_window()){
+            if(app_context&&tick.timestamp_us>=surface_retry_at){
+                surface_retry_at=tick.timestamp_us+750000;
+                start_surface(context);
+            }
+            return;
+        }
+        if(!projector)return;
+        if(screen!=voxel::Screen::game){
+            repeat_menu_direction(tick.timestamp_us);
+            if(screen==voxel::Screen::furnace)tick_furnace(tick.timestamp_us);
+            if(ui_dirty)draw_menu(*renderer);
+            return;
+        }
+        const auto mining_hit=busy?voxel::RayHit{}:sample_mining(tick.timestamp_us);
+        const float far=budget_max_distance;
+        const bool underwater=water_at(camera.x,camera.y+kEyeHeight,camera.z);
+        const FrameState state{camera,world.revision(),unsigned(100*digging.progress()),
+            settings.effects?survival.darkness():0,survival.health,survival.hunger,
+            survival.submerged_ms?survival.air_segments():11u,
+            action_hint_seconds>0,controller.connected(),
+            chord_suppressed!=0,underwater,std::any_of(creatures.begin(),creatures.end(),[](const auto& m){return m.flash>0;})};
+        const auto since=tick.timestamp_us>=last_draw_tick_us?tick.timestamp_us-last_draw_tick_us:0;
+        const bool camera_changed=camera!=last_state.camera;
+        const bool active=std::any_of(particles.items().begin(),particles.items().end(),
+                                     [](const auto& p){return p.life>0;});
+        const bool creatures_near=std::any_of(creatures.begin(),creatures.end(),[&](const auto& m){
+            return m.active()&&std::fabs(m.x-camera.x)<far&&std::fabs(m.z-camera.z)<far;
+        });
+        if constexpr(!VOXEL_BENCH_SCENE&&!VOXEL_BENCH_DISTANCE){
+            // The last surface remains visible. Sleeping on an unchanged
+            // camera avoids repeating a full native-resolution raster pass.
+            if(last_draw_tick_us&&tick.timestamp_us&&state==last_state&&!ui_dirty&&!active&&
+               since<(creatures_near?100000u:500000u))return;
+        }
+        const auto pipeline=renderer->telemetry();
+        if(pipeline&&!pxa::game::can_build_frame(*pipeline,1))return;
+        if(pipeline)host_raster_us=pipeline->last_host_raster_us;
+        if(last_draw_tick_us&&since)tick.frame_delta_us=std::uint32_t(std::min(since,std::uint64_t(UINT32_MAX)));
         const auto width = renderer->info().render_width;
         const auto height = renderer->info().render_height;
         if (width < 32 || height < 32) return;
         voxel::DrawBudget budget;
         budget.max_distance = VOXEL_BENCH_DISTANCE > 0
                                   ? VOXEL_BENCH_DISTANCE : budget_max_distance;
-        budget.lit_palette = !low_quality;
+        budget.underwater=underwater;
+        if(underwater)budget.max_distance=std::min(budget.max_distance,settings.effects?16.f:20.f);
+        budget.lit_palette=true;
+        budget.dense_leaves=settings.quality==0&&dense_leaves_available;
+        budget.fog=settings.effects&&!VOXEL_BENCH_SCENE&&!VOXEL_BENCH_DISTANCE;
+        budget.precise_depth=!VOXEL_BENCH_SCENE&&!VOXEL_BENCH_DISTANCE;
+        budget.ambient_darkness=std::uint8_t(underwater&&settings.effects?
+            std::max(3u,state.darkness):state.darkness);
         budget.max_faces = 1600;
         budget.max_bytes = VOXEL_DRAW_BUDGET; /* leave room for the HUD in the list */
         budget.width = static_cast<std::int32_t>(width);
         budget.height = static_cast<std::int32_t>(height);
         budget.focal = projector->focal_length();
         (void)projector->clip_range(0.25f, budget.max_distance);
-        budget.painter = quality_painter;
-        budget.cheap_paths = VOXEL_CHEAP_PATHS != 0 &&
-                             (!VOXEL_BENCH_SCENE || VOXEL_BENCH_CHEAP != 0);
+        if constexpr(VOXEL_BENCH_SCENE||VOXEL_BENCH_DISTANCE)
+            budget.cheap_paths=VOXEL_CHEAP_PATHS&&(!VOXEL_BENCH_SCENE||VOXEL_BENCH_CHEAP);
+        else{
+            budget.cheap_paths=settings.quality<2;
+            budget.solid_extent_q4=settings.quality==0?96:32;
+        }
 #if VOXEL_PROFILE
         const auto build_start = std::chrono::steady_clock::now();
 #endif
         auto eye_camera = camera;
         eye_camera.y += kEyeHeight;
         auto frame = renderer->frame(commands);
-        frame.clear({0x867d});
+        if constexpr(VOXEL_BENCH_SCENE||VOXEL_BENCH_DISTANCE)frame.clear({0x867d});
+        else if(underwater)frame.clear({voxel::kFogColors[3]});
+        else draw_sky(frame,width,height,state.darkness);
 #if VOXEL_PROFILE
         budget.staging=commands.bytes().subspan(frame.bytes_used());
 #endif
@@ -1166,8 +1708,13 @@ struct VoxelCraft {
 #if VOXEL_PROFILE
         const auto geometry_end=std::chrono::steady_clock::now();
 #endif
-        voxel::draw_particles(frame, *projector, eye_camera, particles.items());
-        if constexpr(!VOXEL_BENCH_SCENE)draw_mining_cracks(frame,eye_camera);
+        if constexpr(!VOXEL_BENCH_SCENE&&!VOXEL_BENCH_DISTANCE){
+            const auto after_effects=commands.capacity()-4500u; // Reserve HUD and text records.
+            voxel::draw_creatures(frame,*projector,eye_camera,creatures,budget,
+                after_effects-1500u);
+            draw_mining_cracks(frame,eye_camera,mining_hit,budget.precise_depth);
+            voxel::draw_particles(frame,*projector,eye_camera,particles.items(),budget.precise_depth,after_effects);
+        }
         if constexpr (!VOXEL_BENCH_SCENE || VOXEL_BENCH_HUD) draw_hud(frame, width, height);
         const auto used = frame.bytes_used();
 #if VOXEL_PROFILE
@@ -1209,12 +1756,12 @@ struct VoxelCraft {
             return;
         }
         ++frames;
-        if constexpr (VOXEL_BENCH_DISTANCE == 0 && !VOXEL_BENCH_SCENE)
-            if(settings.auto_distance)update_view_distance(tick.frame_delta_us);
-        if (host_sample_due) {
-            host_sample_due = false;
-            sample_host_cost(*renderer);
-        }
+        last_draw_tick_us=tick.timestamp_us;
+        last_state=state;
+        ui_dirty=false;
+        if constexpr(!VOXEL_BENCH_DISTANCE&&!VOXEL_BENCH_SCENE)
+            if(settings.auto_distance&&(camera_changed||stats.exhausted))
+                update_view_distance(std::min(tick.frame_delta_us,100000u),stats.exhausted);
         last_faces = stats.faces_drawn;
         last_batches = stats.batches;
         last_exhausted = stats.exhausted;
@@ -1232,7 +1779,7 @@ struct VoxelCraft {
                 static_cast<unsigned>(last_faces),
                 static_cast<unsigned>(last_batches),
                 static_cast<unsigned>(budget.max_distance),
-                static_cast<unsigned>(low_quality ? 1 : 0),
+                static_cast<unsigned>(settings.quality),
                 static_cast<unsigned>(host_raster_us),
                 static_cast<unsigned>(stats.affine_faces),
                 static_cast<unsigned>(stats.solid_faces)

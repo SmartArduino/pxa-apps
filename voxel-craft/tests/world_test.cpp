@@ -11,14 +11,14 @@ static constexpr int directions[6][3] = {
 
 // Expand merged faces and compare every cell with independent voxel adjacency.
 static void check_chunk(int cx, int cy, int cz) {
-    std::array<unsigned char, 6 * N * N * N> faces{};
+    std::array<std::uint16_t, 6 * N * N * N> faces{};
     auto visit = [&](const MeshQuad& q) noexcept {
         assert(q.face < 6 && q.plane < N && q.width && q.height);
         assert(q.u + q.width <= N && q.v + q.height <= N && q.slot < 45);
         for (int v = q.v; v < q.v + q.height; ++v)
             for (int u = q.u; u < q.u + q.width; ++u) {
                 auto& cell = faces[((q.face * N + q.plane) * N + v) * N + u];
-                assert(cell == 0); cell = q.slot + 1 + (q.cutout ? 128 : 0);
+                assert(cell == 0); cell = q.slot + 1 + (q.cutout ? 128 : 0) + (q.foliage ? 256 : 0);
             }
         return true;
     };
@@ -34,7 +34,7 @@ static void check_chunk(int cx, int cy, int cz) {
             const auto& info=block_info(id);
             const bool visible=id!=kAir && (info.solid || info.cutout) &&
                 !block_info(neighbor).opaque && !(neighbor==id && (id==kWater || info.cutout));
-            const unsigned expected=visible ? 1+info.texture[f==0?0:f==3?2:1]+(info.cutout?128:0) : 0;
+            const unsigned expected=visible ? 1+info.texture[f==0?0:f==3?2:1]+(info.cutout?128:0)+(id==kLeaves?256:0) : 0;
             assert(faces[((f*N+p)*N+v)*N+u] == expected);
         }
 }
@@ -47,9 +47,13 @@ int main() {
     assert(copied.face==5&&copied.plane==N-1&&copied.u==N-1&&copied.v==N-1);
     assert(copied.width==N&&copied.height==N&&copied.slot==44&&copied.cutout==1);
     for (int block=1; block<=15; ++block)
-        for (int face=0; face<3; ++face)
-            assert(block_info(block).texture[face] == (block-1)*3+face);
-    unsigned trees=0, overflows=0, max_quads=0;
+        for (int face=0; face<3; ++face){
+            const int tile=block==kWood&&face==kFaceBottom?kFaceTop:face;
+            constexpr unsigned slots[]={0,1,3,3,3,3,6,6,6,9,9,9,12,13,12,15,16,17,18,19,20,21,21,21};
+            const int old=(block-1)*3+tile;
+            assert(block_info(block).texture[face] == (old<24?slots[old]:unsigned(old)));
+        }
+    unsigned trees=0, tall_trees=0, short_trees=0, overflows=0, max_quads=0;
     for (unsigned i=0; i<32; ++i) {
         world.generate(i==0 ? 0x5ae1 : i*7919);
         for (int x=0; x<kWorldX; ++x) for (int z=0; z<kWorldZ; ++z)
@@ -60,6 +64,8 @@ int main() {
                 assert(ground==kGrass || ground==kSand); // Grassland or beach, never a bush.
                 int top=y;
                 while (world.at(x,top+1,z)==kWood) ++top;
+                tall_trees+=top-y>=5;
+                short_trees+=top-y==3;
                 assert(world.at(x,top+1,z)==kLeaves || world.at(x,top+1,z)==kWood);
             }
         for (int cx=0; cx<kChunksX; ++cx) for (int cy=0; cy<kChunksY; ++cy)
@@ -72,26 +78,47 @@ int main() {
                 check_chunk(cx,cy,cz);
             }
     }
+    assert(tall_trees&&short_trees);
     // User edits can exceed the fixed cache. Every face still has to be visited.
     for (int x=0; x<N*2; ++x) for (int y=0; y<N*2; ++y) for (int z=0; z<N*2; ++z)
         world.set(x,y,z, x<N && y<N && z<N && ((x+y+z)&1) ? kStone : kAir);
     assert(world.chunk_mesh(0,0,0).overflow);
     check_chunk(0,0,0);
-    unsigned paged=0, streamed=0;
+    const auto& cached=world.chunk_mesh(0,0,0);
+    unsigned streamed=0;
     auto count_all=[&](const MeshQuad&) noexcept {++streamed; return true;};
     assert(world.visit_chunk(0,0,0,count_all));
-    for (const ChunkMesh* page=&world.chunk_mesh(0,0,0);;) {
-        paged+=page->count;
-        if (!page->overflow) break;
-        page=&world.chunk_mesh_page(0,0,0,paged);
-    }
-    assert(paged==streamed && paged>kMaxQuadsPerChunk);
-    check_chunk(0,0,0); // First page restored after overflow pagination.
+    assert(streamed>kMaxQuadsPerChunk&&cached.built&&cached.overflow);
+    check_chunk(0,0,0);
     unsigned count=0;
     auto bounded=[&](const MeshQuad&) noexcept {return ++count < 7;};
     assert(!world.visit_chunk(0,0,0,bounded) && count==7);
     world.set(0,0,0,kGrass);
     check_chunk(0,0,0); // Dirty overflow cache rebuild after editing.
+    // Two dense chunks wrap and evict shared tail records. Different materials
+    // make reading another chunk's geometry observable in the adjacency oracle.
+    for(int x=0;x<2*N;++x)for(int y=0;y<N;++y)for(int z=0;z<N;++z)
+        world.set(x,y,z,(x+y+z)&1?(x<N?kBrick:kSand):kAir);
+    for(int cx:{0,1,0,1}){
+        check_chunk(cx,0,0);
+        const auto& dense=world.chunk_mesh(cx,0,0);
+        if constexpr(N==8&&kMaxQuadsPerChunk==192){
+            assert(dense.spill_count>1024);
+            const auto begin=dense.spill_begin;
+            unsigned seen=0;
+            auto stop_in_tail=[&](const MeshQuad&) noexcept {return ++seen<kMaxQuadsPerChunk+2;};
+            assert(!world.visit_chunk(cx,0,0,stop_in_tail)&&seen==kMaxQuadsPerChunk+2);
+            assert(world.chunk_mesh(cx,0,0).spill_begin==begin);
+        }
+    }
+    // Adjacent unlike cutouts can expose both sides of every internal boundary,
+    // exceeding the entire shared cache. The streaming fallback stays complete.
+    for(int x=0;x<N;++x)for(int y=0;y<N;++y)for(int z=0;z<N;++z)
+        world.set(x,y,z,(x+y+z)&1?kGlass:kLeaves);
+    check_chunk(0,0,0);
+    if constexpr(N==8&&kMaxQuadsPerChunk==192)
+        assert(world.chunk_mesh(0,0,0).overflow&&!world.chunk_mesh(0,0,0).spill_count);
+    check_chunk(1,0,0);
     for (const auto& xyz : std::array<std::array<int,3>,7>{{
         {N-1,7,7},{N,7,7},{7,N-1,7},{7,N,7},
         {7,7,N-1},{7,7,N},{7,kWorldY-1,7}}}) {
@@ -116,6 +143,45 @@ int main() {
     auto through_water=raycast(world,40.5f,3.f,42.5f,0,-1,0,5.5f);
     assert(through_water.hit&&through_water.y==0);
     assert(!raycast(world,-2.f,40.f,-2.f,0,0,1,5.5f).hit);
+    auto sandbox=world.load_staging();
+    std::fill(sandbox.begin(),sandbox.end(),std::byte{});
+    std::fill_n(sandbox.begin(),kWorldX*kWorldZ,std::byte{kStone});
+    world.finish_load(true);
+    world.set(15,4,16,kWater);
+    auto settle=[] { for(int i=0;i<300;++i)world.advance_water(12); };
+    settle();
+    assert(world.at(15,3,16)==kWater && world.at(16,3,16)==kAir);
+    assert(world.water_height(15,1,16)==1.f);
+    for(int n=1;n<=7;++n)assert(world.water_height(15+n,1,16)==(8-n)*.125f);
+    assert(world.at(23,1,16)==kAir && world.at(21,1,18)==kAir);
+    assert(world.saved_blocks()[(1*kWorldZ+16)*kWorldX+16]==std::byte{kAir});
+    bool surface=false;
+    auto check_water=[&](const MeshQuad& q) noexcept {
+        if(q.face==0 && q.plane==1 && q.water_drop==1)surface=true;
+        return true;
+    };
+    world.visit_chunk(16/kChunkSize,0,16/kChunkSize,check_water);assert(surface);
+    assert(world.advance_water()==0);
+    world.set(15,4,16,kStone);settle();
+    assert(world.at(15,3,16)==kAir && world.at(16,1,16)==kAir);
+    assert(world.advance_water()==0);
+    world.set(30,6,30,kStone);
+    for(int y=7;y<10;++y)world.set(30,y,30,kSand);
+    for(int i=0;i<4;++i)world.advance_sand();
+    assert(world.at(30,9,30)==kSand);
+    world.set(30,6,30,kAir);world.advance_sand();
+    assert(world.at(30,6,30)==kSand&&world.at(30,9,30)==kAir);
+    // Resume a finite save taken in the middle of a fall.
+    auto midway=world.saved_blocks();auto load=world.load_staging();
+    std::memcpy(load.data(),midway.data(),midway.size());world.finish_load(true);
+    world.set(30,1,30,kWater);world.set(30,2,30,kWater);world.set(30,3,30,kWater);
+    for(int i=0;i<36;++i)world.advance_sand(1);
+    for(int y=1;y<=3;++y)assert(world.at(30,y,30)==kSand);
+    assert(world.at(30,4,30)==kAir&&world.advance_sand()==0);
+    world.set(31,6,30,kSand);
+    world.set(31,1,30,kWater);world.set(31,2,30,kWater);world.set(31,3,30,kWater);
+    for(int i=0;i<20;++i)world.advance_sand();
+    assert(world.at(31,1,30)==kSand && world.at(31,2,30)==kWater && world.at(31,3,30)==kWater);
     std::printf("World bytes=%zu, chunks=%d, max terrain quads=%u; ", sizeof(World), kChunksX*kChunksY*kChunksZ, max_quads);
     std::printf("World: 32 seeds, %u rooted trees, %u terrain cache overflows; overflow coverage OK\n",trees,overflows);
 }

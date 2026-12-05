@@ -44,6 +44,30 @@ int main(){
     assert(grid.sources[0]==-1); // recycled output slot cannot become a phantom ingredient
     assert(!grid.put(bag,-1,0)&&!grid.put(bag,9,0)&&!grid.put(bag,0,-1));
     assert(!Inventory::valid({kWood,0})&&!Inventory::valid({kWood,65}));
+    for(int i=0;i<int(std::size(recipes));++i){
+        const auto& recipe=recipes[i];
+        bag={};grid.clear();
+        for(int y=0;y<recipe.height();++y)for(int x=0;x<recipe.width;++x){
+            const auto id=recipe.cell(x,y);
+            if(id)assert(bag.add(id==kStone&&x%2?std::uint8_t(kCobble):id));
+        }
+        assert(grid.reserve_recipe(bag,i,false));
+        assert(grid.result(bag,3)==recipe.product()&&grid.take_result(bag,3));
+        assert(bag.count(recipe.output)==recipe.count);
+    }
+    for(int i=0;i<int(smelting_inputs.size());++i){
+        bag={};grid.clear();assert(bag.add(smelting_inputs[i])&&bag.add(kCoal));
+        assert(grid.reserve_recipe(bag,i,true)&&grid.take_smelt(bag));
+        assert(!bag.count(kCoal)&&bag.count(smelted(smelting_inputs[i]))==1&&!grid.take_smelt(bag));
+    }
+    for(auto& stack:bag.slots)stack={kDirt,64};
+    bag.slots[0]={kIronOre,2};bag.slots[1]={kPlank,2};grid.clear();
+    assert(grid.reserve_recipe(bag,1,true));
+    auto before=bag;assert(!grid.take_smelt(bag)&&bag==before);
+    assert(!grid.reserve_recipe(bag,-1,true)&&!grid.reserve_recipe(bag,std::size(recipes),false));
+    assert(can_harvest(kCoalOre,kWoodPickaxe)&&!can_harvest(kCopperOre,kIronAxe));
+    assert(!can_harvest(kIronOre,kWoodPickaxe)&&can_harvest(kIronOre,kStonePickaxe));
+    assert(tool_life(kIronShovel)==240&&tool_life(kCopperAxe)==180);
     MiningProgress dig;RayHit leaf;leaf.hit=true;leaf.x=4;leaf.y=1;leaf.z=8;
     assert(!dig.advance(leaf,kLeaves,.20f)&&dig.progress()>.4f);
     auto other=leaf;other.x++;

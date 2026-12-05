@@ -25,6 +25,9 @@ with pxadb.PxaDbClient(a.port,15)as c,(a.output/'serial.jsonl').open('w',bufferi
     m=re.search(key+r'=(\d+),(\d+)',line)
     if m:craft[key]=tuple(map(int,m.groups()))
   if 'VOXEL-EDIT 'in line:edits.update(v)
+  if 'VOXEL-DISPLAY ' in line:
+   first=re.search(r'first=(\d+),(\d+)',line)
+   if first:ui['first']=tuple(map(int,first.groups()))
   if 'VOXEL-UI 'in line:
    ui.update(v)
    for key in ['menu','bag']:
@@ -108,21 +111,20 @@ with pxadb.PxaDbClient(a.port,15)as c,(a.output/'serial.jsonl').open('w',bufferi
     pump(1);snap('audio-permission');tap(199,183);ui['audio_prompt']=0
   screen(0);pump(1)
   until(lambda:ui.get('audio')==1 or any('Voxel audio ready'in x for x in events));snap('title')
-  b=ui['button'];s=b/30;pad=max(3,int(6*s));top=ui['menu'][1]-b//2-pad+max(4,int(7*s));x=148
-  h=max(20,int(29*s));gap=max(3,int(6*s));titleys=[top+int(66*s)+h/2+i*(h+gap)for i in range(3)]
-  slotys=[top+int(43*s)+h/2+i*(h+gap)for i in range(4)]
-  pauseys=[top+int(42*s)+h/2+i*(h+gap)for i in range(4)]
+  b=ui['button'];s=b/30;pad=max(3,int(6*s));x=148
+  h=max(20,int(29*s));gap=max(3,int(6*s));titleys=[ui['first'][1]+i*(h+gap)for i in range(3)]
+  def menu_y(index):return ui['first'][1]+index*(h+gap)
   if a.tools:
    names=['wpick','waxe','wshovel','spick','saxe','sshovel']
    if a.resume:
-    tap(x,titleys[1]);screen(4);tap(x,slotys[0]);screen(1)
+    tap(x,titleys[1]);screen(4);tap(x,menu_y(0));screen(1)
     until(lambda:all(tools.get(k)==1 for k in names)and tools.get('wear')==59)
     if a.expected:assert bag['hash']==json.loads(a.expected.read_text())['saved_inventory_hash']
     snap('restored-tools');report['restored_inventory_hash']=bag['hash']
    else:
     tap(x,titleys[0]);screen(1);until(lambda:state.get('block')==12)
     action_x=296-pad-b/2;menu_y=ui['menu'][1]-b//2;bag_y=ui['bag'][1]-int(23*s)//2
-    action_y=max(menu_y+b+pad,(bag_y-3*b-2*pad+menu_y+b)//2)+b/2
+    action_y=max(menu_y+b+pad,bag_y-2*(b+pad))+b/2
     for index,name in enumerate(names):
      tap(action_x,action_y);screen(7)
      cell=craft['cell'];space=craft['space'];gx,y0=craft['grid'];qx,qy=craft['quick']
@@ -157,15 +159,15 @@ with pxadb.PxaDbClient(a.port,15)as c,(a.output/'serial.jsonl').open('w',bufferi
      matches=[v['elapsed_ms']for v in mined if v['tool']==item and v['block']==block]
      assert len(matches)==1 and duration-2<=matches[0]<=duration+35,(item,matches)
     report['tool_mining_durations']=mined;report['saved_inventory_hash']=bag['hash'];snap('tools-after-mining')
-    tap(*ui['menu']);screen(2);tap(x,pauseys[1]);screen(5);tap(x,slotys[0])
+    tap(*ui['menu']);screen(2);tap(x,menu_y(1));screen(5);tap(x,menu_y(0))
     until(lambda:any('VOXEL-SAVE slot=0 generation=1 ok=1'in e for e in events),30)
    assert all(v['ok']==1 for v in sounds),sounds
    report['tools']=dict(tools)
   elif a.resume:
-   tap(x,titleys[1]);screen(4);tap(x,slotys[0]);screen(1);pump(2);snap('restored-inventory');report['restored_bag']=dict(bag)
+   tap(x,titleys[1]);screen(4);tap(x,menu_y(0));screen(1);pump(2);snap('restored-inventory');report['restored_bag']=dict(bag)
    assert bag['bush']==1 and bag['leaves']==1 and bag['dirt']==1 and bag['table']==1 and bag['stone']==1 and bag['wood']==0
    if a.device:
-    # Gestures remain independent of invisible joysticks and action buttons.
+    # Gestures remain independent of the joystick and action buttons.
     before_pose=dict(state);req('INPUT POINTER DOWN 78 140 0');req('INPUT SYNC');pump(.12)
     req('INPUT POINTER MOVE 78 90 0');req('INPUT SYNC');pump(.9);req('INPUT CANCEL');pump(1.2)
     assert (state['xq8'],state['zq8'])!=(before_pose['xq8'],before_pose['zq8']);snap('movement')
@@ -182,11 +184,11 @@ with pxadb.PxaDbClient(a.port,15)as c,(a.output/'serial.jsonl').open('w',bufferi
   else:
    tap(x,titleys[0]);screen(1);until(lambda:state.get('block')==16);snap('empty-inventory-hud');assert bag['bush']==bag['leaves']==bag['dirt']==bag['wood']==0
    action_x=296-pad-b/2;menu_y=ui['menu'][1]-b//2;bag_y=ui['bag'][1]-int(23*s)//2
-   action_y=max(menu_y+b+pad,(bag_y-3*b-2*pad+menu_y+b)//2)+b/2
+   action_y=max(menu_y+b+pad,bag_y-2*(b+pad))+b/2
    for block,name,seconds,next_block in [(16,'ground-bush',.62,6),(6,'leaves',.86,2),(2,'dirt',1.06,5),(5,'wood',2.02,3)]:
     until(lambda:state.get('block')==block);hold(action_x,action_y,seconds);until(lambda:state.get('block')==next_block);snap('mined-'+name)
    assert bag['bush']==bag['leaves']==bag['dirt']==bag['wood']==1
-   tap(action_x,action_y+b+pad);pump(1.2);until(lambda:bag.get('bush')==0);assert state['block']==16;snap('placed-consumed-bush')
+   tap(action_x-b-pad,bag_y-pad-b/2);pump(1.2);until(lambda:bag.get('bush')==0);assert state['block']==16;snap('placed-consumed-bush')
    hold(action_x,action_y,.62);until(lambda:bag.get('bush')==1 and state.get('block')==3)
    tap(*ui['bag']);screen(6);snap('normal-backpack')
    cell=craft['cell'];space=craft['space'];gx,y0=craft['grid'];qx,qy0=craft['quick'];bag_x,bag_y=craft['bag']
@@ -201,7 +203,7 @@ with pxadb.PxaDbClient(a.port,15)as c,(a.output/'serial.jsonl').open('w',bufferi
    tap(*craft['back']);screen(1);pump(1.2);assert bag['wood']==bag['plank']==0 and bag['table']==1
    # Crafting puts the table in empty hotbar slot three; select and place it.
    slot_game=max(12,int(23*s));space_game=max(1,int(3*s));bar_width=10*slot_game+9*space_game;bar_x=(296-bar_width)/2
-   tap(bar_x+3*(slot_game+space_game)+slot_game/2,ui['bag'][1]);tap(action_x,action_y+b+pad);until(lambda:state.get('block')==12);snap('placed-workbench')
+   tap(bar_x+3*(slot_game+space_game)+slot_game/2,ui['bag'][1]);tap(action_x-b-pad,bag_y-pad-b/2);until(lambda:state.get('block')==12);snap('placed-workbench')
    tap(action_x,action_y);screen(7);snap('workbench-use');tap(*craft['back']);screen(1)
    hold(action_x,action_y,2.02);until(lambda:bag.get('table')==1 and state.get('block')==3)
    # Stone remains intact while progress/cracks are visible; cancellation resets.
@@ -213,9 +215,9 @@ with pxadb.PxaDbClient(a.port,15)as c,(a.output/'serial.jsonl').open('w',bufferi
     matches=[v['elapsed_ms']for v in mined if v['block']==block];assert matches and all(min_ms-2<=t<=min_ms+35 for t in matches),(block,matches)
    assert any(v.get('action')==0 for v in sounds)and any(v.get('action')==1 for v in sounds)and any(v.get('action')==2 for v in sounds)
    assert all(v['ok']==1 for v in sounds);report['mined_durations']=mined
-   tap(*ui['menu']);screen(2);tap(x,pauseys[1]);screen(5)
+   tap(*ui['menu']);screen(2);tap(x,menu_y(1));screen(5)
    for i in range(3):
-    tap(x,slotys[i]);until(lambda:any(f'VOXEL-SAVE slot={i} generation=1 ok=1'in e for e in events),30);snap('saved-slot-'+str(i+1))
+    tap(x,menu_y(i));until(lambda:any(f'VOXEL-SAVE slot={i} generation=1 ok=1'in e for e in events),30);snap('saved-slot-'+str(i+1))
    report['saved_bag']=dict(bag);report['saved_pose']=dict(state)
   report['sound_commands']=sounds;report['events']=events;report['passed']=True
  finally:

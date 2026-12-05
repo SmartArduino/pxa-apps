@@ -5,7 +5,7 @@ namespace voxel {
 enum class SoundMaterial : std::uint8_t { foliage,earth,granular,snow,wood,stone,glass,wool };
 inline constexpr SoundMaterial sound_material(std::uint8_t item)noexcept {
     switch(item){
-    case kLeaves:case kBush:case kFlower:case kCactus:return SoundMaterial::foliage;
+    case kLeaves:case kFern:case kMushroom:case kBush:case kFlower:case kCactus:return SoundMaterial::foliage;
     case kGrass:case kDirt:return SoundMaterial::earth;
     case kSand:case kGravel:return SoundMaterial::granular;
     case kSnow:return SoundMaterial::snow;
@@ -13,6 +13,63 @@ inline constexpr SoundMaterial sound_material(std::uint8_t item)noexcept {
     case kGlass:return SoundMaterial::glass;
     case kWool:return SoundMaterial::wool;
     default:return item>=kStick?SoundMaterial::wood:SoundMaterial::stone;
+    }
+}
+enum class Cue : std::uint8_t { grass,stone,wood,splash,shears,hen,sheep,craft,furnace,crunch,
+    break_leaves,break_earth,break_gravel,break_snow,break_wood,break_stone,break_glass,break_wool,
+    hit_leaves,hit_earth,hit_gravel,hit_snow,hit_wood,hit_stone,hit_glass,hit_wool,hit_animal,
+    hurt_grazer,hurt_crawler,hurt_pig,hurt_sheep,hurt_hen,count };
+struct CueSpec {const char* path;std::uint8_t track;std::int8_t gain_db;};
+// Footfalls, close actions and animal voices can overlap without filling the PCM queue.
+inline constexpr CueSpec cues[]={
+    {"assets/audio/grass-step.s16",0,-9},{"assets/audio/stone-step.s16",0,-10},
+    {"assets/audio/wood-step.s16",0,-10},{"assets/audio/splash.s16",0,-6},
+    {"assets/audio/shears.s16",1,-6},{"assets/audio/hen.s16",2,-7},
+    {"assets/audio/sheep.s16",2,-8},{"assets/audio/craft.s16",1,-5},
+    {"assets/audio/furnace.s16",1,-6},{"assets/audio/crunch.s16",1,-7},
+    {"assets/audio/break-leaves.s16",3,-3},
+    {"assets/audio/break-earth.s16",3,-3},
+    {"assets/audio/break-gravel.s16",3,-3},
+    {"assets/audio/break-snow.s16",3,-3},
+    {"assets/audio/break-wood.s16",3,-3},
+    {"assets/audio/break-stone.s16",3,-3},
+    {"assets/audio/break-glass.s16",3,-3},
+    {"assets/audio/break-wool.s16",3,-3},
+    {"assets/audio/hit-leaves.s16",4,-4},
+    {"assets/audio/hit-dirt.s16",4,-4},
+    {"assets/audio/hit-gravel.s16",4,-4},
+    {"assets/audio/hit-snow.s16",4,-4},
+    {"assets/audio/hit-wood.s16",4,-4},
+    {"assets/audio/hit-stone.s16",4,-4},
+    {"assets/audio/hit-glass.s16",4,-4},
+    {"assets/audio/hit-wool.s16",4,-4},
+    {"assets/audio/hit-animal.s16",4,-4},
+    {"assets/audio/hurt-grazer.s16",2,-4},
+    {"assets/audio/hurt-crawler.s16",2,-4},
+    {"assets/audio/hurt-pig.s16",2,-4},
+    {"assets/audio/hurt-sheep.s16",2,-4},
+    {"assets/audio/hurt-hen.s16",2,-4}
+};
+static_assert(std::size(cues)==unsigned(Cue::count));
+// A negative result means silent. Avoid a sqrt and an audio submission
+// outside the radius, including the exact outer boundary.
+inline int distance_attenuation(float squared,float radius) noexcept {
+    if(squared>=radius*radius)return -1;
+    if(squared<=1.f)return 0;
+    const float t=(std::sqrt(squared)-1.f)/(radius-1.f);
+    return int(36.f*t*t+6.f*t+.5f);
+}
+inline constexpr Cue break_cue(std::uint8_t block) noexcept {
+    return Cue(unsigned(Cue::break_leaves)+unsigned(sound_material(block)));
+}
+inline constexpr Cue hit_cue(Cue breaking) noexcept {
+    return Cue(unsigned(Cue::hit_leaves)+unsigned(breaking)-unsigned(Cue::break_leaves));
+}
+inline constexpr Cue step_cue(std::uint8_t block)noexcept {
+    switch(sound_material(block)){
+    case SoundMaterial::wood:return Cue::wood;
+    case SoundMaterial::stone:case SoundMaterial::glass:return Cue::stone;
+    default:return Cue::grass;
     }
 }
 // Two damped resonances and low-pass contact noise. Generate one Host PCM
@@ -28,12 +85,13 @@ class ContactSound {
     float first_=0,first_old_=0,second_=0,second_old_=0,c1_,c2_,filter_=0,envelope_=1,gain_;
 public:
     static constexpr unsigned sample_rate=16000,packet_samples=320;
-    ContactSound(std::uint8_t material,unsigned action,std::uint32_t seed)noexcept
+    ContactSound(std::uint8_t material,unsigned action,std::uint32_t seed,int attenuation=0)noexcept
         :profile_(profiles[unsigned(sound_material(material))]),random_(seed?seed:1),
          // One indivisible packet leaves the existing four-packet voice
          // queue room for a hit, break and next contact in the same tick.
          length_((action==0?12:action==1?20:16)*16),
          gain_(3*profile_.amplitude*(action==0?.55f:action==2?.75f:1.f)) {
+        if(attenuation)gain_*=std::exp2(-float(attenuation)/6.0206f);
         const float variation=.96f+.02f*(seed&3);
         const float w1=6.283185307f*profile_.hz1*variation/sample_rate;
         const float w2=6.283185307f*profile_.hz2*variation/sample_rate;

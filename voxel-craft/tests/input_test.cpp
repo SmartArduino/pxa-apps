@@ -9,6 +9,7 @@ extern "C" std::int32_t pxa_io(std::uint64_t handle, std::uint32_t opcode, std::
 }
 int main() {
     static VoxelCraft game;
+    game.settings.tap_blocks=false;
     game.screen=voxel::Screen::game;game.apply_display({});
     auto pointer = [](unsigned id, unsigned phase, int x, int y, std::uint64_t time = 1000000) {
         pxa::ui::CanvasPointer p;
@@ -100,15 +101,21 @@ int main() {
     game.world.set(20,3,22,voxel::kAir);game.world.set(20,1,23,voxel::kAir);
     game.settings.auto_jump=false;game.move_forward=0;game.camera={20.5f,1.05f,20.5f};game.on_ground=true;game.velocity_y=0;
     game.world.set(20,2,22,voxel::kTable);
+    auto hold=[&](unsigned frames,unsigned interval=16000){
+        for(unsigned i=0;i<frames;++i){
+            game.on_update(context,interval);
+            game.sample_mining(game.mine_sample_us+interval);
+        }
+    };
     auto press=pointer(9,0,game.controls.actions[0].cx(),game.controls.actions[0].cy());
     auto release=press;release.phase=2;
     game.on_pointer(press);assert(game.screen==voxel::Screen::game&&game.mining);
-    for(int i=0;i<5;++i)game.on_update(context,16000);
+    hold(5);
     game.on_pointer(release);assert(game.screen==voxel::Screen::workbench&&game.world.at(20,2,22)==voxel::kTable);
     game.show(voxel::Screen::game);game.on_pointer(press);
-    for(int i=0;i<25;++i)game.on_update(context,16000);
+    hold(25);
     assert(game.world.at(20,2,22)==voxel::kTable&&game.digging.progress()>0&&game.digging.progress()<1);
-    for(int i=0;i<100;++i)game.on_update(context,16000);
+    hold(100);
     assert(game.screen==voxel::Screen::game&&game.world.at(20,2,22)==voxel::kAir&&game.mine_long_pressed);
     assert(game.inventory.count(voxel::kTable)==1);
     game.on_pointer(release);assert(game.screen==voxel::Screen::game);
@@ -119,17 +126,121 @@ int main() {
     game.world.set(20,2,22,voxel::kBush);game.world.set(20,2,23,voxel::kDirt);
     game.inventory={};
     pxa::RequestTable requests;game.audio.emplace(transport,requests,88,pxa::AudioFormat{16000,1,20});
-    game.on_pointer(press);for(int i=0;i<20;++i)game.on_update(context,16000);
+    game.on_pointer(press);hold(20);
     assert(game.world.at(20,2,22)==voxel::kBush&&game.digging.progress()>0);
-    for(int i=0;i<12;++i)game.on_update(context,16000);
+    hold(12);
     assert(game.world.at(20,2,22)==voxel::kAir&&game.world.at(20,2,23)==voxel::kDirt);
     game.cancel_controls();assert(game.digging.key==0&&game.inventory.count(voxel::kBush)==1);
     game.hotbar=0;game.place();assert(game.world.at(20,2,22)==voxel::kBush&&game.inventory.count(voxel::kBush)==0);
     const unsigned sounded=sounds;game.place();assert(sounds==sounded); // Empty hand, no phantom placement/sound.
     for(auto& s:game.inventory.slots)s={voxel::kStone,64};
-    game.on_pointer(press);for(int i=0;i<40;++i)game.on_update(context,16000);
+    game.on_pointer(press);hold(40);
     assert(game.world.at(20,2,22)==voxel::kBush&&game.inventory.count(voxel::kBush)==0);
     game.on_background(context);assert(game.digging.key==0&&sounds>0);
+    // Hit the block displayed under an off-centre finger. Centre aim is empty.
+    game.cancel_controls();game.settings.tap_blocks=true;game.inventory={};
+    game.camera={20.5f,1.05f,20.5f};game.flying=true;
+    pxa::game::RenderInfo info;info.render_width=296;info.render_height=240;
+    game.renderer.emplace(transport,77,info);
+    game.projector=*pxa::game3d::Projector::create(296,240,1.2f,.25f,64);
+    game.world.set(20,2,22,voxel::kAir);game.world.set(20,2,23,voxel::kAir);
+    game.world.set(21,2,23,voxel::kDirt);game.inventory.slots[0]={voxel::kBrick,2};
+    assert(!game.target().hit);
+    const int tx=148+int(game.projector->focal_length()/3),ty=120;
+    game.on_pointer(pointer(1,0,30,150));
+    game.on_pointer(pointer(2,0,tx,ty));
+    assert(game.finger_mining()&&game.target(true).x==21&&game.stick_active);
+    auto hit=game.target(true);
+    game.on_pointer(pointer(2,2,tx,ty,1100000));
+    assert(game.world.at(hit.x+hit.nx,hit.y+hit.ny,hit.z+hit.nz)==voxel::kBrick&&game.inventory.count(voxel::kBrick)==1);
+    game.on_pointer(pointer(2,0,tx,ty));
+    hold(80,50000);
+    game.on_pointer(pointer(2,2,tx,ty,5000000));
+    assert(game.inventory.count(voxel::kBrick)==2&&game.stick_active);
+    game.on_pointer(pointer(2,0,tx,ty));
+    game.on_pointer(pointer(2,1,tx+20,ty));game.on_pointer(pointer(2,2,tx+20,ty,1100000));
+    assert(!game.mining&&game.inventory.count(voxel::kBrick)==2&&game.camera.yaw>0);
+    game.on_pointer(pointer(1,1,30,100));
+    assert(game.touch_sprinting);
+    game.on_pointer(pointer(1,1,30,147));assert(!game.touch_sprinting);
+    game.on_pointer(pointer(1,2,30,147));
+    // A turning finger and an off-centre mining finger retain separate owners in
+    // either press order. Only the action finger's motion can cancel the hold.
+    for(bool turn_first:{true,false}){
+        game.camera={20.5f,1.05f,20.5f};
+        game.world.set(21,2,23,voxel::kStone);
+        game.on_pointer(pointer(1,0,30,150));
+        if(!turn_first)game.on_pointer(pointer(3,0,tx,ty));
+        game.on_pointer(pointer(2,0,180,68));
+        game.on_pointer(pointer(2,1,187,68));
+        if(turn_first)game.on_pointer(pointer(3,0,tx,ty));
+        assert(game.finger_mining()&&game.mine_pointer==3&&game.look_pointer==2&&game.stick_active);
+        assert(game.mine_x==tx&&game.mine_y==ty&&game.target(true).x==21);
+        game.sample_mining(1600000);
+        auto progress=game.digging.progress();
+        assert(progress>0);
+        auto yaw=game.camera.yaw;
+        const int drift=int(9*game.controls.scale);
+        game.on_pointer(pointer(3,1,tx+drift,ty,1620000));
+        assert(game.mining&&game.digging.progress()==progress&&game.camera.yaw==yaw);
+        game.on_pointer(pointer(2,1,190,68,1650000));
+        assert(game.mining&&game.camera.yaw>yaw);
+        if(turn_first){
+            // The camera finger leaves first. The mining finger can now swipe to look.
+            game.on_pointer(pointer(2,2,190,68,1680000));
+            assert(game.mine_pointer==3&&game.look_pointer==3);
+        }
+        yaw=game.camera.yaw;
+        game.on_pointer(pointer(3,1,tx+40,ty,1700000));
+        assert(!game.mining&&game.stick_active&&(turn_first?game.camera.yaw>yaw:game.camera.yaw==yaw));
+        game.cancel_controls();
+    }
+
+    game.settings.tap_blocks=false;
+    game.camera={20.5f,1.05f,20.5f};game.inventory={};
+    // With only three to five pictures per second the physics catch-up cap is
+    // exceeded. Mining still breaks one stone after 0.3 + 3.2 real seconds.
+    for(unsigned interval:{16000u,100000u,200000u,333333u}){
+        game.world.set(20,2,22,voxel::kStone);game.on_pointer(press);
+        pxa::FixedStepper physics{game.loop_options.simulation_step_us,game.loop_options.maximum_updates};
+        physics.advance(press.timestamp_us);
+        unsigned elapsed=0;
+        do{
+            elapsed+=interval;auto now=press.timestamp_us+elapsed;
+            auto steps=physics.advance(now);
+            for(unsigned i=0;i<steps.count;++i)game.on_update(context,steps.step_us);
+            game.sample_mining(now);
+        }while(game.world.at(20,2,22)==voxel::kStone&&elapsed<=3500000+interval);
+        assert(elapsed>=3500000&&elapsed<3500000+interval&&game.world.at(20,2,22)==voxel::kAir);
+        std::printf("frame_us=%u stone_break_us=%u\n",interval,elapsed);
+        game.cancel_controls();
+    }
+    // Release between two frames must distinguish a long press from a tap.
+    game.world.set(20,2,22,voxel::kTable);
+    game.on_pointer(press);release.phase=2;release.timestamp_us=press.timestamp_us+450000;
+    game.on_pointer(release);assert(game.screen==voxel::Screen::game&&game.world.at(20,2,22)==voxel::kTable);
+    game.on_pointer(press);release.timestamp_us=press.timestamp_us+1900000;
+    game.on_pointer(release);assert(game.world.at(20,2,22)==voxel::kAir);
+    game.on_pointer(press);game.world.set(20,2,22,voxel::kStone);
+    game.sample_mining(2000000);game.world.set(20,2,22,voxel::kDirt);
+    game.sample_mining(3200000);
+    assert(game.world.at(20,2,22)==voxel::kDirt&&game.digging.progress()==0);
+    game.on_background(context);game.sample_mining(9000000);
+    assert(game.world.at(20,2,22)==voxel::kDirt&&!game.mining);
+    game.settings.tap_blocks=true;
+    game.flying=false;
+    auto jump=game.action_rect(2);
+    for(int i=0;i<2;++i){
+        game.on_pointer(pointer(3,0,jump.cx(),jump.cy(),2000000+i*140000));
+        game.on_pointer(pointer(3,2,jump.cx(),jump.cy(),2060000+i*140000));
+    }
+    assert(game.flying);
+    game.survival.mode=voxel::GameMode::survival;game.flying=false;
+    for(int i=0;i<2;++i){
+        game.on_pointer(pointer(3,0,jump.cx(),jump.cy(),3000000+i*140000));
+        game.on_pointer(pointer(3,2,jump.cx(),jump.cy(),3060000+i*140000));
+    }
+    assert(!game.flying);
     game.audio.reset();
     game.renderer.reset();
     std::printf("Gameplay: finite mining/drop/place/full-capacity rollback and %u bounded sound commands OK\n",sounds);

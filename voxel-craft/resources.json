@@ -16,7 +16,7 @@
     },
     {
       "kind": "index8",
-      "source": "resources/b02.index8",
+      "source": "resources/coal-ore.index8",
       "path": "assets/b02.pxr",
       "width": 16,
       "height": 16
@@ -30,14 +30,14 @@
     },
     {
       "kind": "index8",
-      "source": "resources/b04.index8",
+      "source": "resources/copper-ore.index8",
       "path": "assets/b04.pxr",
       "width": 16,
       "height": 16
     },
     {
       "kind": "index8",
-      "source": "resources/b05.index8",
+      "source": "resources/iron-ore.index8",
       "path": "assets/b05.pxr",
       "width": 16,
       "height": 16
@@ -51,14 +51,14 @@
     },
     {
       "kind": "index8",
-      "source": "resources/b07.index8",
+      "source": "resources/furnace.index8",
       "path": "assets/b07.pxr",
       "width": 16,
       "height": 16
     },
     {
       "kind": "index8",
-      "source": "resources/b08.index8",
+      "source": "resources/copper-block.index8",
       "path": "assets/b08.pxr",
       "width": 16,
       "height": 16
@@ -72,14 +72,14 @@
     },
     {
       "kind": "index8",
-      "source": "resources/b10.index8",
+      "source": "resources/fern.index8",
       "path": "assets/b10.pxr",
       "width": 16,
       "height": 16
     },
     {
       "kind": "index8",
-      "source": "resources/b11.index8",
+      "source": "resources/mushroom.index8",
       "path": "assets/b11.pxr",
       "width": 16,
       "height": 16
@@ -156,17 +156,17 @@
     },
     {
       "kind": "index8",
-      "source": "resources/b22.index8",
+      "source": "resources/wildflower.index8",
       "path": "assets/b22.pxr",
       "width": 16,
       "height": 16
     },
     {
       "kind": "index8",
-      "source": "resources/b23.index8",
+      "source": "resources/survival-atlas.index8",
       "path": "assets/b23.pxr",
-      "width": 16,
-      "height": 16
+      "width": 128,
+      "height": 128
     },
     {
       "kind": "index8",
@@ -219,8 +219,8 @@
       "kind": "index8",
       "source": "resources/hud.index8",
       "path": "assets/hud.pxr",
-      "width": 64,
-      "height": 32
+      "width": 216,
+      "height": 248
     },
     {
       "kind": "index8",
@@ -331,22 +331,36 @@
       "kind": "index8",
       "source": "resources/menu-font-10.a8",
       "path": "assets/menu-font-10.pxr",
-      "width": 110,
-      "height": 130
+      "width": 140,
+      "height": 170
     },
     {
       "kind": "index8",
       "source": "resources/menu-font-14.a8",
       "path": "assets/menu-font-14.pxr",
-      "width": 154,
-      "height": 182
+      "width": 196,
+      "height": 238
     },
     {
       "kind": "index8",
       "source": "resources/menu-font-18.a8",
       "path": "assets/menu-font-18.pxr",
-      "width": 198,
-      "height": 234
+      "width": 252,
+      "height": 252
+    },
+    {
+      "kind": "index8",
+      "source": "resources/leaves-dense.index8",
+      "path": "assets/leaves-dense.pxr",
+      "width": 16,
+      "height": 16
+    },
+    {
+      "kind": "index8",
+      "source": "resources/sky-ramp.index8",
+      "path": "assets/sky-ramp.pxr",
+      "width": 4,
+      "height": 256
     }
   ]
 }

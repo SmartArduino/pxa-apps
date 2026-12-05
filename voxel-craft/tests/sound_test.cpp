@@ -5,6 +5,13 @@
 #include <fstream>
 #include <string>
 int main(int argc,char** argv){
+    assert(voxel::distance_attenuation(0.f,16.f)==0);
+    int previous_loss=0;
+    for(int d=2;d<16;++d){
+        const int loss=voxel::distance_attenuation(float(d*d),16.f);
+        assert(loss>=previous_loss);previous_loss=loss;
+    }
+    assert(previous_loss>=30 && voxel::distance_attenuation(256.f,16.f)<0 && voxel::distance_attenuation(289.f,16.f)<0);
     std::vector<std::int16_t> preview;
     const std::uint8_t materials[]={voxel::kLeaves,voxel::kDirt,voxel::kSand,voxel::kSnow,voxel::kWood,voxel::kStone,voxel::kGlass,voxel::kWool};
     std::vector<std::int16_t> previous;

@@ -20,7 +20,12 @@ if [[ "${SANITIZE:-0}" == 1 ]]; then
     flags+=(-g -fsanitize=address,undefined -fno-omit-frame-pointer)
     export UBSAN_OPTIONS=halt_on_error=1
 fi
+python3 "$app/tools/generate_survival_art.py" --check
 python3 "$app/tools/generate_lod_colors.py" --check
+python3 "$app/tools/generate_fog_palette.py" --check
+python3 "$app/tools/generate_leaf_tiles.py" --check
+python3 "$app/tools/generate_ground_tiles.py" --check
+python3 "$app/tools/generate_hud_atlas.py" --check
 host="$root/deps/pxa-system/libpxa"
 cflags=(-std=c11 -O2 -I"$host/include" -I"$root/deps/pxa-system/sdk/testing")
 if [[ "${SANITIZE:-0}" == 1 ]]; then
@@ -30,7 +35,7 @@ fi
 "${CC:-clang}" "${cflags[@]}" -c "$host/src/core/wire.c" -o "$build/wire.o"
 "${CXX:-clang++}" "${flags[@]}" "$app/tests/input_test.cpp" "$app/voxel_world.cpp" "$app/voxel_render.cpp" "$app/voxel_mesher.cpp" "$sdk"/src/*.cpp -o "$build/input"
 "${CXX:-clang++}" "${flags[@]}" -I"$host/include" "$app/tests/session_test.cpp" "$app/voxel_world.cpp" "$app/voxel_render.cpp" "$app/voxel_mesher.cpp" "$sdk"/src/*.cpp "$build/raster.o" "$build/wire.o" -o "$build/session"
-"$build/session"
+"$build/session" "$app/resources/hud.index8"
 "${CXX:-clang++}" "${flags[@]}" -I"$host/include" "$app/tests/controller_test.cpp" "$app/voxel_world.cpp" "$app/voxel_render.cpp" "$app/voxel_mesher.cpp" "$sdk"/src/*.cpp "$build/raster.o" "$build/wire.o" -o "$build/controller"
 "$build/controller"
 "${CXX:-clang++}" "${flags[@]}" "$app/tests/inventory_test.cpp" -o "$build/inventory"
@@ -42,6 +47,8 @@ fi
 "$build/input"
 "${CXX:-clang++}" "${flags[@]}" "$app/tests/world_test.cpp" "$app/voxel_world.cpp" -o "$build/world"
 "$build/world"
+"${CXX:-clang++}" "${flags[@]}" "$app/tests/stream_test.cpp" "$app/voxel_world.cpp" -o "$build/stream"
+"$build/stream"
 "${CXX:-clang++}" "${flags[@]}" -I"$host/include" "$app/tests/render_test.cpp" \
     "$app/voxel_world.cpp" "$app/voxel_mesher.cpp" "$sdk"/src/*.cpp \
     "$build/raster.o" "$build/wire.o" -o "$build/render"

@@ -1,7 +1,39 @@
 #pragma once
 #include "voxel_inventory.hpp"
+#include <string_view>
 
 namespace voxel {
+// The station preview and the actual craft share these same occupied cells.
+struct Recipe {
+    std::uint8_t material,output,count,width;
+    std::string_view pattern;
+    int height()const noexcept {return int(pattern.size())/width;}
+    std::uint8_t cell(int x,int y,bool mirror=false)const noexcept {
+        if(x>=width||y>=height())return kAir;
+        const auto c=pattern[y*width+(mirror?width-1-x:x)];
+        return c=='A'?material:c=='s'?std::uint8_t(kStick):c=='b'?std::uint8_t(kBowl):std::uint8_t(kAir);
+    }
+    bool matches(std::uint8_t expected,std::uint8_t actual)const noexcept {
+        return expected==actual||(expected==kStone&&actual==kCobble);
+    }
+    ItemStack product()const noexcept {return {output,count,tool_life(output)};}
+};
+inline constexpr Recipe recipes[]={
+    {kWood,kPlank,4,1,"A"},{kPlank,kStick,4,1,"AA"},{kPlank,kTable,1,2,"AAAA"},
+    {kStone,kFurnace,1,3,"AAAA.AAAA"},
+    {kPlank,kWoodPickaxe,1,3,"AAA.s..s."},{kPlank,kWoodAxe,1,2,"AAAs.s"},{kPlank,kWoodShovel,1,1,"Ass"},
+    {kStone,kStonePickaxe,1,3,"AAA.s..s."},{kStone,kStoneAxe,1,2,"AAAs.s"},{kStone,kStoneShovel,1,1,"Ass"},
+    {kCopperIngot,kCopperPickaxe,1,3,"AAA.s..s."},{kCopperIngot,kCopperAxe,1,2,"AAAs.s"},{kCopperIngot,kCopperShovel,1,1,"Ass"},
+    {kIronIngot,kIronPickaxe,1,3,"AAA.s..s."},{kIronIngot,kIronAxe,1,2,"AAAs.s"},{kIronIngot,kIronShovel,1,1,"Ass"},
+    {kIronIngot,kShears,1,2,"A..A"},{kCopperIngot,kCopperBlock,1,2,"AAAA"},{kCopperBlock,kCopperIngot,4,1,"A"},
+    {kPlank,kBowl,4,3,"A.A.A."},{kMushroom,kSoup,1,1,"Ab"},{kBerry,kBerryBowl,1,2,"AA.b"}
+};
+inline constexpr std::array<std::uint8_t,5> smelting_inputs{kCopperOre,kIronOre,kSand,kMeat,kEgg};
+inline constexpr std::uint8_t smelted(std::uint8_t feed)noexcept {
+    switch(feed){case kCopperOre:return kCopperIngot;case kIronOre:return kIronIngot;
+    case kEgg:return kFriedEgg;case kMeat:return kCookedMeat;case kSand:return kGlass;default:return kAir;}
+}
+inline constexpr bool is_fuel(std::uint8_t id)noexcept {return id==kCoal||id==kWood||id==kPlank;}
 // One ingredient per cell, reserved from a real stack. Reservations never
 // copy items: closing a menu or cancelling a recipe needs no return buffer.
 struct CraftingGrid {
@@ -37,31 +69,47 @@ struct CraftingGrid {
         }
         for(int y=0;y<3;++y)for(int x=0;x<3;++x)
             if((y>=side||x>=side)&&sources[y*3+x]>=0)return {};
-        if(occupied==1&&ingredient(bag,y0*3+x0).block==kWood)return {kPlank,4};
-        if(occupied==2&&x1==x0&&y1-y0==1&&
-            ingredient(bag,y0*3+x0).block==kPlank&&ingredient(bag,y1*3+x0).block==kPlank)return {kStick,4};
-        if(occupied==4&&x1-x0==1&&y1-y0==1){
-            for(int y=y0;y<=y1;++y)for(int x=x0;x<=x1;++x)
-                if(ingredient(bag,y*3+x).block!=kPlank)return {};
-            return {kTable,1};
-        }
-        if(side==3&&y1-y0==2){
-            const auto material=ingredient(bag,y0*3+x0).block;
-            if(material!=kPlank&&material!=kStone&&material!=kCobble)return {};
-            auto at=[&](int x,int y){return ingredient(bag,(y0+y)*3+x0+x).block;};
-            auto output=[&](Tool kind){const auto id=std::uint8_t((material==kPlank?kWoodPickaxe:kStonePickaxe)+unsigned(kind)-1);return ItemStack{id,1,tool_life(id)};};
-            if(occupied==5&&x1-x0==2&&at(0,0)==material&&at(1,0)==material&&at(2,0)==material&&
-               at(0,1)==kAir&&at(1,1)==kStick&&at(2,1)==kAir&&
-               at(0,2)==kAir&&at(1,2)==kStick&&at(2,2)==kAir)return output(Tool::pickaxe);
-            if(occupied==3&&x1==x0&&at(0,1)==kStick&&at(0,2)==kStick)return output(Tool::shovel);
-            if(occupied==5&&x1-x0==1&&at(0,0)==material&&at(1,0)==material&&
-               ((at(0,1)==material&&at(1,1)==kStick&&at(0,2)==kAir&&at(1,2)==kStick)||
-                (at(0,1)==kStick&&at(1,1)==material&&at(0,2)==kStick&&at(1,2)==kAir)))return output(Tool::axe);
+        if(!occupied)return {};
+        for(const auto& recipe:recipes){
+            if(recipe.width!=x1-x0+1||recipe.height()!=y1-y0+1)continue;
+            bool normal=true,mirror=true;
+            for(int y=0;y<recipe.height();++y)for(int x=0;x<recipe.width;++x){
+                const auto b=ingredient(bag,(y0+y)*3+x0+x).block;
+                normal&=recipe.matches(recipe.cell(x,y),b);
+                mirror&=recipe.matches(recipe.cell(x,y,true),b);
+            }
+            if(normal||mirror)return recipe.product();
         }
         return {};
     }
-    bool take_result(Inventory& bag,int side) noexcept {
-        const auto output=result(bag,side);if(!output.count)return false;
+    ItemStack smelt_result(const Inventory& bag) const noexcept {
+        for(int cell=0;cell<9;++cell)if(cell!=0&&cell!=3&&sources[cell]>=0)return {};
+        if(!is_fuel(ingredient(bag,3).block))return {};
+        const auto output=smelted(ingredient(bag,0).block);
+        return output?ItemStack{output,1}:ItemStack{};
+    }
+    bool reserve_recipe(const Inventory& bag,int index,bool furnace) noexcept {
+        if(index<0||index>=int(furnace?smelting_inputs.size():std::size(recipes)))return false;
+        CraftingGrid next;
+        for(int cell=0;cell<9;++cell){
+            const bool fuel=furnace&&cell==3;
+            const auto required=furnace?(cell==0?smelting_inputs[index]:std::uint8_t(kAir)):
+                                          recipes[index].cell(cell%3,cell/3);
+            if(!fuel&&required==kAir)continue;
+            int slot=0;
+            for(;slot<kInventorySlots;++slot){
+                const auto id=bag.slots[slot].block;
+                if((fuel?is_fuel(id):id==required||(required==kStone&&id==kCobble))&&next.put(bag,cell,slot))break;
+            }
+            if(slot==kInventorySlots)return false;
+        }
+        *this=next;return true;
+    }
+    bool take_result(Inventory& bag,int side) noexcept {return commit(bag,result(bag,side));}
+    bool take_smelt(Inventory& bag) noexcept {return commit(bag,smelt_result(bag));}
+private:
+    bool commit(Inventory& bag,ItemStack output) noexcept {
+        if(!output.count)return false;
         auto updated=bag;
         for(auto source:sources)if(source>=0&&!updated.consume(source))return false;
         if(!updated.add(output.block,output.count))return false;

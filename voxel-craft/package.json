@@ -13,10 +13,10 @@
     0
   ],
   "id": "pxa-voxel-craft",
-  "version": "0.12.11",
-  "release_sequence": 25,
+  "version": "0.23.0",
+  "release_sequence": 50,
   "name": "Voxel Craft",
-  "description": "第一人称体素沙盒，支持新游戏、多个存档、背包与合成、挖掘与放置。左侧移动、右侧转向，长按操作键挖掘；工具与材质影响效率和音效。飞行可在设置中开启。",
+  "description": "第一人称体素沙盒。探索、挖掘、建造与合成，也可挑战有昼夜、生命与饱食度的生存模式。支持多指触摸、手柄、多个存档与原生分辨率的画质和视距设置。",
   "build": {
     "system": "cmake",
     "source_dir": ".",

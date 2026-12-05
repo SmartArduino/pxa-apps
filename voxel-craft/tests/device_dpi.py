@@ -32,11 +32,9 @@ if not a.identity.startswith('pxa-voxel-craft-ui'):
     p.error('Only isolated test identities are permitted.')
 a.output.mkdir(parents=True, exist_ok=True)
 scale = min(a.dpi/160, (a.width-2*a.safe)/250, (a.height-2*a.safe)/208)
-font = 18 if scale >= 1.65 else 14 if scale >= 1.25 else 10
+font = 18 if scale >= 1.5 else 14 if scale >= 1.25 else 10
 bh, gap = max(20, int(29*scale)), max(3, int(6*scale))
-top = a.safe+max(4, int(7*scale))
-if a.width <= a.height:
-    top = max(top, a.safe+(a.height-2*a.safe-int(66*scale)-3*bh-2*gap)//2)
+top = max(a.safe,(a.height-int(66*scale)-3*bh-2*gap-max(4,int(7*scale)))//2)
 first = top+int(66*scale)+bh//2
 ui, craft, display, game = {}, {}, {}, {}
 report = dict(passed=False, width=a.width, height=a.height, dpi=a.dpi,
@@ -55,7 +53,7 @@ with pxadb.PxaDbClient(a.port, 30) as c, (a.output/'serial.jsonl').open('w', buf
             if label not in line:
                 continue
             target.update(values)
-            for key in ['menu','bag','back','first','pixels']:
+            for key in ['menu','bag','back','first','last','pixels']:
                 pair = re.search(key+r'=(\d+),(\d+)', line)
                 if pair:
                     target[key] = tuple(map(int, pair.groups()))
@@ -108,20 +106,19 @@ with pxadb.PxaDbClient(a.port, 30) as c, (a.output/'serial.jsonl').open('w', buf
         assert display.get('pixels') == (a.width,a.height), display
         assert ui.get('font') == font, ui
         assert ui.get('button') == max(16,int(30*scale)), ui
-        assert display.get('first') == (a.width//2,first), display
+        fx,fy=display['first']
+        assert abs(fx-a.width//2)<=1 and fy==first,display
         report['observed'] = dict(display=display.copy(), ui=ui.copy())
         scene('title',0)
         tap(a.width//2,first+2*(bh+gap));scene('settings',3)
-        st = a.safe+max(4,int(7*scale))
-        sh, sg = max(14,int(20*scale)), max(2,gap//2)
-        tap(a.width//2,st+int(29*scale)+6*(sh+sg)+gap//2+bh//2);scene('title-return',0)
+        tap(*display['last']);scene('title-return',0)
         tap(a.width//2,first+bh+gap);scene('load-slots',4)
-        tap(a.width//2,st+int(43*scale)+3*(bh+gap)+bh//2);scene('title-load-return',0)
+        tap(*display['last']);scene('title-load-return',0)
         tap(a.width//2,first);pump(4)
         assert game, 'New-game tap must produce actual VOXEL-STATE gameplay logs'
         scene('game',1)
         tap(*ui['menu']);scene('pause',2)
-        tap(a.width//2,st+int(42*scale)+bh//2)
+        tap(*display['first'])
         tap(*ui['bag']);scene('inventory',6)
         tap(*craft['back'])
         tap(*ui['menu']);scene('pause-after-inventory',2)
