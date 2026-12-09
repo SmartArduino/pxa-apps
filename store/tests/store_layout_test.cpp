@@ -1,4 +1,5 @@
 #include "store_layout.h"
+#include "../../common/cpp/round_display.hpp"
 
 #include <array>
 #include <cassert>
@@ -8,6 +9,21 @@
 using store::layout::pixels_to_dp;
 
 int main() {
+    static_assert(round_display::standard_circle(412, 412, 60, 60, 60, 60));
+    static_assert(!round_display::standard_circle(412, 412, 60, 80, 60, 60));
+    static_assert(!round_display::standard_circle(412, 360, 0, 0, 0, 0));
+    for (const int diameter : {239, 240, 412, 480}) {
+        for (int depth = 1; depth <= diameter / 2; ++depth) {
+            const int x = round_display::side_inset(diameter, depth);
+            const auto inside = [&](int side) {
+                const int dx = diameter - 2 * side, dy = diameter - 2 * depth;
+                return dx * dx + dy * dy <= diameter * diameter;
+            };
+            assert(inside(x));
+            assert(x == 0 || !inside(x - 1));
+        }
+    }
+
     // Reproduce the affected pai-touch: 296x240 at 130 DPI.
     constexpr auto pai_density = 130u * 65536u / 160u;
     static_assert(pixels_to_dp(296, pai_density) == 365);

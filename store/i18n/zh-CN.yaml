@@ -18,9 +18,12 @@ translations:
   action.install: 安装
   action.update: 更新
   action.check_updates: 检查更新
-  status.checking_updates: 正在检查更新…
-  status.updates_checked: 更新检查完成
-  status.update_check_failed: 部分更新检查失败
+  action.stop_check: 停止检查
+  status.check_busy: 商城正在加载，请稍后重试
+  status.checking_updates: 正在检查 {done}/{total}
+  status.update_check_stopped: 已停止 · 已检查 {done}/{total}
+  status.updates_checked: 检查完成 · 可更新 {found} 项
+  status.update_check_failed: 可更新 {found} 项 · {failed} 项检查失败
   action.open: 打开
   action.download: 下载
   media.open: 打开截图预览
@@ -47,6 +50,8 @@ translations:
   kind.apps: 应用
   kind.games: 游戏
   filter.all: 全部
+  search.clear_query: 清除搜索条件
+  search.no_matches: 没有找到匹配的应用或游戏
   search.title: 搜索
   search.placeholder: 应用名称或关键词
   action.search: 搜索

@@ -19,6 +19,15 @@ int store_json_parse_catalog(const uint8_t *data, size_t size,
 int store_json_parse_app_detail(const uint8_t *data, size_t size,
                                 store_app_t *app, store_gallery_t *gallery = nullptr);
 
+struct store_version_t {
+    char app_id[STORE_MAX_APP_ID + 2];
+    char lineage_root_key_id[STORE_MAX_KEY_ID + 1];
+    char version[32];
+    uint64_t release_sequence;
+};
+
+bool store_json_parse_version(const uint8_t *data, size_t size, store_version_t *out);
+
 /* Small, bounded unsigned account response, separate from signed catalog data. */
 typedef struct {
     char device_code[96], user_code[24], access_token[96], display_name[128], error[40];

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 namespace store {
@@ -11,7 +12,7 @@ struct ViewerGeometry {
 
 // Fit once, then enlarge without changing the aspect ratio. Limit style
 // coordinates independently of untrusted screenshot metadata.
-[[nodiscard]] constexpr ViewerGeometry viewer_geometry(
+[[nodiscard]] constexpr ViewerGeometry viewer_geometry_percent(
     std::uint32_t width, std::uint32_t height, std::uint16_t source_width,
     std::uint16_t source_height, unsigned zoom) noexcept {
     width = std::clamp(width, 1u, 8192u);
@@ -23,10 +24,18 @@ struct ViewerGeometry {
         h = std::max(1u, std::uint32_t(std::uint64_t{width} * sh / sw));
     else
         w = std::max(1u, std::uint32_t(std::uint64_t{height} * sw / sh));
-    w *= std::clamp(zoom, 1u, 3u);
-    h *= std::clamp(zoom, 1u, 3u);
+    zoom = std::clamp(zoom, 100u, 300u);
+    w = w * zoom / 100u;
+    h = h * zoom / 100u;
     return {std::uint16_t(w), std::uint16_t(h),
             std::uint16_t(std::max(w, width)), std::uint16_t(std::max(h, height))};
+}
+
+[[nodiscard]] constexpr ViewerGeometry viewer_geometry(
+    std::uint32_t width, std::uint32_t height, std::uint16_t source_width,
+    std::uint16_t source_height, unsigned zoom) noexcept {
+    return viewer_geometry_percent(width, height, source_width, source_height,
+                                   std::clamp(zoom, 1u, 3u) * 100u);
 }
 
 enum class ViewerAction : std::uint8_t { none, previous, next, zoom };
@@ -67,6 +76,70 @@ struct ViewerGesture {
 private:
     static constexpr std::int64_t magnitude(std::int64_t value) noexcept {
         return value < 0 ? -value : value;
+    }
+};
+
+struct ViewerTransform {
+    unsigned zoom = 100;
+    int x = 0, y = 0;
+
+    [[nodiscard]] static constexpr int limit(int offset, int image, int viewport) {
+        return image <= viewport ? (viewport - image) / 2
+                                 : std::clamp(offset, viewport - image, 0);
+    }
+
+    [[nodiscard]] static constexpr int anchor(int offset, int old_size, int new_size,
+                                               int from, int to, int viewport) {
+        return limit(to - int(std::int64_t{from - offset} * new_size / old_size),
+                     new_size, viewport);
+    }
+};
+
+// Track the actual IDs instead of treating a second finger as a new tap.
+struct ViewerContacts {
+    struct Point {
+        int x = 0, y = 0;
+        std::uint8_t id = 0;
+    };
+    Point points[2]{};
+    unsigned count = 0;
+    bool combined = false;
+    double initial_distance = 0;
+    int initial_x = 0, initial_y = 0;
+    ViewerTransform start;
+
+    bool add(Point point, ViewerTransform current) {
+        if (find(point.id) || count == 2) return false;
+        points[count++] = point;
+        if (count == 2) {
+            combined = true;
+            initial_distance = std::max(8.0, distance());
+            initial_x = center_x();
+            initial_y = center_y();
+            start = current;
+        }
+        return true;
+    }
+
+    Point *find(std::uint8_t id) {
+        for (unsigned i = 0; i < count; ++i)
+            if (points[i].id == id) return &points[i];
+        return nullptr;
+    }
+
+    void remove(std::uint8_t id) {
+        if (auto *point = find(id)) *point = points[--count];
+        if (count == 0) combined = false;
+    }
+
+    [[nodiscard]] double distance() const {
+        return std::hypot(double(points[0].x) - points[1].x,
+                          double(points[0].y) - points[1].y);
+    }
+    [[nodiscard]] int center_x() const { return (points[0].x + points[1].x) / 2; }
+    [[nodiscard]] int center_y() const { return (points[0].y + points[1].y) / 2; }
+    [[nodiscard]] unsigned zoom() const {
+        return unsigned(std::clamp(start.zoom * distance() / initial_distance, 100.0, 300.0) + .5);
     }
 };
 } // namespace store

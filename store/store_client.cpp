@@ -1,6 +1,7 @@
 /* Guest-side transport for the device catalog API. */
 
 #include "store_client.h"
+#include <algorithm>
 
 #include "pxa_clock.h"
 #include "pxa_device.h"
@@ -11,7 +12,6 @@
 
 #define STORE_URL_CAPACITY 512
 #define STORE_RESPONSE_TIMEOUT_MS UINT32_C(15000)
-#define STORE_STREAM_TICK_MS UINT32_C(50)
 
 // An immutable, verified Host baseline, independent of the App's SDK version.
 // Products with a newer verified baseline can override this build definition.
@@ -242,7 +242,7 @@ int store_client_build_app_url(char *output, size_t capacity,
         !append_query_value(output, capacity, &offset, profile) ||
         !append_text(output, capacity, &offset, "&channel=") ||
         !append_query_value(output, capacity, &offset, PXA_STORE_CHANNEL) ||
-        !append_text(output, capacity, &offset, "&view=compact"))
+        !append_text(output, capacity, &offset, "&view=compact&icon_size=64"))
         return 0;
     if (device_id != NULL && device_id[0] != '\0') {
         if (!append_text(output, capacity, &offset, "&device_id=") ||
@@ -253,12 +253,13 @@ int store_client_build_app_url(char *output, size_t capacity,
 }
 
 int store_client_build_identity_url(char *output,size_t capacity,const char *profile,
-    const char *app_id,const char *root,const char *device_id) {
+    const char *app_id,const char *root,const char *device_id, bool check_only) {
     if(!root)return 0;
     for(size_t i=0;i<64;++i)if(!((root[i]>='0' && root[i]<='9') || (root[i]>='a' && root[i]<='f')))return 0;
     if(root[64] || !store_client_build_app_url(output,capacity,profile,app_id,device_id))return 0;
     size_t offset=0;while(output[offset])++offset;
-    return append_text(output,capacity,&offset,"&lineage_root_key_id=") && append_text(output,capacity,&offset,root);
+    return append_text(output,capacity,&offset,"&lineage_root_key_id=") && append_text(output,capacity,&offset,root) &&
+        (!check_only || append_text(output,capacity,&offset,"&check_only=true"));
 }
 
 int store_client_build_variant_url(char *output, size_t capacity, const char *profile,
@@ -309,10 +310,10 @@ int store_client_build_download_url(char *output, size_t capacity,
     return 1;
 }
 
-int store_client_fetch(store_client_t *client, uint64_t request_id,
-                       const char *url, size_t url_length,
-                       uint32_t max_response_bytes, uint8_t *packet,
-                       size_t packet_capacity) {
+int32_t store_client_fetch_status(store_client_t *client, uint64_t request_id,
+                                 const char *url, size_t url_length,
+                                 uint32_t max_response_bytes, uint8_t *packet,
+                                 size_t packet_capacity) {
     static const char accept_name[] = "accept";
     static const uint8_t accept_value[] = "application/json";
     static const pxa_net_header_t headers[] = {
@@ -333,9 +334,15 @@ int store_client_fetch(store_client_t *client, uint64_t request_id,
     request.timeout_ms = STORE_RESPONSE_TIMEOUT_MS;
     request.headers = headers;
     request.header_count = 1;
-    return pxa_net_submit(packet, packet_capacity,
-                              PXA_NET_HTTP_REQUEST, request_id,
-                              &request) == PXA_STATUS_OK;
+    return pxa_net_submit(packet, packet_capacity, PXA_NET_HTTP_REQUEST, request_id, &request);
+}
+
+int store_client_fetch(store_client_t *client, uint64_t request_id,
+                       const char *url, size_t url_length,
+                       uint32_t max_response_bytes, uint8_t *packet,
+                       size_t packet_capacity) {
+    return store_client_fetch_status(client, request_id, url, url_length,
+        max_response_bytes, packet, packet_capacity) == PXA_STATUS_OK;
 }
 
 int store_client_close_body(store_client_t *client) {
@@ -348,19 +355,16 @@ int store_client_close_body(store_client_t *client) {
 int store_client_consume_body(store_client_t *client, uint8_t *body,
                               size_t body_capacity) {
     uint8_t overflow;
-    for (;;) {
+    // Bound synchronous Host reads so a buffered response cannot monopolize an event.
+    for (unsigned read = 0; read < 8; ++read) {
         uint32_t remaining =
             (uint32_t)(body_capacity - client->response_size);
         uint8_t *output = remaining == 0 ? &overflow
                                          : body + client->response_size;
-        uint32_t capacity = remaining == 0 ? 1u : remaining;
+        uint32_t capacity = remaining == 0 ? 1u : std::min(remaining, 2048u);
         int32_t count = pxa_io(client->body_handle, PXA_NET_IO_READ,
                                   output, capacity);
-        if (count == PXA_STATUS_WOULD_BLOCK) {
-            client->stream_waiting = 1;
-
-            return STORE_BODY_WAITING;
-        }
+        if (count == PXA_STATUS_WOULD_BLOCK) break;
         if (count < 0 || (remaining == 0 && count != 0) ||
             (uint32_t)(count < 0 ? 0 : count) > remaining) {
             (void)store_client_close_body(client);
@@ -373,4 +377,6 @@ int store_client_consume_body(store_client_t *client, uint8_t *body,
         }
         client->response_size += (uint32_t)count;
     }
+    client->stream_waiting = 1;
+    return STORE_BODY_WAITING;
 }

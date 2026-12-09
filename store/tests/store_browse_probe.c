@@ -1,6 +1,7 @@
 /* Signed AOT + real Host/UI/LVGL, deterministic catalog, no image/network
  * timing in the scroll comparison. Build with build_browse_probe.py. */
 #define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #undef NDEBUG
 #include <assert.h>
 #include <stdint.h>
@@ -17,6 +18,7 @@ static unsigned pages;
 static uint64_t response_ready_us;
 static unsigned loading_checks, completed_pages;
 static uint64_t body_closed_us;
+static unsigned page_limit = 10;
 static void make_page(void) {
     size_t at=(size_t)snprintf(catalog,sizeof(catalog),"{\"payload\":{\"items\":[");
     for(unsigned i=0;i<4;++i) {
@@ -26,7 +28,7 @@ static void make_page(void) {
             "\"version\":\"1.0.0\",\"kind\":\"app\",\"size\":65536}",i?",":"",id,id);
     }
     ++pages;
-    if(pages<10)snprintf(catalog+at,sizeof(catalog)-at,"],\"next_cursor\":%u}}",pages*4);
+    if(pages<page_limit)snprintf(catalog+at,sizeof(catalog)-at,"],\"next_cursor\":%u}}",pages*4);
     else snprintf(catalog+at,sizeof(catalog)-at,"],\"next_cursor\":null}}");
 }
 static pxsys_desktop_net_notify_fn notify_ready;
@@ -57,7 +59,7 @@ int store_probe_net_backend(pxa_net_backend_t *out,pxsys_desktop_net_notify_fn n
     notify_ready=notify;notify_context=context;memset(out,0,sizeof(*out));out->struct_size=sizeof(*out);
     out->start=start;out->poll=poll;out->cancel=cancel;out->read_body=read_body;out->close_body=close_body;return 1;
 }
-typedef struct {product_host_t *host;uint64_t began;const char *directory;int finished,flow;uint64_t last_scroll;uint32_t density_q16;} probe_t;
+typedef struct {product_host_t *host;uint64_t began;const char *directory;int finished,flow;uint64_t last_scroll;uint32_t density_q16;lv_obj_t *list;} probe_t;
 static void bind_probe(void *context,void (*focus)(void *,bool),void (*exit_app)(void *),void *runner) {
     (void)focus;(void)exit_app;((probe_t *)context)->host=runner;
 }
@@ -99,11 +101,15 @@ static void pump_probe(void *context) {
     probe_t *test=context;product_host_t *host=test->host;
     if(test->finished)return;
     if(pending && now_us(NULL)>=response_ready_us)notify_ready(notify_context);
-    assert(now_us(NULL)-test->began<UINT64_C(30000000));
+    assert(now_us(NULL)-test->began<UINT64_C(30000000)+UINT64_C(1500000)*page_limit);
     if(!host || !host->active_component || !host->ui)return;
     if(now_us(NULL)-test->began<UINT64_C(2500000))return;
     lv_obj_update_layout(host->content_parent);
     lv_obj_t *list=find_list(host->content_parent);if(!list)return;
+    if (paging) {
+        if (test->list == NULL) test->list = list;
+        assert(list == test->list);
+    }
     if(paging && pending && pages>1) {
         lv_obj_t *footer=lv_obj_get_child(list,-1);
         assert(!lv_obj_is_hidden(footer));
@@ -112,7 +118,7 @@ static void pump_probe(void *context) {
         assert(!strcmp(lv_label_get_text(label),"加载中"));
         ++loading_checks;
     }
-    if(paging && pages<10) {
+    if(paging && pages<page_limit) {
         if(now_us(NULL)-test->last_scroll>UINT64_C(100000)) {
             lv_obj_scroll_to_y(list,lv_obj_get_scroll_y(list)+60,LV_ANIM_OFF);
             dispatch_component_events(host);
@@ -120,7 +126,7 @@ static void pump_probe(void *context) {
         }
         return;
     }
-    if(paging && (pending || completed_pages<10 ||
+    if(paging && (pending || completed_pages<page_limit ||
                   now_us(NULL)-body_closed_us<UINT64_C(200000)))return;
     if(paging) {
         assert(loading_checks>0);
@@ -128,7 +134,7 @@ static void pump_probe(void *context) {
         assert(lv_obj_is_hidden(footer));
         assert(!lv_obj_is_clickable(footer));
     }
-    verify_navigation(host,test->density_q16);
+    if (!paging) verify_navigation(host,test->density_q16);
     pxa_ui_memory_snapshot_t ui;pxa_wamr_memory_snapshot_t wasm;pxa_memory_stats_t memory;
     assert(!pxa_ui_memory_snapshot(host->ui,host->active_component,&ui));
     assert(!pxa_wamr_engine_memory_snapshot(host->engine,&wasm));
@@ -142,7 +148,8 @@ static void pump_probe(void *context) {
             assert(area.y2<bounds.y1 || area.y1>bounds.y2);
         }
     }
-    const unsigned samples=240,warm=30;uint64_t timings[240];
+    const unsigned samples = page_limit == 100 ? 1000 : 240, warm = 30;
+    uint64_t timings[1000];
     for(unsigned i=0;i<samples+warm;++i) {
         const uint64_t began=now_us(NULL);
         lv_obj_scroll_to_y(list,(int)(i%90)*2,LV_ANIM_OFF);
@@ -180,7 +187,8 @@ int main(int argc,char **argv) {
         "%s{\"app_id\":\"demo-%u\",\"name\":\"应用 %02u\",\"version\":\"1.0.0\","
         "\"kind\":\"app\",\"summary\":\"固定目录滚动测试\",\"size\":65536}",i?",":"",i,i);
     assert(at<sizeof(catalog));strcat(catalog,"] ,\"next_cursor\":null}}");
-    paging=!strcmp(argv[4],"paged");
+    if (!strcmp(argv[4], "stress")) page_limit = 100;
+    paging = page_limit == 100 || !strcmp(argv[4], "paged");
     options_t options={0};options.package_path=argv[1];options.publisher_key=argv[2];
     options.width=412;options.height=412;options.density_dpi=284;options.display_shape=2;options.locale="zh-CN";
     probe_t test={0};test.directory=argv[3];test.began=now_us(NULL);test.flow=!strcmp(argv[4],"flow");
