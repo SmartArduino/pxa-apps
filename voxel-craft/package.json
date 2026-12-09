@@ -15,7 +15,7 @@
   "id": "pxa-voxel-craft",
   "publisher_lineage": "publisher-lineage.pxkl",
   "version": "0.23.1",
-  "release_sequence": 52,
+  "release_sequence": 53,
   "name": "Voxel Craft",
   "description": "第一人称体素沙盒。探索、挖掘、建造与合成，也可挑战有昼夜、生命与饱食度的生存模式。支持多指触摸、手柄、多个存档与原生分辨率的画质和视距设置。",
   "build": {

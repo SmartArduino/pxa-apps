@@ -2,7 +2,7 @@
   "format": "pxa-package-source-0.2",
   "id": "pxa-music",
   "version": "0.4.11",
-  "release_sequence": 21,
+  "release_sequence": 22,
   "min_sdk": [
     2,
     1
