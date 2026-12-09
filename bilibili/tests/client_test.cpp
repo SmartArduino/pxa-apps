@@ -3,9 +3,27 @@
 #include "../client.hpp"
 #include <cassert>
 #include <fstream>
-extern "C" int32_t pxa_call(uint32_t,uint64_t,const uint8_t*,uint32_t){return 0;}
+static uint64_t image_http_token,decode_token;
+static unsigned file_opens;
+static constexpr uint64_t image_stream=uint64_t(1)<<32;
+extern "C" int32_t pxa_call(uint32_t route,uint64_t token,const uint8_t* data,uint32_t size){
+    if(route==(PXA_NET_SERVICE|(PXA_HTTP_OPEN<<16)))image_http_token=token;
+    if(route==(PXA_FS_SERVICE|(PXA_FS_OPEN<<16)))++file_opens;
+    if(route==(PXA_ASSETS_SERVICE|(PXA_ASSETS_DECODE_IMAGE<<16))){
+        assert(size==24&&pxa_load_u16(data+8)==PXA_IMAGE_SOURCE_STREAM);
+        assert(pxa_load_u16(data+12)==64&&pxa_load_u16(data+14)==64&&pxa_load_u32(data+16)==4096);
+        decode_token=token;
+    }
+    return 0;
+}
 static std::string_view response_body;
 extern "C" int32_t pxa_io(uint64_t handle,uint32_t op,uint8_t* out,uint32_t size){
+    if(handle==image_stream&&op==PXA_HTTP_IO_RESPONSE){
+        assert(size>=16);
+        pxa_store_u16(out,200);pxa_store_u16(out+2,1);
+        pxa_store_u32(out+4,0);pxa_store_u64(out+8,1024);
+        return 16;
+    }
     if (handle!=42 || op!=1) return PXA_STATUS_WOULD_BLOCK;
     size=std::min<size_t>(size,response_body.size());
     if (size) std::memcpy(out,response_body.data(),size);
@@ -24,12 +42,166 @@ struct ClientTests {
         c.complete();
     }
     static void draw(Client& c){for(auto [w,h]:{std::pair{320,520},std::pair{569,280},std::pair{320,280}}){media::Canvas canvas;canvas.viewport.width=w;canvas.viewport.height=h;canvas.viewport.content={0,0,w,h};canvas.begin(w,h,0xffffff);c.render(canvas,false,"");assert(!canvas.frame.failed&&canvas.frame.records>0&&canvas.count<=64);}}
+    static void network(){
+        Client c;
+        const uint64_t permission=uint64_t(1)<<32;
+        c.pump(100,permission,true);
+        assert(c.job==Client::Job::popular&&c.api.active);
+        c.api.fail();
+        c.pump(101,permission,true);
+        assert(c.busy()&&c.retry_at==551&&!c.api.active);
+        c.pump(551,permission,true);
+        assert(c.api.active&&c.retried);
+        c.api.status=429;c.api.fail();
+        c.pump(600,permission,true);
+        assert(!c.busy()&&std::strstr(c.error,"请求过于频繁"));
+        c.click(121);
+        assert(c.job==Client::Job::nav&&c.api.active);
+    }
+    static void cached_home_and_scroll(){
+        Client c;
+        c.permission=uint64_t(1)<<32;
+        reply(c,Client::Job::popular,R"({"code":0,"data":{"list":[{"bvid":"BV1J4411v7g6","title":"Cached first","duration":45,"pic":"//i0.hdslb.com/cover.jpg"},{"bvid":"BV1oEy5zaE8y","title":"Cached second","duration":50}]}})");
+        assert(c.popular.size()==2&&!c.pending_popular.empty());
+        std::array<uint8_t,PXA_STORAGE_MAX_VALUE+8> packet{};
+        size_t bytes=0;
+        assert(pxa_wire_record_encode(packet.data()+4,packet.size()-4,2,
+                                      c.pending_popular.data(),c.pending_popular.size(),&bytes));
+        Client restarted;
+        restarted.start();
+        restarted.pump(1,0,true);
+        assert(restarted.account_get&&restarted.history_get&&restarted.saved_get&&
+               restarted.popular_get&&!restarted.search_get);
+        pxa_event_t cached{};
+        cached.service=PXA_STORAGE_SERVICE;cached.opcode=PXA_STORAGE_GET;cached.token=restarted.popular_get;
+        cached.payload=packet.data();cached.payload_size=bytes+4;
+        assert(restarted.event(cached)&&restarted.popular.size()==2&&
+               !std::strcmp(restarted.popular.front().title,"Cached first"));
+
+        media::Canvas canvas;
+        canvas.viewport.content={0,0,320,240};
+        canvas.begin(320,240,0xffffff);
+        restarted.render(canvas,false,"");
+        pxa_ui_pointer_data_t pointer{};
+        pointer.x=65;pointer.y=154;pointer.phase=PXA_POINTER_DOWN;
+        restarted.pointer(canvas,pointer);
+        assert(restarted.scroll_busy());
+        pointer.pointer_id=1;pointer.phase=PXA_POINTER_UP;pointer.y=110;
+        restarted.pointer(canvas,pointer);
+        assert(restarted.scroll_busy()&&restarted.scroll==0);
+        pointer.pointer_id=0;
+        pointer.y=110;pointer.phase=PXA_POINTER_UP;
+        restarted.pointer(canvas,pointer);
+        assert(restarted.page==Page::home&&restarted.scroll>0&&restarted.scroll_changed);
+        assert(restarted.incremental_frame_due());
+        canvas.begin(320,240,0xffffff);
+        restarted.render(canvas,false,"");
+        restarted.scroll_changed=false;
+        restarted.pump(64,0,true);
+        assert(restarted.scroll_busy()&&restarted.update_cover_targets);
+        restarted.pump(65,0,true);
+        assert(!restarted.scroll_busy()&&!restarted.update_cover_targets&&!restarted.refresh_picture_targets);
+        const auto region=restarted.scroll_region(canvas);
+        assert(region.x==12&&region.y==88&&region.width==296&&region.height==87);
+        const pxa_canvas_dirty_rect_t* damage=nullptr;
+        assert(!restarted.picture_regions(damage)&&!restarted.incremental_frame_due());
+        file_opens=0;
+        restarted.pump(66,0,true);
+        assert(file_opens==1);
+    }
+    static void avatar_repaints_only_its_region(){
+        Client c;
+        c.initial_fetch=true;c.permission=image_stream;
+        const std::string body=R"({"code":0,"data":{"list":[{"bvid":"BV1J4411v7g6","title":"测试","owner":{"mid":42,"name":"UP 主","face":"//i0.hdslb.com/avatar.png"}}]}})";
+        reply(c,Client::Job::popular,body);
+        assert(!std::strcmp(c.popular[0].avatar,"https://i0.hdslb.com/avatar.png"));
+        media::Canvas canvas;
+        canvas.viewport.width=330;canvas.viewport.height=540;canvas.viewport.content={4,8,320,520};
+        canvas.begin(320,520,0xffffff);c.render(canvas,false,"");
+        const std::string_view commands(reinterpret_cast<const char*>(canvas.frame.data),canvas.frame.length);
+        assert(commands.find("UP 主")!=std::string_view::npos);
+        assert(commands.find("billy")==std::string_view::npos&&canvas.find(20,28)==100);
+        image_http_token=0;
+        c.pump(99,image_stream,true);
+        assert(!image_http_token);
+
+        c.page=Page::search;c.results=c.popular;
+        std::strcpy(c.query,"测试");
+        canvas.begin(320,520,0xffffff);c.render(canvas,false,"");
+        file_opens=0;
+        c.pump(100,image_stream,true);
+        assert(image_http_token>0xb1200000&&!file_opens);
+        uint8_t opened[12]{};
+        pxa_store_u64(opened+4,image_stream);
+        pxa_event_t event{};
+        event.service=PXA_NET_SERVICE;event.opcode=PXA_HTTP_OPEN;event.token=image_http_token;
+        event.payload=opened;event.payload_size=sizeof(opened);
+        assert(c.event(event));
+        c.pump(101,image_stream,true);
+        assert(decode_token>image_http_token&&!file_opens);
+        uint8_t decoded[40]{};
+        pxa_store_u64(decoded+4,image_stream+1);decoded[12]=PXA_ASSET_IMAGE;
+        pxa_store_u16(decoded+16,64);pxa_store_u16(decoded+18,64);
+        pxa_store_u16(decoded+32,64);pxa_store_u16(decoded+34,64);pxa_store_u32(decoded+36,1024);
+        event.service=PXA_ASSETS_SERVICE;event.opcode=PXA_ASSETS_DECODE_IMAGE;event.token=decode_token;
+        event.payload=decoded;event.payload_size=sizeof(decoded);
+        assert(c.event(event));
+        c.pump(102,image_stream,true);
+        assert(c.incremental_frame_due()&&!c.scroll_changed);
+        canvas.begin(320,520,0xffffff);c.render(canvas,false,"");
+        const pxa_canvas_dirty_rect_t* damage=nullptr;
+        assert(c.picture_regions(damage)==1&&!c.incremental_frame_due());
+        assert(damage[0].x==21&&damage[0].y==239&&damage[0].width==16&&damage[0].height==16);
+        assert(!canvas.frame.failed);
+
+        c.results.resize(12,c.popular.front());
+        c.ready_picture=image_stream+1;
+        canvas.viewport.height=670;canvas.viewport.content.h=650;
+        canvas.begin(320,650,0xffffff);c.render(canvas,false,"");
+        assert(c.picture_regions(damage)==1&&damage[0].x==21&&damage[0].width==169&&damage[0].height>16);
+
+        c.selected=c.popular.front();
+        const std::string view=R"({"data":{"bvid":"BV1J4411v7g6","title":"详情","owner":{"mid":42,"name":"UP 主"}}})";
+        assert(c.apply_view_data({reinterpret_cast<const uint8_t*>(view.data()),view.size()}));
+        assert(!std::strcmp(c.selected.avatar,"https://i0.hdslb.com/avatar.png"));
+    }
+    static void check_resume_footer(Client& c,bool visible){
+        for(int width:{192,320,569}){
+            media::Canvas canvas;
+            canvas.viewport.width=width;canvas.viewport.content={0,0,width,320};canvas.begin(width,320,0);
+            c.render(canvas,false,"");
+            const std::string_view commands(reinterpret_cast<const char*>(canvas.frame.data),canvas.frame.length);
+            assert((commands.find("从头播放")!=std::string_view::npos)==visible);
+            assert((commands.find("00:33")!=std::string_view::npos)==visible);
+            assert(canvas.find(30,290)==110&&canvas.find(width-30,290)==(visible?111:110));
+        }
+    }
+    static void comment_layout(){
+        Client c;c.page=Page::section;c.section=Section::comments;
+        Entry entry;std::memset(entry.body,'a',250);
+        c.section_data.entries.assign(24,entry);
+        auto render=[&](int width){
+            media::Canvas canvas;canvas.viewport.width=width;canvas.viewport.content={0,0,width,320};
+            canvas.begin(width,320,0);c.render(canvas,false,"");assert(!canvas.frame.failed);
+            assert(c.max_scroll==24*(62+c.text_height(entry.body,width-48,12))-(320-12-92));
+        };
+        render(320);c.scroll=c.max_scroll;render(320);render(480);
+        c.section_data.clear();
+        std::strcpy(entry.body,"short");
+        c.section_data.entries.assign(24,entry);render(480);
+        assert(c.scroll==c.max_scroll);
+    }
     static void run(){Client c;c.permission=uint64_t(1)<<32;c.account_loaded=c.history_loaded=c.saved_loaded=c.searches_loaded=true;
         std::string view=R"({"code":0,"data":{"bvid":"BV1J4411v7g6","title":"多 P 视频","cid":1,"aid":10,"owner":{"mid":20,"name":"UP"},"duration":90,"pages":[{"cid":1,"part":"第一 P","duration":90},{"cid":2,"part":"第二 P","duration":120}]}})";
         Video v;std::snprintf(v.bvid,sizeof(v.bvid),"BV1J4411v7g6");std::snprintf(v.title,sizeof(v.title),"加载中");c.open(v);c.click(140);assert(c.page==Page::detail); // A pending view must not expose stale parts.
         reply(c,Client::Job::view,view);assert(c.parts.size()==2);draw(c);c.click(140);assert(c.page==Page::section&&c.section_data.videos.size()==2);draw(c);
-        c.click(401);reply(c,Client::Job::view,view);assert(c.selected.cid==2&&c.selected.duration==120);c.record(33000000);c.click(110);assert(c.resume_us==33000000);c.play_request=false;
-        c.selected.cid=1;c.click(110);assert(c.resume_us==0);c.play_request=false;c.back();assert(c.page==Page::section);c.back();assert(c.page==Page::detail);c.back();assert(c.page==Page::home);
+        c.click(401);assert(!c.api.active&&c.selected.cid==2&&c.selected.duration==120);
+        c.open(c.selected,true);assert(c.api.active);reply(c,Client::Job::view,view);
+        c.record(33000000);check_resume_footer(c,true);
+        c.click(111);assert(c.play_request&&!c.resume_us&&c.resume_seconds()==33);
+        c.click(110);assert(c.resume_us==33000000);c.play_request=false;
+        c.selected.duration=37;check_resume_footer(c,false);c.selected.duration=120;
+        c.selected.cid=1;check_resume_footer(c,false);c.click(110);assert(c.resume_us==0);c.play_request=false;c.back();assert(c.page==Page::section);c.back();assert(c.page==Page::detail);c.back();assert(c.page==Page::home);
         c.click(122);assert(*c.error&&!c.api.active);draw(c);c.click(102);c.click(132);assert(c.page==Page::section&&*c.error);draw(c);c.back();assert(c.page==Page::library);
         assert(c.account.accept_url("https://passport.biligame.com/crossDomain?SESSDATA=fake&bili_jct=fake&DedeUserID=1"));std::snprintf(c.account.name,sizeof(c.account.name),"账号昵称测试");draw(c);
         c.click(133);reply(c,Client::Job::section,R"({"code":0,"data":{"list":[{"id":123,"title":"收藏夹","media_count":7}],"has_more":false}})");assert(c.section==Section::folders&&c.section_data.entries.size()==1);draw(c);
@@ -44,4 +216,4 @@ struct ClientTests {
     }
 };
 }
-int main(){bili::ClientTests::run();std::puts("Client navigation, selected-part resume, login gating, account logout, folder and cursor isolation, QR and three UI frame sizes passed");}
+int main(){bili::ClientTests::comment_layout();bili::ClientTests::network();bili::ClientTests::cached_home_and_scroll();bili::ClientTests::avatar_repaints_only_its_region();bili::ClientTests::run();std::puts("Client startup, retry, cached home and details, touch scrolling, avatar decoding and damage, login, folders, QR and UI frames passed");}

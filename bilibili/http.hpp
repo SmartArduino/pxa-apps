@@ -100,6 +100,9 @@ struct Http {
         return true;
     }
     static constexpr unsigned max_range_retries=4;
+    bool has_range_prefix() const {
+        return ranged && range_total && used && used<limit && have_headers && status==206;
+    }
     bool can_resume_range() const {
         return !active && ranged && used<limit && capacity>=limit &&
             (!status || status>=500 || (status==206 && have_headers));
@@ -139,7 +142,7 @@ struct Http {
         if (idle_ms && active && (used>previous || (!had_headers && have_headers)))
             deadline=now+idle_ms;
     }
-    void pump(uint64_t now) {
+    void pump(uint64_t now,unsigned read_steps=8) {
         if (!active) return;
         if (now>deadline) { fail(); return; } if (!handle) return;
         if (!have_headers) {
@@ -181,7 +184,7 @@ struct Http {
                 if(response_cookies.size()+value.size()+2>1024){fail();return;}response_cookies+=value;response_cookies+=';';}}
             have_headers=true;
         }
-        for (unsigned work=0;work<8;++work) {
+        for (unsigned work=0;work<read_steps;++work) {
             if (ranged && used==limit) { finish(); return; }
             const size_t room=limit-used;
             const size_t count=std::min({size_t(16384),room,capacity-used});
