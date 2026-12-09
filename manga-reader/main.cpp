@@ -1,4 +1,5 @@
 #include "sources.hpp"
+#include "../common/cpp/round_display.hpp"
 #include "jpeg_compat.hpp"
 #include "jpeg_rgb.hpp"
 #include "progressive_jpeg.hpp"
@@ -14,6 +15,7 @@
 #include <pxa/events.hpp>
 #include <pxa/http.hpp>
 #include <pxa/fs.hpp>
+#include <pxa/image_frames.hpp>
 #include "image_source.hpp"
 #include <pxa/profile_clock.hpp>
 #include <pxa/ui_widgets.hpp>
@@ -117,16 +119,48 @@ struct Reader {
     Task<void> write_file(std::string path,std::span<const std::byte> bytes){co_return co_await disk.write(*ctx,path,bytes);}
     void stop(){ctx->foreground_tasks().cancel();chapter_requested=chapter_loading=chapter_failed=false;clear_wire();pending_cache_key.clear();pending_cache_file.clear();image_finishing=false;prefetch_running=false;prefetch_page=-1;busy=false;failure.clear();changed();}
     void begin(Task<void> task){stop();busy=true;message("正在加载…");start(std::move(task));}
-    unsigned image_width()const{return std::clamp(unsigned(metrics.width),320u,1024u);}
+    // Keep detail for the 2x reader zoom. The pixel and height budgets still bound long strips.
+    unsigned image_width()const{return std::clamp(2u*unsigned(metrics.width),320u,1024u);}
     unsigned image_pixels()const{return metrics.width>360?1048576u:262144u;}
     float density()const{return std::max(.25f,float(metrics.density_q16)/65536.f);}
     float ui_factor()const{return metrics.height>=480?std::max(1.f,std::min({density()/.78125f,metrics.width/320.f,metrics.height/240.f})):1.f;}
+    bool round_lists() const {
+        const auto& safe = metrics.safe;
+        return screen <= contents && metrics.shape == 2 &&
+            round_display::standard_circle(metrics.width, metrics.height, safe.left, safe.top, safe.right, safe.bottom);
+    }
+    // Use one safe chord for a whole row, including its tap targets.
+    CanvasRegion circle_band(int top, int height) const {
+        const int diameter = metrics.width;
+        const int depth = std::max(0, std::min(top, diameter - top - height));
+        const int inset = int(round_display::side_inset(diameter, depth)) + 6;
+        auto left = inset, right = inset;
+        if (metrics.system_bars_known) {
+            left = std::max(left, int(metrics.system_bars.left));
+            right = std::max(right, int(metrics.system_bars.right));
+        }
+        if (metrics.system_gestures_known) {
+            left = std::max(left, int(metrics.system_gestures.left));
+            right = std::max(right, int(metrics.system_gestures.right));
+        }
+        return {left, top, std::max(1, diameter - left - right), height};
+    }
     CanvasRegion physical_area()const {int l=metrics.safe.left,r=metrics.safe.right,t=metrics.safe.top,b=metrics.safe.bottom;
+        if (round_lists()) t=b=metrics.height/10;
         if(metrics.system_bars_known){l=std::max(l,int(metrics.system_bars.left));r=std::max(r,int(metrics.system_bars.right));t=std::max(t,int(metrics.system_bars.top));b=std::max(b,int(metrics.system_bars.bottom));}
         if(metrics.system_gestures_known){l=std::max(l,int(metrics.system_gestures.left));r=std::max(r,int(metrics.system_gestures.right));t=std::max(t,int(metrics.system_gestures.top));b=std::max(b,int(metrics.system_gestures.bottom));}
+        if (round_lists()) return circle_band(t, std::max(1,int(metrics.height)-t-b));
         if(metrics.shape==2){l=std::max(l,int(metrics.width*.15));r=std::max(r,int(metrics.width*.15));t=std::max(t,int(metrics.height*.15));b=std::max(b,int(metrics.height*.15));}
         return {l+4,t+4,std::max(1,int(metrics.width)-l-r-8),std::max(1,int(metrics.height)-t-b-8)};}
     CanvasRegion area()const {auto r=physical_area();float f=ui_factor();return {int(r.x/f),int(r.y/f),int(r.width/f),int(r.height/f)};}
+    CanvasRegion row_band(int y, int height) const {
+        if (!round_lists()) { auto a=area(); return {a.x,y,a.width,height}; }
+        const auto f=ui_factor();
+        const int top=int(std::floor(y*f));
+        auto r=circle_band(top, int(std::ceil((y+height)*f))-top);
+        const int left=int(std::ceil(r.x/f));
+        return {left,y,std::max(1,int((r.x+r.width)/f)-left),height};
+    }
     CanvasRegion viewport()const {return {0,0,int(metrics.width),int(metrics.height)};}
     CanvasRegion logical(CanvasRegion r)const {float d=density();int left=int(std::floor(r.x/d)),top=int(std::floor(r.y/d));return {left,top,std::max(1,int(std::ceil((r.x+r.width)/d))-left),std::max(1,int(std::ceil((r.y+r.height)/d))-top)};}
     unsigned list_y()const{return screen==shelf_screen?76:screen==contents?100:104;}
@@ -189,6 +223,7 @@ struct Reader {
         for(int n=0;n<4;++n){auto ex=co_await ctx->http().open(HttpRequest{.url=url,.headers=headers,.wanted_headers=wanted,.options={.buffer_bytes=limit>524288?16384u:4096u,.header_bytes=1024,.max_body_bytes=limit,.timeout_ms=limit>524288?60000u:25000u}},permission);
             if(!ex)co_return std::unexpected(ex.error());auto r=co_await std::move(*ex).response();if(!r)co_return std::unexpected(r.error());
             if(r->status_code>=300&&r->status_code<400){auto loc=r->headers.first("location");if(!loc)co_return std::unexpected(Error::protocol_error);auto next=manga::resolve(url,*loc);if(!manga::web(next)||(url.starts_with("https:")&&!next.starts_with("https:")))co_return std::unexpected(Error::denied);url=std::move(next);continue;}
+            if(r->status_code==404||r->status_code==410)co_return std::unexpected(Error::not_found);
             if(r->status_code!=200)co_return std::unexpected(r->status_code==429?Error::busy:r->status_code==403?Error::denied:Error::unavailable);co_return std::move(*r);
         }co_return std::unexpected(Error::protocol_error);}
     static bool transient(Error e){return e==Error::io_error||e==Error::timed_out||e==Error::unavailable;}
@@ -284,28 +319,41 @@ struct Reader {
         auto text=co_await json(url,kind==mangadex,kind==copy?196608:(kind==katana||kind==pill||kind==town||manga::chinese_source(kind)||manga::extra_source(kind))?262144:98304);if(!text)co_return std::unexpected(text.error());
         if(kind==mh1234){auto redirect=manga::extra_reader_redirect(*text);if(redirect){text=co_await json(*redirect,false,262144);if(!text)co_return std::unexpected(text.error());}}
         bool ok=kind==copy?manga::copy_pages(*text,pages):kind==katana?manga::katana_pages(*text,pages):kind==pill?manga::pill_pages(*text,pages):kind==town?manga::town_pages(*text,book.chapter,pages):manga::chinese_source(kind)?manga::chinese_pages(*text,kind,pages):manga::extra_source(kind)?manga::extra_pages(*text,kind,pages):manga::pages(manga::Json(*text),pages,true,url);
+        originals.clear();
+        if(kind==mangadex){
+            if(manga::pages(manga::Json(*text),originals,true,url,true)){
+                if(!ok){pages=std::move(originals);originals.clear();ok=true;}
+                else if(originals.size()!=pages.size())originals.clear();
+            }
+        }
         if(!ok)co_return std::unexpected(Error::protocol_error);
-        originals.clear();if(kind==town){originals.resize(pages.size());auto first=manga::town_image(*text);if(!first)co_return std::unexpected(Error::protocol_error);originals[0]=std::move(*first);}if(kind==mangadex)manga::pages(manga::Json(*text),originals,true,url,true);
-        auto stored=co_await store_chapter();(void)stored;page=std::min<unsigned>(book.page,pages.size()-1);co_return co_await load_image(foreground);
+        if(kind==town){originals.resize(pages.size());auto first=manga::town_image(*text);if(!first)co_return std::unexpected(Error::protocol_error);originals[0]=std::move(*first);}
+        page=std::min<unsigned>(book.page,pages.size()-1);co_return co_await load_image(foreground,true);
     }
-    Task<void> load_image(bool foreground=true){auto started=now_us;
-        if(cache_prepare){cache_prepare=false;auto r=co_await reserve_cache_space();(void)r;}
+    Task<void> load_image(bool foreground=true,bool save_chapter=false){auto started=now_us;
         Result<Asset> a=std::unexpected(Error::not_found);auto resident=take_buffered(page);
-        if(resident){a=std::move(*resident);(void)ctx->log().write(LogLevel::info,"MANGA buffer=hit");}else a=co_await fetch_page(page,foreground);
+        bool direct=resident.has_value();
+        if(resident){a=std::move(*resident);(void)ctx->log().write(LogLevel::info,"MANGA buffer=hit");}else a=co_await fetch_page(page,foreground,&direct);
         if(!a)co_return std::unexpected(a.error());sync_clock();if(image&&rendered_page!=page&&!chapter_loading)remember(rendered_page,std::move(*image));image.emplace(std::move(*a));if(chapter_loading){chapter_committed=true;chapter_loading=false;chapter_last=false;}touches.reset();dragging=false;rendered_page=page;failure.clear();prefetch_retry=0;if(bars)bar_deadline=now_us+6000000;progress();fit();if(enter_from_bottom){pan_y=std::max(0.f,image->descriptor().height*scale-metrics.height);enter_from_bottom=false;}
-        (void)ctx->log().write(LogLevel::info,"MANGA page_ready_us="+std::to_string(now_us-started));image_finishing=true;busy=false;changed();
+        (void)ctx->log().write(LogLevel::info,"MANGA page_ready_us="+std::to_string(now_us-started));busy=false;changed();
+        // A resident or directly decoded cache hit has no scratch file to finish.
+        if(direct&&!save_chapter&&pending_cache_file.empty())co_return Result<void>{};
+        image_finishing=true;
         // Display first; keep the next producer away from this scratch file
         // until its optional persistent cache entry has been committed.
-        auto y=co_await ctx->clock().yield();if(!y)co_return std::unexpected(y.error());auto stored=co_await finish_image_cache();(void)stored;
+        auto y=co_await ctx->clock().yield();if(!y)co_return std::unexpected(y.error());
+        if(save_chapter&&cache_prepare){auto reserved=co_await reserve_cache_space();(void)reserved;cache_prepare=false;}
+        if(save_chapter){auto saved=co_await store_chapter();(void)saved;}
+        auto stored=co_await finish_image_cache();(void)stored;
         auto r=co_await remove_file("manga-source.tmp");(void)r;r=co_await remove_file("manga-image.tmp");(void)r;image_finishing=false;co_return Result<void>{};}
-    Task<Asset> convert_download(bool foreground=true){auto started=now_us;std::uint64_t work_us=0;unsigned max_slice_us=0;
+    Task<Asset> convert_download(bool foreground=true,std::string cached_source={}){auto started=now_us;std::uint64_t work_us=0;unsigned max_slice_us=0;
         auto batch=[&](auto done,auto step){auto tick=profile_short_tick();bool ok=true;for(unsigned n=0;n<64&&!done();++n){if(!step()){ok=false;break;}if(profile_short_us(tick,profile_short_tick())>=(foreground?6000u:interacting()?1000u:4000u))break;}auto us=profile_short_us(tick,profile_short_tick());work_us+=us;max_slice_us=std::max(max_slice_us,us);return ok;};
         if(foreground){
             clear_buffers();release_page();message("正在处理图片…");
             // Let the compositor retire its old image snapshot before the
             // Guest grows a contiguous RGB decode buffer on fragmented PSRAM.
             auto tick=profile_short_tick();for(unsigned pass=0;pass<256;++pass){auto y=co_await ctx->clock().yield();if(!y)co_return std::unexpected(y.error());if(profile_short_us(tick,profile_short_tick())>=20000)break;}
-        }manga::ImageSource source;if(!source_bytes.empty())source.memory=source_bytes;else{auto opened=co_await open_file("manga-source.tmp");if(!opened)co_return std::unexpected(opened.error());source.file.emplace(std::move(*opened));}auto file=&source;
+        }manga::ImageSource source;if(cached_source.empty()&&!source_bytes.empty())source.memory=source_bytes;else{auto opened=co_await open_file(cached_source.empty()?"manga-source.tmp":cached_source);if(!opened)co_return std::unexpected(opened.error());source.file.emplace(std::move(*opened));}auto file=&source;
         auto converter=std::make_unique<manga::JpegCompat>();converter->max_width=image_width();converter->max_pixels=compatibility_pixels;
         auto read=[](void* p,std::span<std::byte> out)->std::size_t{auto n=static_cast<manga::ImageSource*>(p)->read(out);return n?*n:0;};
         std::unique_ptr<manga::ProgressiveJpeg> progressive;std::unique_ptr<manga::WebpCompat> webp;bool jpeg_output=true;
@@ -344,7 +392,7 @@ struct Reader {
         if(png.empty())co_return std::unexpected(Error::limit_exceeded);converted_encoded_bytes=png.size();
         sync_clock();(void)ctx->log().write(LogLevel::info,"MANGA converted_rgb="+std::to_string(converter->width)+"x"+std::to_string(converter->height)+" encoded_bytes="+std::to_string(png.size())+" jpeg="+std::to_string(jpeg_output)+" channel_bits="+std::to_string(converter->png_precision)+" work_us="+std::to_string(work_us)+" decode_us="+std::to_string(decode_us)+" encode_us="+std::to_string(work_us-decode_us)+" max_slice_us="+std::to_string(max_slice_us)+" elapsed_us="+std::to_string(now_us-started));
         converter.reset();progressive.reset();webp.reset();std::vector<std::byte>{}.swap(source_bytes);auto closed=file->close();if(!closed)co_return std::unexpected(closed.error());
-        auto removed=co_await remove_file("manga-source.tmp");if(!removed&&removed.error()!=Error::not_found)co_return std::unexpected(removed.error());
+        if(cached_source.empty()){auto removed=co_await remove_file("manga-source.tmp");if(!removed&&removed.error()!=Error::not_found)co_return std::unexpected(removed.error());}
         auto written=co_await write_file("manga-image.tmp",std::as_bytes(std::span{png}));if(!written)co_return std::unexpected(written.error());
         std::vector<std::uint8_t>{}.swap(png);
         co_return co_await decode_file("manga-image.tmp",foreground,ImageFormats::png|ImageFormats::jpeg);
@@ -355,7 +403,7 @@ struct Reader {
         if(save_pending){save_pending=false;auto text=manga::save(shelf,language,custom);if(text.size()>32768)co_return std::unexpected(Error::limit_exceeded);
             auto saved=co_await write_file("manga-state.json",std::as_bytes(std::span{text.data(),text.size()}));if(!saved)co_return std::unexpected(saved.error());
         }save_busy=false;(void)ctx->log().write(LogLevel::info,"MANGA progress_saved="+std::to_string(book.page));if(screen==shelf_screen)message(shelf_status());else if(screen==settings_screen&&book_settings()&&!save_pending)message("设置已保存");co_return Result<void>{};}
-    Task<void> load_saved(){auto loaded_cache=co_await load_cache();(void)loaded_cache;(void)ctx->log().write(LogLevel::info,"MANGA startup=directory");loaded_cache=co_await load_directory_cache();(void)loaded_cache;(void)ctx->log().write(LogLevel::info,"MANGA startup=shelf");auto f=co_await open_file("manga-state.json");
+    Task<void> load_saved(){auto loaded_cache=co_await load_cache();(void)loaded_cache;(void)ctx->log().write(LogLevel::info,"MANGA startup=shelf");auto f=co_await open_file("manga-state.json");
         if(f){std::string text;for(;;){auto n=f->read(buffer);if(!n||text.size()+*n>32768){storage_ok=false;break;}if(!*n)break;text.append(reinterpret_cast<const char*>(buffer.data()),*n);}auto c=f->close();
             if(!c||!storage_ok||!manga::restore(text,shelf,language,custom,cache.mode)){storage_ok=false;message("书架记录损坏，已保留原文件");}else if(manga::Json(text).get("version").number()<4)save_pending=true;}
         else if(f.error()!=Error::not_found){storage_ok=false;message("无法读取书架，进度暂不保存");}
@@ -364,7 +412,7 @@ struct Reader {
     void action(Act act,int arg=0){if(!ready)return;sync_clock();if(screen==reading)bar_deadline=now_us+6000000;
         if(act==retry_buffer){prefetch_retry=0;if(arg<0&&page)requested_page=page-1;else if(strip_notice==StripNotice::failed&&strip_end()+1<pages.size())requested_page=strip_end()+1;changed();return;}
         if(act==cancel){enter_from_bottom=false;stop();if(image){page=rendered_page;message(page_label());}else{bars=true;message("已取消，可重试");failure="已取消";}return;}
-        if(act==show_settings){settings_prior=screen;stop();screen=settings_screen;message(cache.limit?"自动管理最近阅读过的页面":"空间不足或不可用，暂不新增缓存");changed();return;}
+        if(act==show_settings){settings_prior=screen;stop();screen=settings_screen;message((cache.limit||cache_prepare)?"自动管理最近阅读过的页面":"空间不足或不可用，暂不新增缓存");changed();return;}
         if(act==toggle_cache){cache.enabled=!cache.enabled;cache_prepare=cache.enabled&&!cache.limit;begin(save_cache_settings());return;}
         if(act==reading_mode){if(!book_settings())return;book.reading_mode=(book.reading_mode+1)%3;zoom_mode=1;custom_zoom=1;fit();remember_view();message("正在保存…");return;}
         if(act==clear_cache){begin(clear_cache_files());return;}
@@ -391,7 +439,11 @@ struct Reader {
         if(act==language_change){if(busy)return;if(screen==contents&&book.source=="copymanga"){if(groups.size()>1){group_index=(group_index+1)%groups.size();offset=total=0;begin(load_chapters());}return;}if((screen==discover&&!custom.empty())||(screen==contents&&!book.source.empty()))return;language=(language+1)%3;offset=0;save();if(screen==contents)begin(load_chapters());else begin(load_catalog());return;}
         if(act==retry){if(busy)return;if(chapter_failed){next_chapter();return;}failure.clear();if(screen==discover)begin(load_catalog());else if(screen==contents)begin(load_chapters());else if(screen==reading){if(chapter_from_cache){refresh_chapter=true;pages.clear();}begin(pages.empty()?load_pages():load_image());}return;}
         if(busy)return;
-        if(act==open_book||act==read_book){auto& list=screen==discover?results:shelf;if(arg<0||unsigned(arg)>=list.size())return;book=list[arg];auto saved=std::find_if(shelf.begin(),shelf.end(),[&](auto& b){return manga::same(b,book);});if(saved!=shelf.end())book=*saved;
+        if(act==open_book||act==read_book){auto& list=screen==discover?results:shelf;if(arg<0||unsigned(arg)>=list.size())return;book=list[arg];auto saved=std::find_if(shelf.begin(),shelf.end(),[&](auto& b){return manga::same(b,book);});if(saved!=shelf.end()){
+                auto catalog_layout=book.layout;
+                book=*saved;
+                if(catalog_layout!=manga::BookLayout::unknown)book.layout=catalog_layout;
+            }
             chapter_last=false;restore_view();language=book.chapter.empty()?language:book.language;clear_buffers();image.reset();pages.clear();originals.clear();contents_from_reader=false;chapters.clear();groups.clear();group_index=0;total=0;list_start=offset=0;
             if(act==read_book){screen=reading;bars=false;if(book.chapter.empty()){descending=false;begin(read_first_chapter());}else begin(load_pages());}else{screen=contents;begin(load_chapters());}return;}
         if(act==collect){auto p=std::find_if(shelf.begin(),shelf.end(),[&](auto& b){return manga::same(b,book);});if(p==shelf.end()){if(shelf.size()>=24){message("书架已满（24 部）");return;}shelf.push_back(book);message("已加入书架");}else{shelf.erase(p);message("已从书架移除");}save();return;}
@@ -412,14 +464,16 @@ struct Reader {
         notice=strip_notice_state(true);if(notice!=previous_notice){previous_notice=notice;changed();}
         if(exit_pending&&!save_busy&&!save_pending){exit_pending=false;(void)ctx->window().request_back();}
         if(ui_dirty){ui_dirty=false;revision.update([](auto n){return n+1;});auto a=area();float d=density()/ui_factor();bool edit=screen==discover||screen==page_jump;
-            input_box.set(TextInputBox{{int((a.x+8)/d),int((a.y+40)/d),int(std::max(1,a.width-16-(screen==discover?52:screen==page_jump?80:0))/d),int(28/d)},edit,Font::label,0x20382fff});}
+            const auto field=row_band(a.y+38,34);
+            input_box.set(TextInputBox{{int((field.x+8)/d),int((a.y+40)/d),int(std::max(1,field.width-16-(screen==discover?52:screen==page_jump?80:0))/d),int(28/d)},edit,Font::label,0x20382fff});}
         if(chapter_loading||!dirty||!canvas.mounted()){frame_work.advance();return;}dirty=false;draw.reset();auto background=logical(viewport());draw.rect(background.x,background.y,background.width,background.height,screen==reading?0x141916ff:0xf6f5f0ff);
         
         if(screen==reading&&image){auto v=viewport();auto d=image->descriptor();int w=std::max(1,int(d.width*scale)),h=std::max(1,int(d.height*scale));
             draw.clip(logical(v));bool strip=vertical();int xx=v.x+std::max(0,(v.width-w)/2)-int(pan_x),yy=(strip?0:std::max(0,(v.height-h)/2))-int(pan_y);
-            draw.image(logical({xx,v.y+yy,w,h}),*image,ImageFit::stretch,255,dragging?ImageSampling::nearest:ImageSampling::smooth);
-            if(strip){const float z=strip_zoom();if(page&&yy>0){auto p=buffered_slot(page-1);if(p>=0){auto& asset=*buffered[p].asset;int ph=std::max(1,int(strip_height(asset)*z));draw.image(logical({xx,yy-ph,w,ph}),asset,ImageFit::stretch,255,ImageSampling::nearest);}}
-                yy+=h;for(unsigned i=page+1;i<=strip_end()&&yy<v.height;++i){auto& asset=*buffered[buffered_slot(i)].asset;int ph=std::max(1,int(strip_height(asset)*z));draw.image(logical({xx,yy,w,ph}),asset,ImageFit::stretch,255,dragging?ImageSampling::nearest:ImageSampling::smooth);yy+=ph;}}
+            const auto sampling=dragging?ImageSampling::nearest:ImageSampling::smooth;
+            draw.image(logical({xx,v.y+yy,w,h}),*image,ImageFit::stretch,255,sampling);
+            if(strip){const float z=strip_zoom();if(page&&yy>0){auto p=buffered_slot(page-1);if(p>=0){auto& asset=*buffered[p].asset;int ph=std::max(1,int(strip_height(asset)*z));draw.image(logical({xx,yy-ph,w,ph}),asset,ImageFit::stretch,255,sampling);}}
+                yy+=h;for(unsigned i=page+1;i<=strip_end()&&yy<v.height;++i){auto& asset=*buffered[buffered_slot(i)].asset;int ph=std::max(1,int(strip_height(asset)*z));draw.image(logical({xx,yy,w,ph}),asset,ImageFit::stretch,255,sampling);yy+=ph;}}
             draw.pop_clip();}
         const bool source_arrows=screen==source_screen;
         const auto list_size=screen==shelf_screen?shelf.size():screen==discover?results.size():screen==contents?chapters.size():0;

@@ -46,10 +46,12 @@
     }
     void progress(){
         book.page=page;book.language=language;book.pages=pages.size();
-        if(image){auto d=image->descriptor();if(d.height>unsigned(d.width)*1.8f)book.long_strip=true;}
+        if(image && book.layout==manga::BookLayout::unknown){auto d=image->descriptor();if(d.height>unsigned(d.width)*1.8f)book.layout=manga::BookLayout::strip;}
         auto at=std::find_if(shelf.begin(),shelf.end(),[&](auto& b){return manga::same(b,book);});
-        if(at!=shelf.end())*at=book;else if(shelf.size()<24)shelf.insert(shelf.begin(),book);
-        save();status=page_label();dirty=true;if(bars)ui_dirty=true;
+        if(at!=shelf.end()){
+            if(*at!=book){*at=book;save();}
+        }else if(shelf.size()<24){shelf.insert(shelf.begin(),book);save();}
+        status=page_label();dirty=true;if(bars)ui_dirty=true;
     }
     float strip_height(const Asset& asset)const{return float(metrics.width)*asset.descriptor().height/asset.descriptor().width;}
     float strip_zoom()const{return image?scale*image->descriptor().width/metrics.width:1.f;}
@@ -99,7 +101,7 @@
         const int direction=index<page?-1:1;
         for(int i=int(index)+direction;i>=0&&unsigned(i)<pages.size();i+=direction){
             if(unsigned(i)==rendered_page||buffered_slot(i)>=0)continue;
-            auto key=manga::page_cache_key(book,i);if(!key.empty())key+=":rgb3";else key=pages[i];
+            auto key=image_cache_key(i);
             if(cache.find(key)<0)return i;
         }
         return -1;
@@ -135,18 +137,36 @@
         if(std::abs(waiting_scroll)<.5f||(waiting_scroll>0&&strip_end()+1==pages.size())||(waiting_scroll<0&&!page))waiting_scroll=0;
         queue_strip_edge();changed();
     }
-    Task<Asset> fetch_page(unsigned index,bool foreground){
-        if(index>=pages.size())co_return std::unexpected(Error::not_found);auto key=manga::page_cache_key(book,index);if(key.empty())key=pages[index];else key+=":rgb3";auto a=co_await cached_image(key,foreground);
+    Task<Asset> fetch_image_url(const std::string& url,const std::string& key,int following,bool foreground){
+        auto downloaded=co_await download_image(url,following);
+        if(!downloaded && download_storage_failed){
+            auto reclaimed=co_await storage_pressure();(void)reclaimed;
+            downloaded=co_await download_image(url,following);
+        }
+        if(!downloaded)co_return std::unexpected(downloaded.error());
+        co_return co_await decoded_download(key,foreground);
+    }
+    Task<Asset> fetch_page(unsigned index,bool foreground,bool* direct=nullptr){
+        if(index>=pages.size())co_return std::unexpected(Error::not_found);
+        auto key=image_cache_key(index);auto a=co_await cached_image(key,foreground,direct);
         if(a)co_return std::move(a);if(a.error()==Error::resource_limit||a.error()==Error::quota_exceeded)co_return std::unexpected(a.error());
-        std::string url=pages[index];
+        std::string url=preferred_image_url(index);
         if(manga::source_kind(book.source)==manga::SourceKind::town){
             if(index>=originals.size())co_return std::unexpected(Error::protocol_error);
             if(originals[index].empty()){auto text=co_await json(pages[index],false,262144);if(!text)co_return std::unexpected(text.error());auto value=manga::town_image(*text);if(!value)co_return std::unexpected(Error::protocol_error);originals[index]=std::move(*value);}url=originals[index];
         }
-        const int following=next_wire_page(index);auto downloaded=co_await download_image(url,following);if(!downloaded&&download_storage_failed){auto reclaimed=co_await storage_pressure();(void)reclaimed;downloaded=co_await download_image(url,following);}if(!downloaded)co_return std::unexpected(downloaded.error());a=co_await decoded_download(key,foreground);
-        if(!a&&book.source.empty()&&index<originals.size()&&originals[index]!=url&&(a.error()==Error::unsupported||a.error()==Error::limit_exceeded)){
-            downloaded=co_await download_image(originals[index]);if(downloaded)a=co_await decoded_download(key,foreground);
+        a=co_await fetch_image_url(url,key,next_wire_page(index),foreground);
+        if(a)co_return std::move(a);
+        // Older entries may contain a data-saver image or a screen-width conversion.
+        // They remain available offline without displacing a successful original.
+        auto legacy=image_cache_key(index,true);
+        if(legacy!=key && cache.find(legacy)>=0){
+            auto cached=co_await cached_image(legacy,foreground);
+            if(cached)co_return std::move(cached);
         }
+        if(book.source.empty() && url!=pages[index] && !download_storage_failed &&
+           (permission || a.error()!=Error::denied))
+            co_return co_await fetch_image_url(pages[index],legacy,-1,foreground);
         co_return std::move(a);
     }
     Task<void> prefetch_pages(){
@@ -164,7 +184,7 @@
                 }
                 prefetch_retry=now_us+30000000;(void)ctx->log().write(LogLevel::info,"MANGA prefetch_failed="+std::to_string(i)+" error="+std::to_string(int(asset.error())));break;
             }
-            if(!book.long_strip&&asset->descriptor().height>asset->descriptor().width*1.8f){book.long_strip=true;progress();}
+            if(book.layout==manga::BookLayout::unknown&&asset->descriptor().height>asset->descriptor().width*1.8f){book.layout=manga::BookLayout::strip;progress();}
             remember(i,std::move(*asset));dirty|=buffered_visible(i);
             (void)ctx->log().write(LogLevel::info,"MANGA prefetched="+std::to_string(i)+" resident="+std::to_string(buffered_count())+" bytes="+std::to_string(buffered_bytes()));
             prefetch_page=-1;if(requested_page==int(i))requested_page=-1;apply_waiting_scroll();

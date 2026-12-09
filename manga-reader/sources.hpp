@@ -12,7 +12,13 @@ namespace manga {
 inline constexpr std::string_view copy_api="https://api.copy4000.com/api/v3";
 inline std::string referrer(const Book& b){auto source=source_info(b.source);return source?std::string(source->base)+"/":std::string{};}
 inline bool copy_books(Json j,std::vector<Book>& out){if(j.get("code").number()!=200)return false;std::vector<Book> next;bool ok=true;
-    bool valid=j.get("results").get("list").each([&](Json row){auto id=row.get("path_word").string(192),t=row.get("name").string(192);if(!id||!t||!slug(*id)){ok=false;return false;}next.push_back({*id,*t,"copymanga"});return true;},32);
+    bool valid=j.get("results").get("list").each([&](Json row){auto id=row.get("path_word").string(192),t=row.get("name").string(192);if(!id||!t||!slug(*id)){ok=false;return false;}next.push_back({*id,*t,"copymanga"});
+        row.get("theme").each([&](Json theme){
+            auto layout=layout_tag(theme.get("name").string().value_or(""));
+            next.back().layout=layout;
+            return layout==BookLayout::unknown;
+        });
+        return true;},32);
     if(!valid||!ok)return false;out=std::move(next);return true;}
 inline bool copy_chapters(Json j,std::vector<Chapter>& out,std::string_view id){if(j.get("code").number()!=200)return false;std::vector<Chapter> next;bool ok=true;
     bool valid=j.get("results").get("list").each([&](Json row){auto uuid_value=row.get("uuid").string(64),t=row.get("name").string(192);if(!uuid_value||!t||!uuid(*uuid_value)){ok=false;return false;}next.push_back({copy_web(id)+"/chapter/"+*uuid_value,*t});return true;},64);

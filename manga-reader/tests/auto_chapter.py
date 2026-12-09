@@ -16,7 +16,7 @@ def finish(d):
   time.sleep(.08)
  d.shot('stuck-edge');(d.state/'stuck-ui.json').write_text(json.dumps(d.tree(),ensure_ascii=False,indent=2))
  raise AssertionError('did not start next chapter')
-for name,extra in [('strip',['--next-delay-ms','1200']),('retry',['--fail-next']),('cancel',['--next-delay-ms','4000']),('paged',[])]:
+for name,extra in [('strip',['--untagged','--next-delay-ms','1200']),('retry',['--fail-next']),('cancel',['--next-delay-ms','4000']),('paged',[])]:
  server=subprocess.Popen([sys.executable,str(Path(__file__).with_name('fixture.py')),'--port','18929','--pages','2','--height','400','--chapters','3','--toc-batch','1',*extra],stdout=(out/(name+'-fixture.log')).open('w'),stderr=subprocess.STDOUT)
  try:
   time.sleep(.3);os.environ['PXA_RESOURCE_EXTERNAL_BYTES']=str(8*1024*1024)

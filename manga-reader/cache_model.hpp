@@ -6,7 +6,7 @@ inline std::string page_cache_key(const Book& book,unsigned page){auto s="manga:
 inline bool valid_cache_key(std::string_view key){return web(key)||(key.starts_with("manga:")&&key.size()<=1024&&key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.%~:")==key.npos);}
 struct CachedPage {std::string key;unsigned bytes=0;std::uint64_t touched=0;};
 struct PageCache {
-    static constexpr unsigned slots=128,maximum=64*1024*1024,index_max=196608;
+    static constexpr unsigned slots=128,page_max=4*1024*1024,maximum=64*1024*1024,index_max=196608;
     std::array<CachedPage,slots> pages{};
     using IndexSlots=std::array<bool,slots>;IndexSlots indexed{};
     IndexSlots prepare_index(){IndexSlots snapshot{};for(unsigned i=0;i<slots;++i){snapshot[i]=!pages[i].key.empty();indexed[i]=indexed[i]||snapshot[i];}return snapshot;}
@@ -24,7 +24,7 @@ struct PageCache {
         std::vector<std::string_view> prefixes;std::string rows;bool first=true;
         for(unsigned i=0;i<slots;++i)if(!pages[i].key.empty()){
             std::string_view key=pages[i].key;auto split=key.rfind('/');
-            if(key.starts_with("manga:")){split=key.rfind(':');if(key.ends_with(":rgb3")&&split)split=key.rfind(':',split-1);}
+            if(key.starts_with("manga:")){split=key.rfind(':');if((key.ends_with(":rgb3")||key.ends_with(":hq04"))&&split)split=key.rfind(':',split-1);}
             split=split==key.npos?0:split+1;auto prefix=key.substr(0,split),tail=key.substr(split);
             auto found=std::find(prefixes.begin(),prefixes.end(),prefix);unsigned group=found-prefixes.begin();if(found==prefixes.end())prefixes.push_back(prefix);
             if(!first)rows+=',';first=false;rows+='['+std::to_string(i)+','+std::to_string(group)+','+quote(tail)+','+std::to_string(pages[i].bytes)+','+std::to_string(pages[i].touched)+']';
@@ -43,7 +43,7 @@ struct PageCache {
                 if(!shape||!good||n!=5){good=false;return false;}slot=values[0].number(slots);auto group=values[1].number(slots);auto tail=values[2].string();bytes=values[3].number();
                 auto v=values[4].view();auto [p,e]=std::from_chars(v.data(),v.data()+v.size(),used);if(!tail||group>=prefixes.size()||e!=std::errc{}||p!=v.data()+v.size()){good=false;return false;}key=prefixes[group]+*tail;
             }
-            if(slot>=slots||bytes==0||bytes>524288||key.size()>1024||!valid_cache_key(key)||!next.pages[slot].key.empty()||next.find(key)>=0||used==UINT64_MAX){good=false;return false;}
+            if(slot>=slots||bytes==0||bytes>page_max||key.size()>1024||!valid_cache_key(key)||!next.pages[slot].key.empty()||next.find(key)>=0||used==UINT64_MAX){good=false;return false;}
             next.pages[slot]={std::move(key),bytes,used};next.indexed[slot]=true;next.clock=std::max(next.clock,used);return true;
         },slots);
         if(!parsed||!good||next.used()>maximum)return false;*this=std::move(next);return true;

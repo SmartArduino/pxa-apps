@@ -20,6 +20,10 @@ int main(int argc,char** argv){
     assert(books.size()==1&&books[0].source=="copymanga");
     assert(!copy_books(Json(R"({"code":200,"results":{"list":[{"name":"bad","path_word":"../other"}]}})"),books));
     assert(books.size()==1&&books[0].id=="example");
+    assert(uses_strip(books[0]) && books[0].layout==BookLayout::unknown);
+    std::vector<Book> tagged;
+    assert(copy_books(Json(R"({"code":200,"results":{"list":[{"name":"测试","path_word":"test","theme":[{"name":"冒险"},{"name":"页漫"}]}]}})"),tagged));
+    assert(tagged.size()==1 && !uses_strip(tagged[0]));
     std::vector<Chapter> chapters;
     assert(copy_chapters(Json(R"({"code":200,"results":{"list":[{"uuid":"11111111-1111-1111-1111-111111111111","name":"序章"}]}})"),chapters,"example"));
     assert(chapters[0].id==copy_web("example")+"/chapter/11111111-1111-1111-1111-111111111111");

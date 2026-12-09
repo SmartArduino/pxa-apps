@@ -3,6 +3,10 @@
 #include <iostream>
 using namespace manga;
 int main(){
+    PageCache large,roundtrip;
+    large.pages[0]={"manga:site:title:chapter:1:hq04",PageCache::page_max,1};
+    assert(roundtrip.restore(large.save())&&roundtrip.pages[0].bytes==PageCache::page_max);
+    ++large.pages[0].bytes;assert(!roundtrip.restore(large.save()));
     const std::string legacy=R"({"version":1,"enabled":1,"mode":0,"verified":1,"pages":[{"slot":7,"key":"manga:source:book:chapter:9:rgb3","bytes":4096,"used":4294967300}]})";
     PageCache c;assert(c.restore(legacy));assert(c.indexed[7]&&c.find("manga:source:book:chapter:9:rgb3")==7);
     PageCache migrated;assert(migrated.restore(c.save()));assert(migrated.pages[7].touched==4294967300ull&&migrated.enabled&&migrated.storage_verified);

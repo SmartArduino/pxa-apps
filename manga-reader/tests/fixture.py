@@ -28,9 +28,16 @@ WEBP = False
 WEBP_LOSSY = False
 JPEG_BASELINE = False
 PADDING_BYTES = 0
+SOLID_PANELS = False
 
 
 def panel(index):
+    if SOLID_PANELS:
+        size = (PANEL_WIDTH, FIRST_HEIGHT if index == 0 and FIRST_HEIGHT else PANEL_HEIGHT)
+        image = Image.new('RGB', size, ('yellow', 'cyan', 'magenta')[index % 3])
+        out = io.BytesIO()
+        image.save(out, format='PNG')
+        return out.getvalue()
     if NOISE:
         image = Image.frombytes('RGB', (320, 400), random.Random(index).randbytes(320*400*3))
         out = io.BytesIO(); image.save(out, format='PNG'); return out.getvalue()
@@ -44,6 +51,16 @@ def panel(index):
     if JPEG_BASELINE:
         out=io.BytesIO();image.save(out,format='JPEG',quality=95);return out.getvalue()+b'\0'*PADDING_BYTES
     out = io.BytesIO(); image.save(out, format='WEBP',lossless=not WEBP_LOSSY,quality=95) if WEBP else image.save(out, format='JPEG',progressive=True) if PROGRESSIVE else image.save(out, format='PNG'); return out.getvalue()
+
+
+def detail_panel(original):
+    image = Image.new('RGB',(960,1024),'white')
+    draw = ImageDraw.Draw(image)
+    for x in range(0,960,4):draw.line((x,100,x,320),fill='black',width=2)
+    for y in range(340,1000,30):
+        draw.text((12,y),f'PAGE DETAIL 0123456789  |  {y}',fill='black',font_size=20)
+    if not original:image=image.resize((240,256),Image.Resampling.LANCZOS)
+    out=io.BytesIO();image.save(out,format='PNG');return out.getvalue()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -63,6 +80,7 @@ class Handler(BaseHTTPRequestHandler):
         content_type = 'application/json'; code = 200
         if u.path == '/manga':
             data = [] if q.get('title') == ['missing'] else [dict(id=BOOK, attributes={'title': {'zh': '触摸测试漫画'}, 'tags': [{'attributes': {'name': {'en': 'Long Strip'}}}]})]
+            if self.server.untagged and data:data[0]['attributes'].pop('tags')
             if self.server.two_books and data:data.append(dict(id=SECOND_BOOK,attributes={'title':{'zh':'分页测试漫画'},'tags':[]}))
             body = {'result': 'ok', 'data': data, 'total': len(data)}
         elif u.path in [f'/manga/{BOOK}/feed',f'/manga/{SECOND_BOOK}/feed']:
@@ -77,6 +95,14 @@ class Handler(BaseHTTPRequestHandler):
                 if self.server.fail_next:
                     self.send_response(503);self.send_header('Content-Length','0');self.end_headers();return
             body = {'baseUrl': root, 'chapter': {'hash': 'def456' if SECOND_CHAPTER in u.path else 'abc123' if index==0 else 'abc'+format(123+index,'x'), 'dataSaver': [f'{i+1}.png' for i in range(self.server.page_count)]}}
+            if self.server.detail:
+                body['chapter']['data']=list(body['chapter']['dataSaver'])
+                if self.server.detail=='original-only':del body['chapter']['dataSaver']
+        elif self.server.detail and u.path.startswith(('/data/','/data-saver/')):
+            if self.server.detail=='fallback' and u.path.startswith('/data/'):
+                code=404;body={'error':'original unavailable'}
+            else:
+                content_type='image/png';body=detail_panel(u.path.startswith('/data/'))
         elif u.path == '/_recover':
             self.server.fail_next=False;body={'ok':True}
         elif u.path == '/_metrics':
@@ -126,7 +152,10 @@ if __name__ == '__main__':
     parser.add_argument('--jpeg-baseline',action='store_true')
     parser.add_argument('--padding-bytes',type=int,default=0)
     parser.add_argument('--unknown-length',action='store_true')
+    parser.add_argument('--untagged',action='store_true')
     parser.add_argument('--two-books',action='store_true')
+    parser.add_argument('--solid-panels', action='store_true')
+    parser.add_argument('--detail',choices=('pair','original-only','fallback'))
     parser.add_argument('--chapters',type=int,default=1)
     parser.add_argument('--toc-batch',type=int,default=20)
     parser.add_argument('--next-delay-ms',type=int,default=0)
@@ -134,6 +163,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     PROGRESSIVE = args.progressive
     NOISE = args.noise
+    SOLID_PANELS = args.solid_panels
     PANEL_HEIGHT = min(2048,max(64,args.height))
     FIRST_HEIGHT = min(2048,max(64,args.first_height)) if args.first_height else 0
     PANEL_WIDTH = min(1024,max(64,args.width))
@@ -149,7 +179,9 @@ if __name__ == '__main__':
     server.page_count = min(512,max(1,args.pages))
     server.delay_ms = min(5000,max(0,args.delay_ms))
     server.body_delay_ms = min(5000,max(0,args.body_delay_ms))
+    server.untagged = args.untagged
     server.two_books = args.two_books
+    server.detail = args.detail
     server.unknown_length=args.unknown_length
     JPEG_BASELINE=args.jpeg_baseline
     PADDING_BYTES=min(4*1024*1024,max(0,args.padding_bytes))

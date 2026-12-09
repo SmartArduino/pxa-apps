@@ -3,6 +3,11 @@ project(manga_reader LANGUAGES C CXX)
 add_compile_definitions(PXA_COROUTINE_SLOT_COUNT=16 PXA_COROUTINE_SLOT_BYTES=2048)
 find_package(Pxa CONFIG REQUIRED)
 pxa_add_app(main SOURCES main.cpp progressive_jpeg.cpp jpeg_rgb.cpp vendor/picojpeg/picojpeg.c vendor/tiny-aes/aes.c)
+# The UI and network parsers run once per interaction. Keeping this unit
+# compact reduces SD launch I/O while the image codecs retain their speed flags.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    set_property(SOURCE main.cpp APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Os>")
+endif()
 target_compile_definitions(main PRIVATE CBC=1 ECB=0 CTR=0)
 target_link_options(main PRIVATE "-Wl,-z,stack-size=65536")
 

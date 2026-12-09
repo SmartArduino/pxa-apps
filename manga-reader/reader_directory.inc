@@ -28,6 +28,7 @@
         if(count>1000000||count<next.size()||(next_groups.empty()?group!=0:group>=next_groups.size()))return false;
         chapters=std::move(next);groups=std::move(next_groups);total=count;group_index=group;list_start=0;return true;
     }
+    bool directory_loaded=false;
     Task<void> load_directory_cache(){
         auto file=co_await open_file("reader-directory.json");if(!file)co_return Result<void>{};std::string s;
         for(;;){auto n=file->read(buffer);if(!n||s.size()+*n>manga::DirectoryCache::file_maximum)co_return Result<void>{};if(!*n)break;s.append(reinterpret_cast<const char*>(buffer.data()),*n);}
@@ -41,6 +42,10 @@
         auto stored=co_await write_file("reader-directory.json",std::as_bytes(std::span{s.data(),s.size()}));(void)stored;co_return Result<void>{};
     }
     Task<void> load_chapters(bool refresh=false){
+        if(!directory_loaded){
+            auto loaded=co_await load_directory_cache();(void)loaded;
+            directory_loaded=true;
+        }
         auto key=directory_key();
         if(!refresh){auto payload=directory_cache.get(key);if(payload&&restore_directory(*payload)){
             busy=screen==reading;message(std::to_string(total)+" 个章节 · 已缓存");

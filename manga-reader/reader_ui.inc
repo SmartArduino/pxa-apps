@@ -99,7 +99,21 @@ template<class Owner> bool Reader::Controls::render(Owner& owner,std::uint32_t p
     if(screen==source_screen){
         auto rows=app->source_rows();auto start=std::min<unsigned>(app->source_start,((manga::sources.size()-1)/rows)*rows);
         for(unsigned i=start;i<manga::sources.size()&&i<start+rows;++i){auto& option=manga::sources[i];bool active=app->custom==option.id;int yy=y+42+(i-start)*app->source_cell();
+            const auto band=app->row_band(yy,app->source_cell()-6);
+            const int x=band.x,w=band.width;
             button(x,yy,w,app->source_cell()-6,option.title,choose_source,i,active,true,true);
+            if(app->round_lists()){
+                const int height=app->source_cell()-6;
+                const int name_width=(w-28)*2/5;
+                auto cell=[&](int left,int width,std::string_view value,Font font,uint32_t color,int size){
+                    const int line=int(std::ceil((size+6)*std::max(1.f,d)));
+                    const auto label=manga::ellipsize(value,width,int(std::ceil(size*std::max(1.f,d))));
+                    ok=Text(label,WidgetStyle{box(left,yy+(height-line)/2,width,line),color,0,font,0,0}).render(owner,parent)&&ok;
+                };
+                cell(x+12,name_width,option.title,Font::label,active?0xffffffff:ink,14);
+                cell(x+20+name_width,w-name_width-28,option.detail,Font::caption,active?0xe3eee7ff:muted,12);
+                continue;
+            }
             rect(x+10,yy+11,3,24,active?0xe3eee7ff:accent,1);
             text(x+23,yy+4,w-60,app->dense_fonts()?24:21,option.title,Font::label,active?0xffffffff:ink);
             text(x+23,yy+(app->dense_fonts()?30:26),w-60,app->dense_fonts()?22:16,option.detail,Font::caption,active?0xe3eee7ff:muted);
@@ -111,6 +125,8 @@ template<class Owner> bool Reader::Controls::render(Owner& owner,std::uint32_t p
         return ok;
     }
     if(screen==discover){
+        const auto band=app->row_band(y+38,34);
+        const int x=band.x,w=band.width;
         rect(x,y+38,w-52,34,paper,6);
         if(app->input.get().empty())text(x+8,y+46,w-76,20,"搜索漫画名称",Font::caption,muted);
         button(x+w-48,y+38,48,34,"搜索",search,0,true,!app->busy);
@@ -124,6 +140,9 @@ template<class Owner> bool Reader::Controls::render(Owner& owner,std::uint32_t p
     auto count=screen==shelf_screen?app->shelf.size():screen==discover?app->results.size():app->chapters.size();
     int yy=y+app->list_y();unsigned shown=0;
     if(!app->busy&&app->failure.empty())for(size_t i=app->list_start;i<count&&shown<app->row_count();++i,++shown){
+        const int row_y=y+app->list_y()+(shown/app->columns())*app->row_height();
+        const auto band=app->row_band(row_y,app->row_height()-2);
+        const int x=band.x,w=band.width;
         if(screen==contents){auto label=manga::ellipsize(app->chapters[i].title,w-28,14);bool current=app->chapters[i].id==app->book.chapter;button(x,yy,w,32,label,open_chapter,i,false,true,true);if(current)rect(x+2,yy+6,2,20,accent);text(x+8,yy+7,w-20,22,label,Font::label,current?accent:ink);}
         else{auto& b=(screen==discover?app->results:app->shelf)[i];std::string detail(manga::source_name(b.source));
             if(!b.chapter.empty()){detail+=" · "+std::to_string(b.page+1)+(b.pages?"/"+std::to_string(b.pages):" 页");if(!b.chapter_title.empty())detail+=" · "+b.chapter_title;}
