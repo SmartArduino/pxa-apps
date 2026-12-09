@@ -68,7 +68,7 @@
       "scope": "https://app.doit.am"
     }
   ],
-  "release_sequence": 46,
+  "release_sequence": 47,
   "build": {
     "system": "cmake",
     "source_dir": "."

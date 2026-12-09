@@ -62,7 +62,7 @@
   "id": "pxa-manga-reader",
   "name": "漫画",
   "icon": "assets/icon.png",
-  "release_sequence": 30,
+  "release_sequence": 31,
   "version": "0.9.9",
   "description": "搜索多站漫画，触摸全屏阅读，自动保存章节和页码。",
   "permissions": [

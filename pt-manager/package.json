@@ -1,6 +1,6 @@
 {
   "format": "pxa-package-source-0.2",
-  "id": "pt-manager", "name": "PT管理器", "version": "1.7.2", "release_sequence": 16,
+  "id": "pt-manager", "name": "PT管理器", "version": "1.7.2", "release_sequence": 17,
   "description": "双栏文件管理器，支持 ZIP 浏览解压、图片预览、文件属性与 PXA 安装包信息。",
   "publisher": {"handle":"lucinhu","display_name":"lucinhu"},
   "icon": "assets/icon.png",
