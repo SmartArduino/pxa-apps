@@ -227,7 +227,7 @@
         }
         case A::stick_mode:
             pad_map.sticks=voxel::StickMode((unsigned(pad_map.sticks)+1)%5);
-            cancel_controls();ui_dirty=true;break;
+            cancel_controls();refresh_pad_help();ui_dirty=true;break;
         case A::bind_key:bind_index=argument;show(pad_capture);break;
         case A::graphics:show(graphics_page);break;
         case A::load_slots:slots_return=screen;show(load_slots);break;

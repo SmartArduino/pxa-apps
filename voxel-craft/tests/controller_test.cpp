@@ -106,9 +106,70 @@ static void check_controller_placement(){
     app.renderer.reset();
 }
 
+static void check_dual_stick_actions(){
+    using namespace pxa::input;
+    using enum voxel::Screen;
+    static VoxelCraft app;
+    pxa::Context context;
+    auto data = app.world.load_staging();
+    std::fill(data.begin(), data.end(), std::byte{});
+    app.world.finish_load(true);
+    app.show(game);
+    app.camera = {20.5f, 1.05f, 20.5f};
+    app.world.set(20, 2, 24, voxel::kStone);
+    app.inventory.slots[0] = {voxel::kPlank, 4};
+    std::uint64_t now = 1000000;
+    auto pad = [&](std::uint32_t buttons){
+        now += 50000;
+        app.on_controller(context, {.buttons=buttons,.timestamp_us=now,.connected=true});
+    };
+    auto capability = [&](std::uint8_t sticks){
+        app.on_controller_axes(context, {.sticks=sticks,.timestamp_us=++now});
+    };
+    auto tap = [&](std::uint32_t button){pad(button);pad(0);};
+    pad(0);
+    capability(3);
+    assert(std::string_view(app.use_help) == "X 操作" && std::string_view(app.bag_help) == "Y 背包");
+    app.on_ground = true;
+    pad(controller_a);
+    assert(app.velocity_y == kJumpSpeed && (app.pad_actions & voxel::action_bit(voxel::PadAction::jump)));
+    pad(0);
+    pad(controller_x);
+    assert(app.mining);
+    pad(0);
+    assert(!app.mining && app.inventory.count(voxel::kPlank) == 4);
+    pad(controller_b);
+    assert(app.world.at(20, 2, 23) == voxel::kPlank && app.place_repeat_seconds > 0);
+    capability(1);
+    assert(!app.place_repeat_seconds && !app.pad_actions && (app.controller_blocked & controller_b));
+    pad(controller_b);
+    assert(!app.pad_actions);
+    pad(0);
+    pad(controller_b);
+    assert(app.pad_actions == voxel::action_bit(voxel::PadAction::look_right));
+    pad(0);
+    capability(3);
+    app.inventory.slots[1] = {voxel::kStone, 1};
+    tap(controller_r);
+    assert(app.hotbar == 1);
+    tap(controller_l);
+    assert(app.hotbar == 0);
+    tap(controller_y);
+    assert(app.screen == inventory);
+    tap(controller_y);
+    assert(app.screen == game);
+    auto custom = voxel::gameplay_bindings(voxel::preset(voxel::PadLayout::nintendo), 3);
+    voxel::rebind(custom, unsigned(voxel::PadAction::use), controller_b);
+    assert(voxel::unpack_pad(voxel::pack_pad(custom)).keys == custom.keys);
+    app.pad_map = custom;
+    capability(1);
+    assert(voxel::gameplay_bindings(app.pad_map, app.stick_presence).keys == custom.keys);
+}
+
 int main(){
     check_look_ramp();
     check_controller_placement();
+    check_dual_stick_actions();
     using namespace pxa::input;
     using enum voxel::Screen;
     static VoxelCraft app;
@@ -253,6 +314,21 @@ int main(){
     const auto initial=app.camera;axes(1200,1200,2000,-900);app.on_update(context,16000);
     assert(app.camera==initial);axes(0,-18000,16000,0);app.on_update(context,16000);
     assert(app.camera.z>initial.z&&app.camera.z-initial.z<.07f&&app.camera.yaw>0);
+    app.camera=initial;
+    axes(8000,-16000,0,0);app.on_update(context,16000);
+    const float partial_x=app.camera.x-initial.x,partial_z=app.camera.z-initial.z;
+    assert(partial_x>0&&std::fabs(partial_z/partial_x-2.f)<.01f);
+    app.camera=initial;
+    axes(16000,-32000,0,0);app.on_update(context,16000);
+    assert(app.camera.x-initial.x>partial_x&&app.camera.z-initial.z>partial_z);
+    app.camera=initial;
+    axes(0,0,-8000,16000);app.on_update(context,16000);
+    const float partial_yaw=app.camera.yaw-initial.yaw,partial_pitch=app.camera.pitch-initial.pitch;
+    assert(partial_yaw<0&&std::fabs(partial_pitch/partial_yaw+2.f)<.001f);
+    assert(app.camera.x==initial.x&&app.camera.z==initial.z);
+    app.camera=initial;
+    axes(0,0,-16000,32000);app.on_update(context,16000);
+    assert(app.camera.yaw-initial.yaw<partial_yaw&&app.camera.pitch-initial.pitch>partial_pitch);
     axes(0,0,0,0);app.pad_map.sticks=voxel::StickMode::look;
     const auto stayed=app.camera;axes(23000,0,0,0);app.on_update(context,16000);
     assert(app.camera.x==stayed.x&&app.camera.z==stayed.z&&app.camera.yaw>stayed.yaw);

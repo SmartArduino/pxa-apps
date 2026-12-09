@@ -42,7 +42,8 @@
                 if(hit.hit && (!selected_block()||voxel::tool_life(selected_block()))){
                     const auto block=world.at(hit.x,hit.y,hit.z);
                     if(!first_contact_key && voxel::mining_seconds(block)>0)strike_block(block,hit);
-                }else place(finger);
+                }else if(finger || !voxel::uses_dual_stick_bindings(pad_map, stick_presence) ||
+                         voxel::nutrition(selected_block())) place(finger);
             }
         }
     }
@@ -64,9 +65,25 @@
     void on_controller_axes(pxa::Context&,const pxa::input::ControllerAxes& axes) noexcept {
         using namespace pxa::input;
         if(axes.controller)return;
+        const bool used_dual_bindings = voxel::uses_dual_stick_bindings(pad_map, stick_presence);
         stick_presence=axes.sticks;
-        left_stick=voxel::stick_vector(axes.lx,axes.ly);
-        right_stick=voxel::stick_vector(axes.rx,axes.ry);
+        left_stick = axes.sticks & 1u ? voxel::stick_vector(axes.lx, axes.ly) : voxel::StickVector{};
+        right_stick = axes.sticks & 2u ? voxel::stick_vector(axes.rx, axes.ry) : voxel::StickVector{};
+        if (used_dual_bindings != voxel::uses_dual_stick_bindings(pad_map, stick_presence)) {
+            // A held button keeps its old meaning until the player releases it.
+            controller_blocked |= controller.buttons();
+            pad_actions = chord_suppressed = 0;
+            controller_yaw.reset();
+            controller_pitch.reset();
+            if (place_pointer < 0) place_repeat_seconds = 0;
+            if (mine_pointer == controller_mine) finish_mining(false);
+            if (screen == voxel::Screen::pad_capture) {
+                capture_keys = 0;
+                capture_invalid = false;
+            }
+            refresh_pad_help();
+            ui_dirty = true;
+        }
         if(!left_stick.x&&!left_stick.y)stick_quarantine&=~1u;
         if(!right_stick.x&&!right_stick.y)stick_quarantine&=~2u;
         if(pad_map.sticks==voxel::StickMode::off){
@@ -96,6 +113,7 @@
             controller_yaw.reset();controller_pitch.reset();place_repeat_seconds=0;
             pad_actions=chord_suppressed=stick_menu_dir=stick_quarantine=capture_keys=0;capture_invalid=false;
             left_stick=right_stick={};stick_presence=0;
+            refresh_pad_help();
             if(mine_pointer==controller_mine)finish_mining(false);
             controller_wait_release=true;controller_navigation=false;menu_repeat_us=0;ui_dirty=true;return;
         }
@@ -116,6 +134,7 @@
                     menu_action(voxel::UiAction::back);return;
                 }
                 if(!capture_invalid){
+                    pad_map = voxel::gameplay_bindings(pad_map, stick_presence);
                     voxel::rebind(pad_map,bind_index,std::uint16_t(capture_keys));
                     custom_pad=pad_map;refresh_pad_help();show(bind_index<8?pad_move:pad_buttons);
                     menu_focus=bind_index<8?bind_index:bind_index-8;
@@ -161,16 +180,18 @@
             return;
         }
         using P=voxel::PadAction;
+        const auto bindings = voxel::gameplay_bindings(pad_map, stick_presence);
         const auto previous=pad_actions;
-        pad_actions=voxel::resolve_pad(pad_map,buttons,chord_suppressed);
+        pad_actions=voxel::resolve_pad(bindings,buttons,chord_suppressed);
         const unsigned rising=pad_actions&~previous;
         const auto started=[&](P a){return bool(rising&voxel::action_bit(a));};
         if(started(P::pause)){controller_navigation=true;show(pause);return;}
         if(started(P::bag)){controller_navigation=true;show(inventory);return;}
         if((previous&~pad_actions&voxel::action_bit(P::use))&&mine_pointer==controller_mine){
             // A more specific chord may have consumed the use key mid-press.
-            const unsigned used=pad_map.keys[unsigned(P::use)]&~voxel::pad_shift;
-            const bool still_held=(buttons&used)==used&&(!(pad_map.keys[unsigned(P::use)]&voxel::pad_shift)||
+            const unsigned use_binding = bindings.keys[unsigned(P::use)];
+            const unsigned used=use_binding&~voxel::pad_shift;
+            const bool still_held=(buttons&used)==used&&(!(use_binding&voxel::pad_shift)||
                                    (buttons&(controller_l|controller_select)));
             finish_mining(!still_held,false,state.timestamp_us);
             if(screen!=game)return;

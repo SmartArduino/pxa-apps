@@ -157,7 +157,8 @@
             }else{
                 heading(screen==pad_move?"移动与视角":"操作映射");
                 const unsigned first=screen==pad_move?0:8,last=screen==pad_move?8:voxel::pad_count;
-                for(unsigned i=first;i<last;++i){char keys[40];voxel::binding_name(pad_map.keys[i],keys);
+                const auto bindings = voxel::gameplay_bindings(pad_map, stick_presence);
+                for(unsigned i=first;i<last;++i){char keys[40];voxel::binding_name(bindings.keys[i],keys);
                     choice(voxel::pad_labels[i],A::bind_key,i,keys);}
             }
             button(row(y-spacing+gap,button_h),"返回",A::back);

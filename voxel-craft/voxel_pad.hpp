@@ -35,6 +35,29 @@ inline constexpr PadMap preset(PadLayout layout){
     }
     return m;
 }
+
+inline constexpr bool uses_dual_stick_bindings(const PadMap& map, unsigned sticks) noexcept {
+    if (map.layout != PadLayout::xbox && map.layout != PadLayout::nintendo) return false;
+    return (map.sticks == StickMode::dual && (sticks & 2u)) ||
+           (map.sticks == StickMode::swap && sticks == 3u);
+}
+
+inline constexpr PadMap gameplay_bindings(PadMap map, unsigned sticks) noexcept {
+    using namespace pxa::input;
+    using enum PadAction;
+    if (!uses_dual_stick_bindings(map, sticks)) return map;
+    // Keep a digital camera chord available for a custom layout derived from this preset.
+    for (unsigned i = unsigned(look_up); i <= unsigned(look_right); ++i)
+        map.keys[i] |= controller_select;
+    map.keys[unsigned(jump)] = controller_a;
+    map.keys[unsigned(place)] = controller_b;
+    map.keys[unsigned(use)] = controller_x;
+    map.keys[unsigned(bag)] = controller_y;
+    map.keys[unsigned(previous)] = controller_l;
+    map.keys[unsigned(next)] = controller_r;
+    return map;
+}
+
 inline constexpr bool binding_overlap(unsigned a,unsigned b){
     using namespace pxa::input;
     if((b&pad_shift)&&!(a&pad_shift))return binding_overlap(b,a);

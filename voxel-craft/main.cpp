@@ -348,9 +348,10 @@ struct VoxelCraft {
     char use_help[64]="R 操作",bag_help[72]="L/SELECT+A 背包";
     void refresh_pad_help() noexcept {
         char key[40];
-        voxel::binding_name(pad_map.keys[unsigned(voxel::PadAction::use)],key);
+        const auto bindings = voxel::gameplay_bindings(pad_map, stick_presence);
+        voxel::binding_name(bindings.keys[unsigned(voxel::PadAction::use)],key);
         std::snprintf(use_help,sizeof(use_help),"%s 操作",key);
-        voxel::binding_name(pad_map.keys[unsigned(voxel::PadAction::bag)],key);
+        voxel::binding_name(bindings.keys[unsigned(voxel::PadAction::bag)],key);
         std::snprintf(bag_help,sizeof(bag_help),"%s 背包",key);
     }
     std::uint32_t controller_blocked=0;
@@ -1426,8 +1427,10 @@ struct VoxelCraft {
         constexpr float sensitivities[]={.65f,1.f,1.5f};
         const float gain=sensitivities[settings.sensitivity];
         const int yaw=swap_digital?horizontal:face_x,pitch=swap_digital?vertical:face_y;
-        const float turn=controller_yaw.step(yaw,dt,2.f*gain)+aim.x*dt*2.f*gain;
-        const float tilt=controller_pitch.step(pitch,dt,1.4f*gain)+aim.y*dt*1.4f*gain;
+        // Equal angular gain on both stick axes preserves the direction of a diagonal.
+        const float stick_turn = 2.f * gain * dt;
+        const float turn=controller_yaw.step(yaw,dt,2.f*gain)+aim.x*stick_turn;
+        const float tilt=controller_pitch.step(pitch,dt,1.4f*gain)+aim.y*stick_turn;
         if(turn||tilt){look(turn,tilt*(settings.invert_y?-1.f:1.f));dirty_save=true;}
         update_stream();
         if(audio&&settings.sound&&!mining&&(aim_audio_wait-=dt)<=0){
