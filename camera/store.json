@@ -14,7 +14,7 @@
   ],
   "featured": false,
   "language": "zh-CN",
-  "changelog": "ESPP4-A 拍照时可继续取景，H.264 录像在采集间隙分批写入，相册文件较多时也能快速分配新文件名。",
+  "changelog": "相册按文件大小请求 JPEG 解码，缩略图生成期间也可打开媒体列表；ESPP4-A 拍照时可继续取景，H.264 录像在采集间隙分批写入，相册文件较多时也能快速分配新文件名。",
   "icon": "assets/icon.png",
   "cover": "store/cover.png"
 }

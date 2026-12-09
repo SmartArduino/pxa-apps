@@ -44,4 +44,21 @@ std::optional<std::size_t> orient(std::span<const Profile> profiles, std::size_t
     }
     return best;
 }
+template<class Profile>
+std::optional<std::size_t> recover(std::span<const Profile> profiles, std::size_t failed, uint32_t last_good) {
+    if (failed >= profiles.size()) return std::nullopt;
+    const auto& source = profiles[failed];
+    const bool portrait = source.height > source.width;
+    const uint64_t failed_area = uint64_t(source.width) * source.height;
+    std::optional<std::size_t> smallest;
+    uint64_t smallest_area = failed_area;
+    for (std::size_t i=0; i<profiles.size(); ++i) {
+        const auto& candidate = profiles[i];
+        if (i==failed || candidate.encoding!=source.encoding || !matches(candidate,portrait)) continue;
+        if (last_good && candidate.id==last_good) return i;
+        const uint64_t area=uint64_t(candidate.width)*candidate.height;
+        if (area<smallest_area) { smallest=i; smallest_area=area; }
+    }
+    return smallest;
+}
 }

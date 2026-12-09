@@ -26,6 +26,14 @@ int main() {
     assert(!camera_profiles::orient(std::span<const Profile>(legacy_profiles),0,true));
     const std::array square{Profile{320,320,75}};
     assert(camera_profiles::orient(std::span<const Profile>(square),0,true)==0);
+    struct CaptureProfile { unsigned id, encoding, width, height; };
+    const std::array capture{CaptureProfile{1,1,1080,1920},CaptureProfile{2,1,720,1280},
+        CaptureProfile{3,1,240,320},CaptureProfile{4,1,320,180},CaptureProfile{5,2,180,320}};
+    const std::span<const CaptureProfile> capture_list(capture);
+    assert(camera_profiles::recover(capture_list,0,2)==1);
+    assert(camera_profiles::recover(capture_list,0,4)==2);
+    assert(camera_profiles::recover(capture_list,0,5)==2);
+    assert(!camera_profiles::recover(capture_list,2,0));
     for (unsigned dpi : {160u,216u,240u,320u}) {
         const uint32_t density = dpi*65536/160;
         const int width = camera_geometry::native_preview_extent(320,density);

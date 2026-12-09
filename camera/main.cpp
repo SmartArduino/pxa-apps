@@ -78,6 +78,7 @@ struct CameraApp {
     int pointer_x=0, pointer_y=0;
     bool album = false, video_mode = false, album_video = false, loading = false, playing = false;
     uint32_t media_sequence = 0, media_epoch = 0, media_total = 0, older_media = 0, newer_media = 0;
+    uint32_t loading_epoch = 0;
     uint32_t playback_offset = 224, playback_index = 0;
     uint64_t media_size = 0, read_cookie = 0;
     std::string media_name;
@@ -145,6 +146,9 @@ struct CameraApp {
     bool preview = false, photograph = false, record = false, restart = false, dirty = true;
     bool native_preview = true, saving_photo = false;
     bool fast_record_preview = false, record_preview_pending = false;
+    bool preview_ready = false, recovering_profile = false;
+    std::array<uint32_t,2> last_ready_profile{};
+    bool thumbnail_loading = false;
     size_t active_profile = 0;
     uint64_t capture_us=0,storage_us=0,preview_us=0,video_timestamp_ms=0;
     uint64_t paint_us=0;
@@ -152,6 +156,13 @@ struct CameraApp {
     int width = 240, height = 120;
     uint32_t density_q16=65536;
     Clock::time_point measured_at{}, video_started{}, next_record_preview{};
+    struct AlbumLoad {
+        CameraApp& app;
+        uint32_t epoch;
+        ~AlbumLoad() {
+            if (app.loading_epoch==epoch) app.loading=false;
+        }
+    };
 
     void log(std::string_view message) { (void)context->log().write(pxa::LogLevel::info, message); }
     void fail(pxa::Error error) {
@@ -159,16 +170,17 @@ struct CameraApp {
         port.reset(); permission.reset(); video_file.close();
         recording_buffer.reset(); close_microphone(); speaker.reset();
         (void)context->window().keep_screen_on(foreground);
-        running = discovering = preview = photograph = record = restart = false;
+        running = discovering = preview = photograph = record = restart = preview_ready = recovering_profile = false;
         loading = playing = false; playback_file.close(); video_output.reset();
+        if (album && !gallery) chrome.set(true);
         refresh();
         if (foreground) {
             switch (error) {
                 case pxa::Error::denied: status.set("请允许摄像头权限"); break;
                 case pxa::Error::unsupported: status.set("设备暂不支持此功能"); break;
                 case pxa::Error::unavailable: status.set("摄像头未就绪，请换较低档位"); break;
-                case pxa::Error::resource_limit:
-                case pxa::Error::quota_exceeded: status.set("内存或存储空间不足"); break;
+                case pxa::Error::resource_limit: status.set("内存暂时不足，请重试或降低画质"); break;
+                case pxa::Error::quota_exceeded: status.set("存储空间不足，请检查剩余容量"); break;
                 case pxa::Error::protocol_error: status.set("照片或视频格式无效"); break;
                 case pxa::Error::limit_exceeded: status.set("文件较大，暂时无法查看"); break;
                 case pxa::Error::cancelled: status.set("操作已取消，可重新打开"); break;
@@ -203,7 +215,7 @@ struct CameraApp {
         selected = video_mode ? video_profile : photo_profile;
         show_profile();
         if (!(video_mode ? video : photo)) status.set("设备未提供此方向的拍摄档位");
-        if (selected != previous && running) { restart=true; preview=false; photograph=false; }
+        if (selected != previous && running) switch_preview();
     }
     void toggle_orientation() {
         if (delete_target || deleting) return;
@@ -641,7 +653,8 @@ struct CameraApp {
             auto prepared=co_await client.preview(port);
             if (prepared) { image.emplace(std::move(*prepared)); dirty=true; co_return pxa::Result<void>{}; }
             if (prepared.error()==pxa::Error::unsupported) { native_preview=false; break; }
-            if (prepared.error()!=pxa::Error::would_block) co_return std::unexpected(prepared.error());
+            if (prepared.error()!=pxa::Error::would_block && prepared.error()!=pxa::Error::busy)
+                co_return std::unexpected(prepared.error());
             if (!foreground) co_return std::unexpected(pxa::Error::cancelled);
             if (Clock::now()>deadline) co_return std::unexpected(pxa::Error::timed_out);
             if (auto yielded=co_await context->clock().yield(); !yielded) co_return yielded;
@@ -684,6 +697,7 @@ struct CameraApp {
         permission = std::move(*grant);
         const auto deadline = Clock::now() + std::chrono::seconds(20);
         active_profile=selected;
+        const auto mode = video_mode;
         const auto requested_profile = profiles[active_profile];
         while (foreground && (preview || photograph || record)) {
             auto opened = co_await client.open_port(camera_info, PXA_PERIPHERALS_MODE_STREAM, requested_profile.id, 0, permission);
@@ -692,6 +706,7 @@ struct CameraApp {
                 co_return std::unexpected(opened.error());
             if (auto yielded = co_await context->clock().yield(); !yielded) co_return yielded;
         }
+        if (!port || !foreground || album || restart) co_return pxa::Result<void>{};
         active_frame_limit = requested_profile.max_frame_bytes;
         const bool h264 = requested_profile.encoding == PXA_VISION_H264;
         fast_record_preview = h264 && client.version_minor() >= 10;
@@ -699,7 +714,6 @@ struct CameraApp {
         next_record_preview = {};
         native_preview = true;
         measured_at = Clock::now(); measured_frames = 0; paint_us = 0; paint_calls = 0;
-        status.set("");
         while (foreground && (preview || photograph || record || video_file)) {
             if (!record && video_file) break;
             if (!preview && !photograph && !record) break;
@@ -741,6 +755,12 @@ struct CameraApp {
                 const auto showing=Clock::now();
                 if (!photo_shown) {
                     if (auto shown=co_await show_preview(client,h264 ? 0 : saved_offset,h264 ? 0 : saved_size); !shown) co_return shown;
+                    if (!preview_ready && !restart && selected==active_profile && foreground && !album) {
+                        preview_ready=true;
+                        last_ready_profile[mode]=requested_profile.id;
+                        status.set(recovering_profile ? "内存暂时不足，已恢复可用画质" : "");
+                        recovering_profile=false;
+                    }
                 }
                 preview_us+=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-showing).count();
                 count_preview();
@@ -754,6 +774,7 @@ struct CameraApp {
         if (!client) result = std::unexpected(client.error());
         else result = co_await capture_loop(*client);
         fast_record_preview = false;
+        preview_ready=false;
         port.reset(); permission.reset();
         (void)context->window().keep_screen_on(foreground);
         auto finalized = co_await finish_video();
@@ -779,7 +800,17 @@ struct CameraApp {
                 break;
             }
         }
-        if (!result && !restart) co_return result;
+        if (!result && !restart && !recovering_profile && foreground && !album &&
+            result.error()==pxa::Error::resource_limit) {
+            if (const auto fallback=camera_profiles::recover(profile_span(),active_profile,last_ready_profile[video_mode])) {
+                selected=*fallback;
+                (video_mode ? video_profile : photo_profile)=selected;
+                show_profile();
+                log("Camera memory recovery to profile "+std::to_string(profiles[selected].id));
+                recovering_profile=restart=true;
+            }
+        }
+        if (!result && !restart && foreground && !album) co_return result;
         co_return pxa::Result<void>{};
     }
     void start() {
@@ -790,18 +821,29 @@ struct CameraApp {
             preview = photograph = record = false;
             status.set("摄像头档位尚未就绪"); return;
         }
-        running = true; status.set("正在打开摄像头");
+        running = true; preview_ready=false; status.set("正在打开摄像头");
         (void)context->window().keep_screen_on(true);
         if (auto task = context->tasks().start(run()); !task) fail(task.error());
     }
+    void switch_preview() {
+        recovering_profile=false;
+        preview_ready=false;
+        if (running || saving_photo) {
+            restart=true; preview=false; photograph=false;
+            status.set("正在切换画质");
+        } else {
+            image.reset(); dirty=true; paint();
+            start();
+        }
+    }
     void take_photo() {
         if (delete_target || deleting) return;
-        if (restart) { status.set("正在切换画质，请稍候"); return; }
+        if (restart || (running && !preview_ready)) { status.set("正在切换画质，请稍候"); return; }
         photograph = true; start();
     }
     void toggle_record() {
         if (delete_target || deleting) return;
-        if (!record && restart) { status.set("正在切换画质，请稍候"); return; }
+        if (!record && (restart || (running && !preview_ready))) { status.set("正在切换画质，请稍候"); return; }
         if (!record && saving_photo) { status.set("正在保存照片"); return; }
         if (!record && video_file) return;
         record = !record;
@@ -822,8 +864,7 @@ struct CameraApp {
         }
         (video_mode ? video_profile : photo_profile) = selected;
         show_profile();
-        if (running) { restart=true; preview=false; photograph=false; }
-        else { preview=true; start(); }
+        switch_preview();
     }
     void refresh_video_controls() {
         const int state=delete_target || deleting ? 2 : chrome.get() ? 1 : 0;
@@ -904,7 +945,7 @@ struct CameraApp {
             const bool restore=delete_matches(target);
             deleting=false;
             if (restore) {
-                loading=true;
+                loading=true; loading_epoch=target.epoch;
                 auto loaded=co_await scan_album(target.sequence,target.epoch,target.name);
                 if (!loaded) log("Camera restore after delete: "+std::to_string(int(loaded.error())));
             }
@@ -1120,12 +1161,9 @@ struct CameraApp {
     pxa::Task<bool> show_photo_native(uint32_t epoch) {
         const auto header=std::min<uint64_t>(read_body.size(),media_size);
         if (!header || media_size>viewing_jpeg_limit) co_return false;
-        // Private files can support sequential reads without advertising the
-        // scoped READ_AT feature. The newly opened viewer file is at byte 0.
-        auto received=playback_file.read(std::span(read_body).first(header));
-        if (!received || !*received || !current_media(epoch)) co_return false;
-        playback_file_position=*received;
-        const auto dimensions=camera_media::jpeg_size(std::span(read_body).first(*received));
+        auto prefix=std::span(read_body).first(header);
+        if (auto read=co_await read_playback(0,prefix); !read || !current_media(epoch)) co_return false;
+        const auto dimensions=camera_media::jpeg_size(prefix);
         if (!dimensions.width || !dimensions.height) co_return false;
         camera_media::MovieInfo still{};
         still.size=dimensions;
@@ -1138,9 +1176,32 @@ struct CameraApp {
         if (!decoded || !*decoded || !current_media(epoch)) co_return false;
         co_return bool(video_output.show());
     }
+    pxa::Task<pxa::Asset> decode_album_photo(const std::string& path, uint32_t epoch) {
+        auto options=image_options();
+        options.max_width=options.max_height=512;
+        options.max_pixels=512*512;
+        // Assets checks the requested encoded limit before reading any bytes.
+        // The camera capture ceiling can be larger than the file decoder's.
+        options.max_encoded_bytes=uint32_t(media_size);
+        for (unsigned attempt=0; ; ++attempt) {
+            auto file=co_await context->fs().open(path,pxa::OpenMode::read);
+            if (!file) co_return std::unexpected(file.error());
+            if (!current_media(epoch)) co_return std::unexpected(pxa::Error::cancelled);
+            auto decoded=co_await context->assets().decode_image(std::move(*file),options);
+            if (decoded || attempt || !current_media(epoch) ||
+                (decoded.error()!=pxa::Error::resource_limit && decoded.error()!=pxa::Error::busy &&
+                 decoded.error()!=pxa::Error::would_block))
+                co_return decoded;
+            options.max_width=options.max_height=160;
+            options.max_pixels=160*160;
+            if (auto yielded=co_await context->clock().yield(); !yielded)
+                co_return std::unexpected(yielded.error());
+            if (!current_media(epoch)) co_return std::unexpected(pxa::Error::cancelled);
+        }
+    }
     pxa::Task<void> scan_album(uint32_t requested, uint32_t epoch, std::string requested_name={}) {
-        struct LoadingGuard { bool& active; ~LoadingGuard() { active = false; } } guard{loading};
-        while ((running || saving_photo) && foreground && album && epoch == media_epoch) {
+        AlbumLoad guard{*this,epoch};
+        while ((running || saving_photo || thumbnail_loading) && foreground && album && epoch == media_epoch) {
             if (auto yielded = co_await context->clock().yield(); !yielded) co_return yielded;
         }
         if (!foreground || !album || gallery || epoch != media_epoch) co_return pxa::Result<void>{};
@@ -1166,6 +1227,7 @@ struct CameraApp {
             if (requested && id > requested && (!newer_media || id < newer_media)) newer_media = id;
         }
         if (!foreground || !album || gallery || epoch != media_epoch) co_return pxa::Result<void>{};
+        (void)directory->close();
         if (!requested && chosen) co_return co_await scan_album(chosen, epoch, std::move(newest_name));
         media_sequence = chosen; media_name = std::move(newest_name); media_size = newest_size;
         album_title.set(album_video ? "视频" : "照片");
@@ -1178,7 +1240,20 @@ struct CameraApp {
             status.set("文件较大，暂时无法查看"); loading=false; refresh();
             co_return pxa::Result<void>{};
         }
-        auto opened = co_await context->fs().open("album/" + media_name, pxa::OpenMode::read);
+        const auto path="album/"+media_name;
+        if (!album_video) {
+            auto decoded=co_await decode_album_photo(path,epoch);
+            if (!current_media(epoch)) co_return pxa::Result<void>{};
+            if (decoded) {
+                log("Camera photo opened: "+media_name+" bytes="+std::to_string(media_size));
+                image.emplace(std::move(*decoded));
+                refresh();
+                co_return pxa::Result<void>{};
+            }
+            if (decoded.error()!=pxa::Error::unsupported && decoded.error()!=pxa::Error::limit_exceeded)
+                co_return std::unexpected(decoded.error());
+        }
+        auto opened = co_await context->fs().open(path, pxa::OpenMode::read);
         if (!current_media(epoch)) co_return pxa::Result<void>{};
         if (!opened) co_return std::unexpected(opened.error());
         playback_file = std::move(*opened); playback_file_position=UINT64_MAX;
@@ -1202,18 +1277,11 @@ struct CameraApp {
         } else {
             auto native=co_await show_photo_native(epoch);
             if (!current_media(epoch)) { video_output.reset(); (void)playback_file.close(); co_return pxa::Result<void>{}; }
+            (void)playback_file.close();
             if (!native || !*native) {
                 video_output.reset();
-                // The native attempt may have moved the ordinary file cursor.
-                if (playback_file_position!=UINT64_MAX) {
-                    auto start=co_await playback_file.seek(0);
-                    if (!start) co_return std::unexpected(start.error());
-                }
-                auto decoded = co_await context->assets().decode_image(std::move(playback_file), image_options());
-                if (!current_media(epoch)) co_return pxa::Result<void>{};
-                if (!decoded) co_return std::unexpected(decoded.error());
-                image.emplace(std::move(*decoded));
-            } else (void)playback_file.close();
+                co_return std::unexpected(native ? pxa::Error::limit_exceeded : native.error());
+            }
         }
         loading = false; refresh();
         co_return pxa::Result<void>{};
@@ -1224,7 +1292,8 @@ struct CameraApp {
         if (playback_decoder) { opus_decoder_destroy(playback_decoder); playback_decoder=nullptr; }
         shutter_label.set(album_video ? "播放" : "");
         status.set("正在读取相册");
-        if (auto task = context->tasks().start(scan_album(requested, ++media_epoch, std::move(requested_name))); !task) fail(task.error());
+        loading_epoch=++media_epoch;
+        if (auto task = context->tasks().start(scan_album(requested, loading_epoch, std::move(requested_name))); !task) fail(task.error());
     }
     void open_album() {
         if (delete_target || deleting) return;
@@ -1235,10 +1304,11 @@ struct CameraApp {
     }
     void close_album() {
         if (delete_target || deleting) return;
-        if (loading || playing) {
+        if (loading || playing || thumbnail_loading) {
             pending_back=BackTarget::camera; playing=false; speaker.reset(); ++media_epoch; return;
         }
         ++media_epoch; gallery_reload=false; playback_file.close(); video_output.reset(); image.reset(); album=gallery=false;
+        playback_cache.reset();
         if (playback_decoder) { opus_decoder_destroy(playback_decoder); playback_decoder=nullptr; }
         for (auto& item:items) item.thumbnail.reset();
         chrome.set(true); shutter_label.set(""); refresh(); preview=true; start();
@@ -1263,8 +1333,7 @@ struct CameraApp {
             video_mode = video;
             selected = video_mode ? video_profile : photo_profile;
             if (profile_count) show_profile();
-            if (running) { restart=true; preview=false; photograph=false; }
-            else if (profile_count) start();
+            if (profile_count) switch_preview();
         }
         refresh();
     }
@@ -1324,11 +1393,11 @@ struct CameraApp {
         if (auto task = context->tasks().start(play_video(media_epoch)); !task) fail(task.error());
     }
     pxa::Task<pxa::Asset> make_thumbnail(std::string path, uint64_t size, bool video, uint32_t* duration=nullptr) {
-        if (!video && size>viewing_jpeg_limit) co_return std::unexpected(pxa::Error::limit_exceeded);
+        if (!video && (!size || size>viewing_jpeg_limit)) co_return std::unexpected(pxa::Error::limit_exceeded);
         auto file=co_await context->fs().open(path,pxa::OpenMode::read);
         if (!file) co_return std::unexpected(file.error());
-        const pxa::ImageDecodeOptions options{.max_width=64,.max_height=64,.max_pixels=4096,
-            .max_encoded_bytes=viewing_jpeg_limit,.formats=pxa::ImageFormats::jpeg};
+        pxa::ImageDecodeOptions options{.max_width=64,.max_height=64,.max_pixels=4096,
+            .max_encoded_bytes=video ? viewing_jpeg_limit : uint32_t(size),.formats=pxa::ImageFormats::jpeg};
         if (!video) co_return co_await context->assets().decode_image(std::move(*file),options);
         auto parsed=co_await read_movie(*file,size);
         if (!parsed) co_return std::unexpected(parsed.error());
@@ -1339,7 +1408,8 @@ struct CameraApp {
         const auto chunk_header=header.matroska ? camera_media::mkv_block_header_bytes : 8u;
         if (auto read=co_await read_exact(*file,header.data,chunk_header); !read) co_return std::unexpected(read.error());
         const auto length=header.matroska ? camera_media::mkv_block(std::span(read_body).first(chunk_header),header.data,header.end).size : camera_media::frame_bytes(std::span(read_body).first(8),header.data,header.end);
-        if (!length) co_return std::unexpected(pxa::Error::protocol_error);
+        if (!length || length>viewing_jpeg_limit) co_return std::unexpected(pxa::Error::limit_exceeded);
+        options.max_encoded_bytes=length;
         auto client=co_await ports::open(*context);
         if (!client) co_return std::unexpected(client.error());
         auto frame=co_await client->file_frame(*file,header.data+chunk_header,length,read_cookie);
@@ -1347,8 +1417,8 @@ struct CameraApp {
         co_return co_await context->assets().decode_image(std::move(*frame),options);
     }
     pxa::Task<void> scan_grid(uint32_t anchor, bool newer, uint32_t epoch, size_t limit) {
-        struct LoadingGuard { bool& value; ~LoadingGuard() { value=false; } } guard{loading};
-        while ((running || saving_photo) && foreground && album && epoch==media_epoch) {
+        AlbumLoad guard{*this,epoch};
+        while ((running || saving_photo || thumbnail_loading) && foreground && album && epoch==media_epoch) {
             if (auto yielded=co_await context->clock().yield(); !yielded) co_return yielded;
         }
         if (!foreground || !gallery || epoch!=media_epoch) co_return pxa::Result<void>{};
@@ -1374,15 +1444,21 @@ struct CameraApp {
             items[at]=AlbumItem{(**entry).bytes,id,0,(**entry).info.size,{}};
         }
         if (!foreground || !gallery || epoch!=media_epoch) co_return pxa::Result<void>{};
+        (void)directory->close();
         if (newer) std::reverse(items.begin(),items.begin()+item_count);
         grid_has_newer=item_count && items[0].sequence<newest;
         grid_has_older=item_count && items[item_count-1].sequence>oldest;
         page_label.set(std::to_string(grid_page+1)+" / "+std::to_string(std::max<size_t>(1,(media_total+limit-1)/limit))+
             " · "+std::to_string(media_total)+(album_video ? " 段" : " 张"));
         status.set(std::to_string(media_total)+(album_video ? " 段视频" : " 张照片")); refresh();
+        loading=false;
+        struct Thumbnails { bool& busy; ~Thumbnails() { busy=false; } } thumbnail_guard{thumbnail_loading};
+        thumbnail_loading=true;
         for (size_t i=0;i<item_count;++i) {
-            auto thumbnail=co_await make_thumbnail("album/"+items[i].name,items[i].size,album_video,&items[i].duration);
+            uint32_t duration=0;
+            auto thumbnail=co_await make_thumbnail("album/"+items[i].name,items[i].size,album_video,&duration);
             if (!foreground || !gallery || epoch!=media_epoch) co_return pxa::Result<void>{};
+            items[i].duration=duration;
             if (thumbnail) items[i].thumbnail.emplace(std::move(*thumbnail));
             dirty=true;
         }
@@ -1393,7 +1469,8 @@ struct CameraApp {
         if (loading || playing) return;
         loading=true; grid_anchor=anchor; grid_newer=newer; page_size=size_t(grid_columns*grid_rows);
         status.set("正在读取相册"); page_label.set("正在读取");
-        if (auto task=context->tasks().start(scan_grid(anchor,newer,++media_epoch,page_size)); !task) fail(task.error());
+        loading_epoch=++media_epoch;
+        if (auto task=context->tasks().start(scan_grid(anchor,newer,loading_epoch,page_size)); !task) fail(task.error());
     }
     void grid_previous() {
         if (delete_target || deleting) return;
@@ -1509,7 +1586,7 @@ struct CameraApp {
         if (updated && *updated) { refresh(); if (album && gallery) gallery_reload=true; }
         if (window_portrait && *window_portrait != portrait_capture && !record && !video_file && !photograph)
             orient_profiles(*window_portrait);
-        if (foreground && pending_back!=BackTarget::none && !loading && !deleting && !delete_target) {
+        if (foreground && pending_back!=BackTarget::none && !loading && !thumbnail_loading && !deleting && !delete_target) {
             const auto target=pending_back; pending_back=BackTarget::none;
             if (target==BackTarget::camera) close_album(); else return_to_grid();
         }
@@ -1517,9 +1594,11 @@ struct CameraApp {
             gallery_reload=false;
             if (gallery) load_grid(grid_anchor,grid_newer); else load_album(media_sequence);
         }
-        if (foreground && restart && !running) {
+        if (foreground && !album && restart && !running) {
+            if (saving_photo) { paint(); return updated; }
             restart = false; preview = true;
             image.reset(); dirty = true;
+            paint();
             start();
         }
         if (foreground && record && preview && port && fast_record_preview && !record_preview_pending) {

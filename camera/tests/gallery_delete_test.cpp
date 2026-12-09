@@ -367,6 +367,7 @@ void background_during_photo_decode_drops_late_asset() {
     assert(camera().loading && !camera().image && asset_pending.size()==1);
     event_phase();camera().on_background(*camera().context);
     auto request=std::move(asset_pending.front());asset_pending.pop_front();
+    assert(pxa::wire::get32(request.bytes.data()+20)==photo_fixture.size());
     const auto decoded=next_handle++;
     std::array<std::byte,36> body{};
     pxa::wire::put64(body.data(),decoded);body[8]=std::byte(pxa::AssetKind::image);
@@ -484,6 +485,7 @@ void repeated_photo_saves_and_full_disk() {
     assert(app.context->tasks().start(app.capture_loop(ports::Client(*app.context,11))));
     reply_handle(11,2);
     const auto port=reply_handle(ports::service_id,PXA_PERIPHERALS_OPEN);
+    app.preview_ready=true;
     const std::byte* reused_buffer=nullptr;
     for (unsigned shot=0;shot<4;++shot) {
         // The first three shots form a burst. The fourth hits a full volume.
