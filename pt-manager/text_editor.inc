@@ -82,10 +82,8 @@ void document_back() {
     hide_document_input();
     if (stash_window() && doc.patches.empty() && !doc.draft_dirty)
         run(discard_document());
-    else {
-        screen = Screen::discard;
-        refresh();
-    }
+    else
+        show(Screen::discard);
 }
 Task<void> history_window(bool forward) {
     capture_edit();
@@ -253,7 +251,7 @@ Task<void> prepare_save() {
         co_return Result<void>{};
     }
     hide_document_input();
-    screen = Screen::save_confirm;
+    show(Screen::save_confirm);
     co_return Result<void>{};
 }
 Task<void> publish_document() {
@@ -330,28 +328,32 @@ Task<void> publish_document() {
         r = co_await scan(1 - side);
     co_return r;
 }
+int document_button() const { return w < 220 ? 26 : w < 360 ? 33 : 40; }
 void draw_document(Commands &c) {
     bool discard = screen == Screen::discard;
-    c.rect(x0, y0, w, 44, bar);
-    icon(c, Icon::back, x0 + 21, y0 + 22, white);
-    label(c, x0 + 43, y0, w - (doc.hex ? 157 : 191), 44, white,
-          name_line((doc.changed ? "* " : "") + doc.name, w - (doc.hex ? 157 : 191)), 1);
+    int button = document_button(), top_bar = page_header(), mid = y0 + top_bar / 2;
+    int title_width = w - (doc.hex ? 4 : 5) * button;
+    icon(c, Icon::back, x0 + button / 2, mid, white);
+    label(c, x0 + button, y0, title_width, top_bar, white,
+          title_width >= 18 ? name_line((doc.changed ? "* " : "") + doc.name, title_width) : "", 0);
     if (!doc.hex)
-        icon(c, Icon::search, x0 + w - 131, y0 + 22, white);
-    icon(c, Icon::undo, x0 + w - 95, y0 + 22, doc.undo.empty() ? dim : white);
-    icon(c, Icon::redo, x0 + w - 58, y0 + 22, doc.redo.empty() ? dim : white);
-    icon(c, Icon::save, x0 + w - 21, y0 + 22, white);
+        icon(c, Icon::search, x0 + w - 7 * button / 2, mid, white);
+    icon(c, Icon::undo, x0 + w - 5 * button / 2, mid, doc.undo.empty() ? dim : white);
+    icon(c, Icon::redo, x0 + w - 3 * button / 2, mid, doc.redo.empty() ? dim : white);
+    icon(c, Icon::save, x0 + w - button / 2, mid, white);
+    if ((screen == Screen::save_confirm || discard) && key_navigation)
+        draw_focus(c, x0 + choice_focus * (w / 2), y0 + h / 2, w / 2, confirm_footer());
     if (screen == Screen::save_confirm) {
-        label(c, x0 + 8, y0 + 53, w - 16, 50, ink,
-              doc.copy ? "确认另存编辑后的副本？" : "用 .bak 替换原文件？", 2, 1);
-        label(c, x0, y0 + h / 2, w / 2, 46, teal, "继续编辑", 1, 1);
-        label(c, x0 + w / 2, y0 + h / 2, w / 2, 46, teal, "确认保存", 1, 1);
+        label(c, x0 + 8, y0 + top_bar, w - 16, h / 2 - top_bar, ink,
+              doc.copy ? "确认另存编辑后的副本？" : "用 .bak 替换原文件？", w < 220 ? 0 : 1, 1);
+        label(c, x0, y0 + h / 2, w / 2, confirm_footer(), teal, "继续编辑", 0, 1);
+        label(c, x0 + w / 2, y0 + h / 2, w / 2, confirm_footer(), teal, "确认保存", 0, 1);
         return;
     }
     if (discard) {
-        label(c, x0 + 12, y0 + 50, w - 24, 46, ink, "放弃未保存的修改？", 2, 1);
-        label(c, x0, y0 + h / 2, w / 2, 46, teal, "继续编辑", 1, 1);
-        label(c, x0 + w / 2, y0 + h / 2, w / 2, 46, 0xb44741ff, "放弃修改", 1, 1);
+        label(c, x0 + 8, y0 + top_bar, w - 16, h / 2 - top_bar, ink, "放弃未保存的修改？", w < 220 ? 0 : 1, 1);
+        label(c, x0, y0 + h / 2, w / 2, confirm_footer(), teal, "继续编辑", 0, 1);
+        label(c, x0 + w / 2, y0 + h / 2, w / 2, confirm_footer(), 0xb44741ff, "放弃修改", 0, 1);
         return;
     }
     const auto &message = doc.message.empty() ? status : doc.message;
@@ -359,22 +361,22 @@ void draw_document(Commands &c) {
         auto hint = !message.empty() ? message
                                      : (!doc.archive && panes[doc.side].writable ? "将另存到当前目录"
                                                                                  : "将另存到文件空间");
-        label(c, x0 + 8, y0 + 44, w - 16, 23, teal, name_line(hint, w - 16), 0);
+        label(c, x0 + 8, y0 + top_bar, w - 16, 22, teal, name_line(hint, w - 16), 0);
     }
-    int top = (!message.empty() || doc.copy) ? 69 : 47;
-    document_box.set(TextInputBox{{x0 + 8, y0 + top, w - 16, h - top - 32}, !busy, Font::body, ink});
-    c.rect(x0, y0 + h - 31, w, 1, edge);
+    int top = top_bar + ((!message.empty() || doc.copy) ? 24 : 3);
+    document_box.set(TextInputBox{{x0 + 6, y0 + top, w - 12, bottom() - top}, !busy, Font::body, ink});
+    c.rect(x0, y0 + bottom(), w, 1, edge);
     std::string meta = (doc.hex ? "HEX  " : "UTF-8  ") + std::to_string(doc.index + 1) + " / " +
                        std::to_string(page_count());
-    label(c, x0 + 28, y0 + h - 30, w - 56, 30, dim, meta, 0, 1);
+    label(c, x0 + 28, y0 + bottom(), w - 56, footer_h, dim, meta, 0, 1);
     if (doc.index)
-        icon(c, Icon::back, x0 + 17, y0 + h - 15, teal);
+        icon(c, Icon::back, x0 + 17, y0 + bottom() + footer_h / 2, teal);
     if (doc.index + 1 < page_count())
-        icon(c, Icon::forward, x0 + w - 18, y0 + h - 15, teal);
+        icon(c, Icon::forward, x0 + w - 18, y0 + bottom() + footer_h / 2, teal);
 }
 void tap_document(int x, int y) {
     if (screen == Screen::save_confirm) {
-        if (y >= h / 2 && y < h / 2 + 46) {
+        if (y >= h / 2 && y < h / 2 + confirm_footer()) {
             if (x >= w / 2)
                 run(publish_document());
             else {
@@ -385,7 +387,7 @@ void tap_document(int x, int y) {
         return;
     }
     if (screen == Screen::discard) {
-        if (y >= h / 2 && y < h / 2 + 46) {
+        if (y >= h / 2 && y < h / 2 + confirm_footer()) {
             if (x >= w / 2)
                 run(discard_document());
             else {
@@ -395,20 +397,21 @@ void tap_document(int x, int y) {
         }
         return;
     }
-    if (y < 44) {
-        if (x < 43)
+    const int button = document_button();
+    if (y < page_header()) {
+        if (x < button)
             document_back();
-        else if (x >= w - 39) {
+        else if (x >= w - button) {
             (void)document_ime.hide_keyboard();
             run(prepare_save());
-        } else if (x >= w - 113)
-            run(history_window(x >= w - 77));
-        else if (!doc.hex && x >= w - 149) {
+        } else if (x >= w - 3 * button)
+            run(history_window(x >= w - 2 * button));
+        else if (!doc.hex && x >= w - 4 * button) {
             capture_edit();
             hide_document_input();
             action(Action::find_text);
         }
-    } else if (y >= h - 31) {
+    } else if (y >= bottom()) {
         capture_edit();
         if (x < 38 && doc.index)
             run(turn_window(doc.index - 1));

@@ -188,8 +188,7 @@ void order_menu() {
     panel = false;
     for (unsigned i = 0; i < std::size(orders); ++i)
         choices.emplace_back(Action::set_order, orders[i]);
-    screen = Screen::menu;
-    refresh();
+    show(Screen::menu);
 }
 Task<void> set_order(int s, Order value) {
     std::array setting{std::byte(value)};
@@ -208,7 +207,7 @@ std::vector<Hit> hits;
 std::string query, search_note;
 unsigned result_page = 0;
 bool search_running = false;
-int result_rows() const { return std::max(1, (bottom() - list_top) / row_h); }
+int result_rows() const { return std::max(1, (bottom() - header_h) / row_h); }
 int result_pages() const { return std::max(1, (int(hits.size()) + result_rows() - 1) / result_rows()); }
 bool add_hit(std::string path, Kind kind) {
     if (hits.size() == hit_limit) {
@@ -296,6 +295,7 @@ Task<void> search(int s, std::string text) {
     auto needle = lower(query);
     hits.clear();
     result_page = 0;
+    result_focus = -1;
     search_note.clear();
     search_running = true;
     screen = Screen::results;
@@ -323,7 +323,7 @@ Task<void> locate_hit(int s, std::string path) {
     p.focus = p.row_index(leaf);
     if (p.focus < 0)
         co_return std::unexpected(Error::not_found);
-    p.scroll.layout(list_top, bottom(), row_h, 1 + p.rows.size() + (p.more || p.page));
-    p.scroll.ensure(p.focus + 1);
+    layout_scroll(p);
+    p.scroll.ensure(p.focus + parent_rows(p));
     co_return Result<void>{};
 }

@@ -71,9 +71,9 @@ void bookmark_menu() {
     if (choices.empty()) {
         status = "暂无书签";
         screen = Screen::list;
+        refresh();
     } else
-        screen = Screen::menu;
-    refresh();
+        show(Screen::menu);
 }
 Task<void> visit_bookmark(size_t slot) {
     auto b = *bookmarks[slot];

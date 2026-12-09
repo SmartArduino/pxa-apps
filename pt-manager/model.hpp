@@ -103,6 +103,7 @@ struct Pane {
     };
     std::vector<RowLabel> labels;
     int label_width = -1;
+    bool label_inline_detail = false;
     bool bar_drawn = false;
     std::optional<Item> lookahead;
     unsigned page = 0, revision = 0;

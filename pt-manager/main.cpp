@@ -43,6 +43,7 @@ enum class Action {
     move,
     filter,
     refresh,
+    sync,
     info,
     extract,
     extract_all,
@@ -108,7 +109,9 @@ struct Manager {
     std::array<std::byte, 16 * 1024> transfer_buffer;
     Screen screen = Screen::list;
     Action edit_action = Action::file, confirm_action = Action::remove;
-    int active = 0, x0 = 0, y0 = 0, w = 320, h = 320, row_h = 43, line_offset = 0;
+    int active = 0, x0 = 0, y0 = 0, w = 320, h = 240, row_h = 26, line_offset = 0;
+    bool single_pane = false;
+    int list_top = 34, header_h = 34, footer_h = 30;
     int finger_side = 0, down_x = 0, down_y = 0;
     bool visible = false, started = false, busy = false, thumb_running = false, dirty = true;
     bool extracting = false, cancelled = false, showing_info = false, pending_info = false;
@@ -117,13 +120,28 @@ struct Manager {
     uint64_t last_motion = 0;
     PointerCapture capture;
     PressGesture press;
+    pxa::input::Controller controller;
+    bool key_navigation = false;
+    int choice_focus = 0, menu_first = 0, result_focus = -1;
+    uint32_t repeat_key = 0;
+    uint64_t repeat_at = 0;
     static uint64_t now() {
         timespec t{};
         clock_gettime(CLOCK_MONOTONIC, &t);
         return uint64_t(t.tv_sec) * 1000 + t.tv_nsec / 1000000;
     }
-    int bottom() const { return h - 44; }
-    static constexpr int list_top = 54;
+    int bottom() const { return h - footer_h; }
+    int page_header() const { return h < 340 ? 34 : 44; }
+    int confirm_footer() const { return h < 200 ? 34 : 42; }
+    PixelRect confirm_bounds() const {
+        int width = std::min(364, w - 8), height = std::min(144, h - 8);
+        return {(w - width) / 2, (h - height) / 2, width, height};
+    }
+    bool pane_visible(int side) const { return !single_pane || side == active; }
+    int pane_at(int x) const { return single_pane ? active : int(x >= w / 2); }
+    int parent_rows(const Pane &p) const { return p.archive || !p.path.empty(); }
+    int pane_rows(const Pane &p) const { return parent_rows(p) + p.rows.size() + (p.more || p.page); }
+    void layout_scroll(Pane &p) { p.scroll.layout(list_top, bottom(), row_h, pane_rows(p)); }
     void refresh_pane(int side) {
         pane_damage |= 1u << side;
         dirty = true;
@@ -135,6 +153,12 @@ struct Manager {
         dirty = true;
         if (visible)
             set_ticking(true);
+    }
+    void show(Screen next) {
+        screen = next;
+        choice_focus = menu_first = 0;
+        repeat_key = 0;
+        refresh();
     }
     std::string private_path(std::string_view path) const {
         return path.empty() ? "files" : join("files", path);
@@ -807,10 +831,11 @@ struct Manager {
         unsigned candidates = 0;
         for (int side : {active, 1 - active}) {
             auto &p = panes[side];
-            if (p.archive)
+            if (!pane_visible(side) || p.archive)
                 continue;
-            for (int i = std::max(0, p.scroll.first() - 1);
-                 i < int(p.rows.size()) && p.scroll.y(i + 1) < bottom(); ++i) {
+            int first_item = parent_rows(p);
+            for (int i = std::max(0, p.scroll.first() - first_item);
+                 i < int(p.rows.size()) && p.scroll.y(i + first_item) < bottom(); ++i) {
                 auto &item = p.rows[i];
                 if (item.kind != Kind::image && item.kind != Kind::package)
                     continue;
@@ -822,7 +847,8 @@ struct Manager {
                 if (thumbs.size() >= 12) {
                     auto old = std::find_if(thumbs.rbegin(), thumbs.rend(), [&](auto &t) {
                         auto &q = panes[t.side];
-                        return t.index + 1 < q.scroll.first() || q.scroll.y(t.index + 1) >= bottom();
+                        int row = t.index + parent_rows(q);
+                        return !pane_visible(t.side) || row < q.scroll.first() || q.scroll.y(row) >= bottom();
                     });
                     if (old == thumbs.rend())
                         return;
@@ -1116,14 +1142,15 @@ struct Manager {
         if (!create && !places && sel.empty()) {
             add(Action::search, "搜索子目录");
             add(Action::order_menu, "排序方式");
+            if (!p.archive)
+                add(Action::sync, "同步到另一栏");
         }
         if (choices.empty()) {
             status = "请在另一栏打开可写目录";
             refresh();
             return;
         }
-        screen = places ? Screen::drawer : Screen::menu;
-        refresh();
+        show(places ? Screen::drawer : Screen::menu);
     }
     void submit() {
         if (screen != Screen::edit || busy)
@@ -1153,7 +1180,7 @@ struct Manager {
             break;
         }
         case Action::lan:
-            screen = Screen::share_choice;
+            show(Screen::share_choice);
             break;
         case Action::unpack_package:
             run(unpack_selected(active, selected().front()));
@@ -1183,7 +1210,7 @@ struct Manager {
                        {Action::open_hex, "十六进制编辑"},
                        {Action::edit_text, "文本编辑器"}};
             panel = true;
-            screen = Screen::menu;
+            show(Screen::menu);
             break;
         }
         case Action::external_view:
@@ -1191,7 +1218,7 @@ struct Manager {
                 run(external_view(active, selected().front()));
             else {
                 confirm_action = a;
-                screen = Screen::confirm;
+                show(Screen::confirm);
             }
             break;
         case Action::open_default:
@@ -1212,6 +1239,9 @@ struct Manager {
         case Action::refresh:
             run(scan(active));
             break;
+        case Action::sync:
+            run(visit(1 - active, location(active)));
+            break;
         case Action::extract:
         case Action::extract_all:
         case Action::extract_zip:
@@ -1219,7 +1249,7 @@ struct Manager {
         case Action::move:
         case Action::remove:
             confirm_action = a;
-            screen = Screen::confirm;
+            show(Screen::confirm);
             break;
         case Action::info:
             run(preview(active, selected().front(), true));
@@ -1246,14 +1276,14 @@ struct Manager {
     }
     void sync_editor() {
         if (screen == Screen::edit)
-            editor_box.set(TextInputBox{{x0 + 14, y0 + 54, w - 28, 37}, true, Font::body, ink});
+            editor_box.set(TextInputBox{{x0 + 10, y0 + page_header() + 4, w - 20, 34}, true, Font::body, ink});
     }
-    int choice_h() const {
-        return panel ? std::min(46, (h - 16 - panel_head() - 6) / std::max(1, (int(choices.size()) + 1) / 2))
-                     : std::min(44, (h - 62) / std::max(1, int(choices.size())));
+    int preview_start() const { return page_header() + (picture && !lines.empty() ? 65 : 25); }
+    int preview_rows() const { return std::max(1, (bottom() - preview_start()) / 21); }
+    bool preview_can_edit() const {
+        return !showing_info &&
+               (viewer == Action::open_text || panes[preview_side].rows[preview_index].kind == Kind::text);
     }
-    int preview_start() const { return picture && !lines.empty() ? 121 : 76; }
-    int preview_rows() const { return std::max(1, (h - preview_start() - 28) / 21); }
     void up() {
         auto &p = panes[active];
         if (p.archive) {
@@ -1285,28 +1315,21 @@ struct Manager {
             return;
         }
         if (screen == Screen::share_choice) {
-            if (x < 44 && y < 44)
+            if (x < 40 && y < page_header())
                 (void)on_back();
-            else if (y >= 50 && y < 150) {
-                const auto &pane = panes[active];
-                const auto base = y < 100 ? private_path(!pane.root && !pane.archive ? pane.path : "") : "";
-                want_awake = true;
-                transfer_revision = 0;
-                transfer = std::make_unique<FileTransfer>(base);
-                screen = Screen::transfer;
-                refresh();
-            }
+            else if (y >= page_header() && y < page_header() + 2 * share_row())
+                start_share((y - page_header()) / share_row());
             return;
         }
         if (screen == Screen::transfer) {
-            if (x < 44 && y < 44)
+            if (x < 40 && y < page_header())
                 close_transfer();
-            else if (y < 44 && x >= w - 44 && transfer->serving()) {
+            else if (y < page_header() && x >= w - 40 && transfer->serving()) {
                 want_awake = !want_awake;
                 sync_transfer_awake();
                 (void)ctx->window().toast(awake_requested ? "传输页保持亮屏" : "使用系统息屏时间");
                 refresh();
-            } else if (y < 44 && x >= w - 88 && x < w - 44) {
+            } else if (y < page_header() && x >= w - 80 && x < w - 40) {
                 transfer->cancel_file();
                 refresh();
             }
@@ -1328,17 +1351,12 @@ struct Manager {
         }
         if (screen == Screen::menu) {
             int index = menu_hit(x, y);
-            if (index >= 0) {
-                if (choices[index].first == Action::set_order) {
-                    screen = Screen::list;
-                    run(set_order(active, Order(index)));
-                } else if (choices[index].first == Action::go_bookmark) {
-                    screen = Screen::list;
-                    run(x >= popup_x() + popup_w() - 34 ? remove_bookmark(bookmark_slots[index])
-                                                        : visit_bookmark(bookmark_slots[index]));
-                } else
-                    action(choices[index].first);
-            } else if (!panel || y < menu_y() || y >= menu_y() + menu_height() || x < popup_x() ||
+            if (index >= 0)
+                activate_choice(index, x >= popup_x() + popup_w() - 34);
+            else if (menu_scrolls() && x >= popup_x() && x < popup_x() + popup_w() &&
+                     y >= menu_y() + menu_height() - choice_h() && y < menu_y() + menu_height())
+                scroll_menu(x < popup_x() + popup_w() / 2 ? -visible_choices() : visible_choices());
+            else if (!panel || y < menu_y() || y >= menu_y() + menu_height() || x < popup_x() ||
                        x >= popup_x() + popup_w() ||
                        (y < menu_y() + panel_head() && x >= popup_x() + popup_w() - 42)) {
                 release_held_item();
@@ -1348,81 +1366,63 @@ struct Manager {
             return;
         }
         if (screen == Screen::results) {
-            if (y < list_top) {
+            if (y < header_h) {
                 if (x < 45)
                     (void)on_back();
             } else if (y >= bottom()) {
                 int page = std::clamp(int(result_page) + (x < w / 2 ? -1 : 1), 0, result_pages() - 1);
                 result_page = page;
+                result_focus = -1;
                 refresh();
             } else {
-                unsigned row = (y - list_top) / row_h;
-                size_t i = result_page * result_rows() + row;
-                if (row < unsigned(result_rows()) && i < hits.size()) {
-                    auto path = std::move(hits[i].path);
-                    hits.clear();
-                    screen = Screen::list;
-                    run(locate_hit(active, std::move(path)));
-                }
+                unsigned row = (y - header_h) / row_h;
+                if (row < unsigned(result_rows()))
+                    open_result(result_page * result_rows() + row);
             }
             return;
         }
         if (screen == Screen::confirm) {
-            int cw = std::min(328, w - 20), left = (w - cw) / 2, top = (h - 144) / 2;
-            if (x < left || x >= left + cw || y < top || y >= top + 144) {
-                release_held_item();
-                screen = Screen::list;
-                refresh();
-                return;
-            }
-            if (y >= top + 99) {
-                screen = Screen::list;
-                refresh();
-                if (x >= w / 2)
-                    run(confirm_action == Action::external_default ? external_view(active, dispatch_index, true)
-                        : confirm_action == Action::external_view ? external_view(active, selected().front())
-                        : confirm_action == Action::extract_zip ? extract_external()
-                        : confirm_action == Action::extract || confirm_action == Action::extract_all
-                            ? extract(confirm_action)
-                            : batch(confirm_action));
-                else
-                    release_held_item();
-            }
+            auto dialog = confirm_bounds();
+            if (!dialog.contains(x, y))
+                confirm(false);
+            else if (y >= dialog.y + dialog.height - confirm_footer())
+                confirm(x >= w / 2);
             return;
         }
         if (screen == Screen::edit) {
-            if (y < 44 && x < 45)
+            if (y < page_header() && x < 40)
                 (void)on_back();
-            else if (y < 44 && x > w - 46)
+            else if (y < page_header() && x >= w - 40)
                 submit();
             return;
         }
         if (screen == Screen::preview) {
-            if (y < 45 && x >= w - 45 && !showing_info) {
+            if (y < page_header() && x >= w - 40 && !showing_info) {
                 run(preview(preview_side, preview_index, true));
                 return;
             }
-            if (y < 45 && x >= w - 87 &&
-                (viewer == Action::open_text || panes[preview_side].rows[preview_index].kind == Kind::text) &&
-                !showing_info) {
+            if (y < page_header() && x >= w - 80 && preview_can_edit()) {
                 run(start_document(preview_side, preview_index));
                 return;
             }
-            if (y < 45) {
+            if (y < page_header()) {
                 (void)on_back();
                 return;
             }
-            if (y >= h - 32 && preview_can_scroll())
+            if (y >= bottom() && preview_can_scroll())
                 scroll_preview((x < w / 2 ? -1 : 1) * preview_rows(), held);
             return;
         }
         if (y < list_top) {
-            if (x < 46)
+            const int button = header_button_w();
+            if (y >= header_h && single_pane)
+                switch_pane(x >= w / 2);
+            else if (x < button)
                 menu(false, true);
-            else if (x >= w - 46)
+            else if (x >= w - button)
                 menu();
-            else if (header_pager() && x >= w - 118)
-                turn_page(x >= w - 82);
+            else if (header_pager() && x >= w - 3 * button)
+                turn_page(x >= w - 2 * button);
             else if (held)
                 action(Action::filter);
             return;
@@ -1458,35 +1458,19 @@ struct Manager {
         }
         auto &p = panes[active];
         int row = (y - list_top + int(p.scroll.offset)) / row_h;
-        if (row == 0) {
+        int i = row - parent_rows(p);
+        if (i < 0) {
             up();
             return;
         }
-        int i = row - 1;
         if (i >= int(p.rows.size())) {
             if (i == int(p.rows.size()) && (p.more || p.page)) {
-                int px = x - (active ? w / 2 : 0);
-                turn_page(p.more && (!p.page || px >= w / 4));
+                auto bounds = pane_bounds(active);
+                turn_page(p.more && (!p.page || x + x0 >= bounds.x + bounds.width / 2));
             }
             return;
         }
-        auto &item = p.rows[i];
-        if (held) {
-            if (selected().empty()) {
-                held_index = i;
-                held_side = active;
-                held_revision = p.revision;
-            }
-            item.selected = true;
-            menu();
-            return;
-        }
-        if (!selected().empty()) {
-            item.selected = !item.selected;
-            refresh();
-            return;
-        }
-        run(open_item(active, i));
+        activate_item(i, held);
     }
     bool header_pager() const {
         const auto &p = panes[active];
@@ -1575,18 +1559,17 @@ struct Manager {
         }
         dispatch_index = i;
         confirm_action = Action::external_default;
-        screen = Screen::confirm;
-        refresh();
+        show(Screen::confirm);
         co_return Result<void>{};
     }
     void pointer(const CanvasPointer &e) {
         int x = e.x - x0, y = e.y - y0;
         if (busy) {
             if (search_running && e.action() == PointerPhase::down && x >= 0 && x < 45 && y >= 0 &&
-                y < list_top)
+                y < header_h)
                 cancelled = true;
             if (screen == Screen::preview && !showing_info && e.action() == PointerPhase::down && y >= 0 &&
-                y < 44 && x >= w - 45 && x < w)
+                y < page_header() && x >= w - 40 && x < w)
                 pending_info = true;
             return;
         }
@@ -1594,6 +1577,11 @@ struct Manager {
         if (e.action() == PointerPhase::down) {
             if (!capture.try_capture(e))
                 return;
+            if (key_navigation) {
+                key_navigation = false;
+                repeat_key = 0;
+                refresh();
+            }
             if (screen == Screen::list && !status.empty()) {
                 status.clear();
                 refresh();
@@ -1603,12 +1591,9 @@ struct Manager {
             set_ticking(true);
             finger_side = active;
             if (screen == Screen::list && x >= 0 && x < w && y >= list_top && y < bottom()) {
-                finger_side = x < w / 2 ? 0 : 1;
+                finger_side = pane_at(x);
                 panes[finger_side].scroll.down(y, t);
-                if (active != finger_side) {
-                    active = finger_side;
-                    refresh();
-                }
+                switch_pane(finger_side);
             }
             (void)press.update(e);
             return;
@@ -1641,7 +1626,7 @@ struct Manager {
         if (screen == Screen::list && down_y >= list_top && down_y < bottom() && std::abs(x - down_x) > 30 &&
             std::abs(y - down_y) < 20) {
             auto &p = panes[active];
-            int i = (down_y - list_top + int(p.scroll.offset)) / row_h - 1;
+            int i = (down_y - list_top + int(p.scroll.offset)) / row_h - parent_rows(p);
             if (i >= 0 && i < int(p.rows.size()))
                 p.rows[i].selected = !p.rows[i].selected;
             refresh();
@@ -1656,6 +1641,7 @@ struct Manager {
             c.text_box({x, y, width, height}, color, v, font, align, 1);
     }
 #include "view.inc"
+#include "controller.inc"
     auto view() {
         return Stack(
                    Canvas(canvas)
@@ -1698,6 +1684,8 @@ struct Manager {
             close_transfer();
         capture.reset();
         press.reset();
+        controller.reset();
+        repeat_key = 0;
         for (auto &p : panes) {
             p.scroll.dragging = false;
             p.scroll.velocity = 0;
@@ -1730,8 +1718,15 @@ struct Manager {
             refresh();
         if (visible && e.service == 4 && e.opcode == 0x8001) {
             uint64_t time = now();
+            if (repeat_key && time >= repeat_at) {
+                repeat_at = time + 95;
+                if (!busy)
+                    controller_action(repeat_key);
+            }
             if (screen == Screen::list && !busy) {
                 for (int side = 0; side < 2; ++side) {
+                    if (!pane_visible(side))
+                        continue;
                     auto &p = panes[side];
                     int previous = int(p.scroll.offset);
                     if (p.scroll.tick(time))
@@ -1751,7 +1746,8 @@ struct Manager {
             if (dirty)
                 draw();
             warm();
-            if (!transfer && !capture.active() && !dirty && !busy && !thumb_running && time - last_motion > 240)
+            if (!transfer && !capture.active() && !repeat_key && !dirty && !busy && !thumb_running &&
+                time - last_motion > 240)
                 set_ticking(false);
             return true;
         }
