@@ -143,6 +143,18 @@
       "source": "resources/ui/button-2.png",
       "path": "assets/ui/button-2.pxr",
       "encoding": "bgra8888"
+    },
+    {
+      "kind": "image",
+      "source": "resources/ui/controls.png",
+      "path": "assets/ui/controls.pxr",
+      "encoding": "bgra8888"
+    },
+    {
+      "kind": "image",
+      "source": "resources/ui/title-compact.png",
+      "path": "assets/ui/title-compact.pxr",
+      "encoding": "bgra8888"
     }
   ]
 }

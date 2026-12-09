@@ -25,6 +25,8 @@ int main(){
  for(int seed=1;seed<=20;seed++){
   start(s,uint32_t(seed));
   for(int frame=0;frame<22000&&s.mode==Mode::Running;frame++){
+   int safe=route_lane(s.distance,s.lane);if(s.lane!=safe)action(s,safe<s.lane?Action::Left:Action::Right);
+   if(s.hunt==Hunt::Approach&&s.hunt_time>.93f&&s.slide<=0)action(s,Action::Slide);
    if(s.next_turn-s.distance<12&&s.queued_turn!=s.turn_direction)action(s,s.turn_direction<0?Action::Left:Action::Right);
    for(int i=0;i<s.count;i++){auto&o=s.objects[i];float left=o.distance-s.distance;
     if(o.passed||left<0||left>s.speed*.30f)continue;
