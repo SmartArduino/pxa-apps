@@ -17,7 +17,7 @@ download size. After an explicit format change the primary action reads **Instal
 The catalog marks installed apps and available updates. **Installed** lists
 device apps and provides **Check updates**, which queries each installed app's
 detail endpoint rather than relying on the currently loaded, filtered catalog
-window. Individual lookup failures are reported as a partial check. **Downloads**
+window. Back from an update detail restores the previous scroll position in Installed. Individual lookup failures are reported as a partial check. **Downloads**
 retains verified packages in Host storage so
 they can be installed later or deleted. Failed downloads have removable entries
 for the current Store session. After confirmation and successful installation,
@@ -128,7 +128,10 @@ event, so the query follows the system keyboard, and the input's submitted
 event (its confirm key) applies the search.
 The search entry uses a centered, width-limited system-colored field with an
 inline hint and a clear icon that appears only after text is entered. Clearing
-the field patches the input in place, preserving the system keyboard.
+the field patches the input in place, preserving the system keyboard. The results
+header shows the submitted query. Its × button or system Back clears the search
+and keeps the selected category and sort. Submitting a different query while a
+page is loading replaces the pending selection.
 
 Safe area insets and the layout's own margins do not stack: the root only adds
 the part of an inset a screen margin does not already cover (`inset_padding`),
@@ -161,10 +164,15 @@ scrolling near the last row requests the next page without a button. A bounded
 ring of 12 entries evicts the oldest rows as needed. Initial taxonomy changes
 rebuild the catalog. Later pages append cards to the existing scroll object,
 keeping active gestures intact. Eviction replaces only the bounded list
-subtree and compensates the offset by the number of displaced rows. Download progress patches only its
-row's text and progress bar when the displayed percentage changes. Waiting for
-the next network chunk and checking each installed app do not redraw the whole
-surface; the update check redraws on entry and completion.
+subtree and compensates the offset by the number of displaced rows.
+Download progress patches its row when the displayed percentage changes.
+
+The Installed page requests signed version metadata with `check_only=true` for
+one app at a time. It also accepts full detail responses from older servers.
+The progress label updates after each lookup. Stop the scan from the header, or leave Installed to
+use the catalog immediately. Confirmed updates remain available after a stop.
+The completion message counts updates found during the scan and reports any
+failed checks. Lookups match the full publisher lineage and app ID.
 
 The catalog response budget starts at a power of two estimated from the
 viewport page size, with a 4 KiB minimum, and doubles on `limit-exceeded` up to
@@ -376,6 +384,7 @@ results from unmeasured hardware performance.
 
 The [Mosaico DPI and paging regression report](docs/mosaico-dpi-20261016/README.zh-CN.md)
 covers 305 DPI device font sizing and the deterministic `paged` probe mode.
+Pass `stress` in place of `paged` to run 100 pages followed by 1,000 scroll samples.
 The [screenshot viewer report](docs/screenshot-viewer-20261016/README.zh-CN.md)
 covers the single install action, zoom/pan, paging, scroll restoration, and six
 resolution/density/shape profiles with the production AOT and UI backend.

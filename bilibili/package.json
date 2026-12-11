@@ -1,8 +1,8 @@
 {
   "format": "pxa-package-source-0.2",
   "id": "pxa-bilibili",
-  "version": "0.4.83",
-  "release_sequence": 95,
+  "version": "0.4.102",
+  "release_sequence": 116,
   "min_sdk": [
     2,
     1
@@ -71,7 +71,10 @@
         },
         "storage",
         "assets",
-        "fs"
+        {
+          "name": "fs",
+          "min_version": [0, 6]
+        }
       ],
       "wasi": {
         "version": "preview1",

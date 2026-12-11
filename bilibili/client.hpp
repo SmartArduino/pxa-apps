@@ -6,6 +6,7 @@
 #include "http.hpp"
 #include "widgets.hpp"
 #include "../common/media/canvas.hpp"
+#include "pxa_clock.h"
 #include "pxa_storage.h"
 namespace bili {
 enum class Page {home,search,library,detail,section,login};
@@ -25,26 +26,49 @@ class Client {
     std::string mixin;
     Video section_context{};
     unsigned section_page=1;uint64_t folder_id=0;
-    uint64_t account_get=0;bool account_loaded=false,account_dirty=false,nav_loaded=false,logout_confirm=false;
+    uint64_t account_get=0;bool account_loaded=false,account_dirty=false,logout_confirm=false;
     uint8_t qr_commands[65536]{};
 
     Covers covers;
     Job job=Job::none;
+    struct ViewCache {
+        Video video{};
+        std::vector<Video> parts;
+        uint64_t expires=0;
+    } view_cache;
+    std::string request_url;
+    uint64_t retry_at=0;
+    bool retried=false;
     struct Navigation {
         Page page;int scroll;Video selected,context;Section section;unsigned number;uint64_t folder;
         std::vector<std::string> cursors;SectionData data;std::vector<Video> parts;std::string error;
     };
     std::vector<Navigation> trail;
     std::vector<Video> popular,results;
+    static constexpr std::string_view popular_key="bili.popular.v1";
+    uint64_t popular_get=0;
+    std::vector<uint8_t> saved_popular,pending_popular;
     Library history,saved;
     SearchHistory searches;
-    uint64_t search_get=0;bool searches_loaded=false,searches_dirty=false;unsigned save_kind=0;
+    uint64_t search_get=0;bool searches_requested=false,searches_loaded=false,searches_dirty=false;unsigned save_kind=0;
     uint64_t sequence=0xb1000000,permission=0,history_get=0,saved_get=0,save_token=0;
     uint64_t now=0;
+    static constexpr int card_margin=12;
     bool history_loaded=false,saved_loaded=false,history_dirty=false,saved_dirty=false;
     bool history_loading=true,saved_loading=true;
-    bool pointer_down=false,scrolled=false,library_saved=false,initial_fetch=false,deferred_fetch=false;
-    int down_y=0,down_scroll=0,max_scroll=0;
+    bool pointer_down=false,scroll_pointer=false,scrolled=false,update_cover_targets=false;
+    bool library_saved=false,initial_fetch=false,deferred_fetch=false;
+    uint64_t scroll_quiet_until=0;
+    uint64_t ready_picture=0,last_scroll_present=0;
+    bool refresh_picture_targets=false;
+    std::pair<size_t,size_t> visible_home_covers{};
+    PictureSize home_cover_size=PictureSize::small;
+    std::array<pxa_canvas_dirty_rect_t,4> picture_damage{};
+    uint8_t damage_count=0;
+    bool merged_damage=false;
+    int down_x=0,down_y=0,down_scroll=0,max_scroll=0;
+    unsigned down_hit=0;
+    uint8_t pointer_id=0;
     unsigned popular_page=1,search_page=1;
     uint8_t packet[4096]{};
     char error[160]{},info[128]{};
@@ -52,13 +76,24 @@ class Client {
     static inline uint32_t &background=ui::colors.background,&ink=ui::colors.text,&muted=ui::colors.muted,&pink=ui::colors.primary;
     void clear_account(){auto buvid=std::string(account.buvid);account={};std::snprintf(account.buvid,sizeof(account.buvid),"%s",buvid.c_str());
         account_dirty=true;logout_confirm=false;trail.clear();section_data.clear();home_data.clear();popular.clear();home_cursors={std::string{}};home_page=1;}
-    void cancel_api(){api.cancel();job=Job::none;}
-    void get(const char *url,Job next) {
-        covers.pause();cancel_api();job=next;error[0]=0;
-        if(!permission){want_network=true;deferred_fetch=true;job=Job::none;return;}
-        auto cookies=account.cookie();char referer[96]{};bool author=next==Job::section&&section==Section::author;
+    void cancel_api(){api.cancel();api.release_body();job=Job::none;retry_at=0;request_url.clear();}
+    bool request_pending() const {return api.active||retry_at;}
+    bool submit_api() {
+        auto cookies=account.cookie();char referer[96]{};bool author=job==Job::section&&section==Section::author;
         if(author)std::snprintf(referer,sizeof(referer),"https://space.bilibili.com/%llu",(unsigned long long)section_context.mid);
-        if(!api.begin(++sequence,url,permission,now,384*1024,false,0,cookies.c_str(),author?referer:nullptr)){std::snprintf(error,sizeof(error),"无法发起网络请求，请重试");job=Job::none;}
+        return api.begin(++sequence,request_url.c_str(),permission,now,384*1024,false,0,
+                         cookies.c_str(),author?referer:nullptr,10000);
+    }
+    void report_api_error(const char *message) {
+        std::snprintf(error,sizeof(error),"%s",message);
+        if(page==Page::home&&!popular.empty()){notice(error);error[0]=0;}
+        dirty=true;
+    }
+    void get(const char *url,Job next) {
+        covers.pause_network();cancel_api();error[0]=0;
+        if(!permission){want_network=true;deferred_fetch=true;return;}
+        job=next;request_url=url;retried=false;
+        if(!submit_api()&&!api.done){report_api_error("无法发起网络请求，请重试");cancel_api();}
         dirty=true;
     }
     std::string signed_query(std::vector<std::pair<std::string,std::string>> params) {
@@ -71,7 +106,7 @@ class Client {
         char url[1400]{};const auto& v=section_context;
         if(needs_account(section)&&!account.logged_in()){std::snprintf(error,sizeof(error),"登录后可查看%s",section_title(section));dirty=true;return;}
         switch(section){
-        case Section::recommend:{auto q=signed_query({{"ps","12"},{"fresh_type","4"},{"feed_version","V8"},{"fresh_idx",std::to_string(popular_page)},
+        case Section::recommend:{if(mixin.empty()){load_nav();return;}auto q=signed_query({{"ps","12"},{"fresh_type","4"},{"feed_version","V8"},{"fresh_idx",std::to_string(popular_page)},
             {"fresh_idx_1h",std::to_string(popular_page)},{"fetch_row",std::to_string(popular_page)},{"brush","0"},{"homepage_ver","1"},{"y_num","5"},{"last_y_num","5"},{"web_location","1430650"}});
             if(q.empty())return;std::snprintf(url,sizeof(url),"https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?%s",q.c_str());break;}
         case Section::dynamic:std::snprintf(url,sizeof(url),"https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?type=video&offset=%s",url_encode(page==Page::home?home_cursors.back():cursors.back()).c_str());break;
@@ -79,7 +114,7 @@ class Client {
         case Section::folders:std::snprintf(url,sizeof(url),"https://api.bilibili.com/x/v3/fav/folder/created/list?up_mid=%s&pn=%u&ps=20",account.uid,section_page);break;
         case Section::favorites:std::snprintf(url,sizeof(url),"https://api.bilibili.com/x/v3/fav/resource/list?media_id=%llu&pn=%u&ps=12&order=mtime&type=0&tid=0&platform=web",(unsigned long long)folder_id,section_page);break;
         case Section::watch_later:std::snprintf(url,sizeof(url),"https://api.bilibili.com/x/v2/history/toview");break;
-        case Section::author:{auto q=signed_query({{"mid",std::to_string(v.mid)},{"pn",std::to_string(section_page)},{"ps","12"},{"order","pubdate"},{"platform","web"},{"web_location","333.1387"},{"tid","0"},{"order_avoided","true"},{"dm_img_list","[]"},{"dm_img_inter",R"({"ds":[],"wh":[0,0,0],"of":[0,0,0]})"},{"dm_img_str",md5(std::to_string(now)+"billy")},{"dm_cover_img_str",md5(std::to_string(now)+"cover")}});
+        case Section::author:{if(mixin.empty()){load_nav();return;}auto q=signed_query({{"mid",std::to_string(v.mid)},{"pn",std::to_string(section_page)},{"ps","12"},{"order","pubdate"},{"platform","web"},{"web_location","333.1387"},{"tid","0"},{"order_avoided","true"},{"dm_img_list","[]"},{"dm_img_inter",R"({"ds":[],"wh":[0,0,0],"of":[0,0,0]})"},{"dm_img_str",md5(std::to_string(now)+"billy")},{"dm_cover_img_str",md5(std::to_string(now)+"cover")}});
             if(q.empty())return;std::snprintf(url,sizeof(url),"https://api.bilibili.com/x/space/wbi/arc/search?%s",q.c_str());break;}
         case Section::related:std::snprintf(url,sizeof(url),"https://api.bilibili.com/x/web-interface/archive/related?bvid=%s",v.bvid);break;
         case Section::comments:if(!v.aid){notice("请先等待视频信息加载完成");return;}std::snprintf(url,sizeof(url),"https://api.bilibili.com/x/v2/reply?type=1&oid=%llu&pn=%u&ps=20&sort=2",(unsigned long long)v.aid,section_page);break;
@@ -111,20 +146,33 @@ class Client {
         }
     }
     void complete() {
+        if(api.failed&&!retried&&job!=Job::qr&&job!=Job::poll&&
+           (!api.status||api.status==200||api.status==408||api.status>=500)){
+            retried=true;retry_at=now+450;api.release_body();return;
+        }
         auto old_job=job;job=Job::none;
-        if(api.failed){std::snprintf(error,sizeof(error),"网络连接失败，请重试");dirty=true;return;}
+        if(api.failed){
+            const char *message=api.status==429?"请求过于频繁，请稍后重试":
+                api.status==403||api.status==412?"站点暂时拒绝访问，请稍后重试":"网络连接失败，请重试";
+            report_api_error(message);api.release_body();return;
+        }
         media::json::Value root{api.data(),api.used};
         if(old_job==Job::nav){
             auto data=root.get("data"),wbi=data.get("wbi_img");char img[256]{},sub[256]{};wbi.get("img_url").string(img,sizeof(img));wbi.get("sub_url").string(sub,sizeof(sub));mixin=mixin_key(img,sub);
             if(account.logged_in()&&data.get("isLogin").boolean())data.get("uname").string(account.name,sizeof(account.name));
-            else if(account.logged_in()&&root.get("code").number(1)!=0){notice("登录已过期，请重新扫码");clear_account();}
-            nav_loaded=true;get("https://api.bilibili.com/x/frontend/finger/spi",Job::spi);return;
+            else if(account.logged_in()&&root.get("code").number(1)==-101){notice("登录已过期，请重新扫码");clear_account();}
+            api.release_body();dirty=true;
+            if(page==Page::library)return;
+            if(mixin.empty()){std::snprintf(error,sizeof(error),"暂时无法取得签名，请重试");return;}
+            if(!*account.buvid)get("https://api.bilibili.com/x/frontend/finger/spi",Job::spi);
+            else fetch_list();
+            return;
         }
         if(old_job==Job::spi){char b[129]{};root.get("data").get("b_3").string(b,sizeof(b));if(Account::token(b,sizeof(account.buvid)))std::snprintf(account.buvid,sizeof(account.buvid),"%s",b);
-            fetch_list();dirty=true;return;}
+            api.release_body();fetch_list();dirty=true;return;}
         if(root.get("code").number(1)) {
             char message[100]{};root.get("message").string(message,sizeof(message));
-            std::snprintf(error,sizeof(error),"%s",*message?message:"站点暂未返回结果，请重试");dirty=true;return;
+            report_api_error(*message?message:"站点暂未返回结果，请重试");api.release_body();return;
         }
         if(old_job==Job::qr){if(!login.generate(root.get("data"),now))std::snprintf(error,sizeof(error),"二维码生成失败，请重试");}
         else if(old_job==Job::poll){auto data=root.get("data");auto code=data.get("code").number(1);
@@ -136,7 +184,17 @@ class Client {
             login.next_poll=now+2500;
         }
         else if(old_job==Job::section){if(page==Page::home){home_data.parse(root,home_section,section_context);popular=home_data.videos;}else section_data.parse(root,section,section_context);}
-        else if(old_job==Job::popular)popular=parse_list(root,false);
+        else if(old_job==Job::popular){
+            auto videos=parse_list(root,false);
+            if(!videos.empty()||popular_page!=1)popular=std::move(videos);
+            if(popular_page==1&&!popular.empty()){
+                Library first_page;
+                for(size_t i=std::min<size_t>(popular.size(),Library::capacity);i>0;--i)first_page.put(popular[i-1]);
+                auto bytes=first_page.encode();
+                if(bytes!=saved_popular)pending_popular=std::move(bytes);
+                else pending_popular.clear();
+            }
+        }
         else if(old_job==Job::search)results=parse_list(root,true);
         else if(old_job==Job::view){if(!apply_view_data(root))std::snprintf(error,sizeof(error),"视频信息不完整，请重试");}
         api.release_body();dirty=true;
@@ -147,47 +205,128 @@ class Client {
             if(pxa_storage_request_set(packet,sizeof(packet),save_token,"billy.account.v1",16,bytes.data(),bytes.size())){save_token=0;notice("登录状态保存失败");}else account_dirty=false;return;}
         if(searches_dirty&&searches_loaded){auto bytes=searches.encode();save_kind=2;save_token=++sequence;
             if(pxa_storage_request_set(packet,sizeof(packet),save_token,"bili.search.v1",14,bytes.data(),bytes.size())){save_token=0;notice("搜索记录保存失败");}else searches_dirty=false;return;}
-        bool h=history_dirty&&history_loaded,s=saved_dirty&&saved_loaded;if(!h&&!s)return;
+        bool h=history_dirty&&history_loaded,s=saved_dirty&&saved_loaded;
+        if(!h&&!s){
+            if(pending_popular.empty()||popular_get)return;
+            save_kind=4;save_token=++sequence;
+            if(pxa_storage_request_set(packet,sizeof(packet),save_token,popular_key.data(),popular_key.size(),
+                                      pending_popular.data(),pending_popular.size()))save_token=0;
+            else saved_popular=std::move(pending_popular);
+            pending_popular.clear();return;
+        }
         auto bytes=(h?history:saved).encode();auto key=h?"bili.history.v1":"bili.saved.v1";
         save_token=++sequence;save_kind=h?0:1;
         if(pxa_storage_request_set(packet,sizeof(packet),save_token,key,std::strlen(key),bytes.data(),bytes.size())){save_token=0;notice("本地记录保存失败");return;}
         if(h)history_dirty=false;else saved_dirty=false;
     }
-    static std::vector<std::string> lines(const char *text,int width,unsigned limit=2) {
-        std::vector<std::string> rows;std::string row;int used=0;
+    template<class Row>
+    static unsigned wrap_rows(const char *text,int width,unsigned limit,Row emit) {
         const auto *p=reinterpret_cast<const unsigned char*>(text);
-        while(*p && rows.size()<limit) {
-            unsigned n=*p<0x80?1:(*p&0xe0)==0xc0?2:(*p&0xf0)==0xe0?3:4;
-            for(unsigned i=1;i<n;++i)if(!p[i] || (p[i]&0xc0)!=0x80){n=1;break;}
-            int length=*p<0x80?7:14;
-            if(used+length>width && !row.empty()){rows.push_back(row);row.clear();used=0;if(rows.size()==limit)break;}
-            row.append(reinterpret_cast<const char*>(p),n);used+=length;p+=n;
+        unsigned count=0;
+        while(*p&&count<limit){
+            const auto *start=p;
+            int used=0;
+            while(*p){
+                const int extent=*p<0x80?7:14;
+                if(p!=start&&used+extent>width)break;
+                unsigned n=*p<0x80?1:(*p&0xe0)==0xc0?2:(*p&0xf0)==0xe0?3:4;
+                for(unsigned i=1;i<n;++i)if(!p[i]||(p[i]&0xc0)!=0x80){n=1;break;}
+                p+=n;used+=extent;
+            }
+            const bool clipped=++count==limit&&*p;
+            const auto *end=p;
+            if(clipped)while(end>start&&used+14>width){
+                do {--end;} while(end>start&&(*end&0xc0)==0x80);
+                used-=*end<0x80?7:14;
+            }
+            emit(std::string_view(reinterpret_cast<const char*>(start),end-start),clipped);
         }
-        if(!row.empty()&&rows.size()<limit)rows.push_back(row);
-        if(*p && !rows.empty()){auto& last=rows.back();int extent=0;
-            for(unsigned char ch:last)if((ch&0xc0)!=0x80)extent+=ch<0x80?7:14;
-            while(!last.empty() && extent+14>width) {
-            size_t i=last.size()-1;while(i && (uint8_t(last[i])&0xc0)==0x80)--i;
-            extent-=uint8_t(last[i])<0x80?7:14;last.resize(i);}
-            last+="…";}
-        return rows;
+        return count;
     }
-    static int text(media::Canvas& c,int x,int y,int width,const char *value,unsigned count=2,uint32_t color=ink) {
-        auto rows=lines(value,width,count);for(auto& row:rows){ui::label(c,x,y,width,19,row.c_str(),color);y+=19;}return int(rows.size())*19;
+    static int text_height(const char *value,int width,unsigned count) {
+        return 19*int(wrap_rows(value,width,count,[](std::string_view,bool){}));
+    }
+    static int text(media::Canvas& c,int x,int y,int width,const char *value,unsigned count=2,uint32_t color=ink,
+                    unsigned align=0,int line_height=19) {
+        return line_height*int(wrap_rows(value,width,count,[&](std::string_view row,bool clipped){
+            if(clipped){
+                char truncated[sizeof(Entry::body)+3];
+                std::memcpy(truncated,row.data(),row.size());
+                std::memcpy(truncated+row.size(),"…",3);
+                ui::label(c,x,y,width,line_height,{truncated,row.size()+3},color,align);
+            }else ui::label(c,x,y,width,line_height,row,color,align);
+            y+=line_height;
+        }));
     }
     static void count_text(uint32_t count,char *out,size_t size) {
         if(count>=100000000)std::snprintf(out,size,"%.1f亿",double(count)/100000000);
         else if(count>=10000)std::snprintf(out,size,"%.1f万",double(count)/10000);else std::snprintf(out,size,"%u",count);
     }
-    void cover(media::Canvas& c,const Video& v,int x,int y,int w,int h) {
-        c.rect(x,y,w,h,ui::colors.fill,6);uint64_t image=covers.want(v.pic);
-        if(image)c.image(x,y,w,h,image);
-        else {ui::icon(c,"play",x+w/2,y+h/2,muted,24);}
+    bool scroll_busy() const {
+        return (pointer_down&&scroll_pointer)||now<scroll_quiet_until;
+    }
+    uint32_t resume_seconds() const {
+        const auto* record=history.find(selected.bvid);
+        if(!record || (record->video.cid && record->video.cid!=selected.cid))return 0;
+        const auto seconds=record->position;
+        return seconds>5 && seconds<selected.duration && selected.duration-seconds>5 ? seconds : 0;
+    }
+    void picture(media::Canvas& c,int x,int y,int w,int h,uint64_t image,int top,int bottom) {
+        c.image(x,y,w,h,image);
+        if(image!=ready_picture)return;
+        const int right=std::min(c.w,x+w),end=std::min(bottom,y+h);
+        x=std::max(0,x);y=std::max(top,y);
+        if(x>=right||y>=end)return;
+        pxa_canvas_dirty_rect_t rect{x+c.viewport.content.x,y+c.viewport.content.y,right-x,end-y};
+        if(!merged_damage&&damage_count<picture_damage.size()){
+            picture_damage[damage_count++]=rect;
+            return;
+        }
+        // An author can appear in many visible cards. The Canvas accepts four regions.
+        for(unsigned i=0;i<damage_count;++i){
+            const auto& other=picture_damage[i];
+            const int far_x=std::max(rect.x+rect.width,other.x+other.width);
+            const int far_y=std::max(rect.y+rect.height,other.y+other.height);
+            rect.x=std::min(rect.x,other.x);rect.y=std::min(rect.y,other.y);
+            rect.width=far_x-rect.x;rect.height=far_y-rect.y;
+        }
+        merged_damage=true;damage_count=1;picture_damage[0]=rect;
+    }
+    void avatar(media::Canvas& c,const char *url,int x,int y,int size,int top,int bottom) {
+        if(y>=bottom||y+size<=top)return;
+        const auto image=covers.want(url,PictureSize::avatar,!scroll_busy());
+        if(image)picture(c,x,y,size,size,image,top,bottom);
+        else ui::icon(c,"person",x+size/2,y+size/2,ink,size);
+    }
+    void author(media::Canvas& c,const Video& v,int x,int y,int w,int size,int top,int bottom,uint32_t color) {
+        const int height=std::max(size,20);
+        if(!*v.author||y>=bottom||y+height<=top)return;
+        avatar(c,v.avatar,x,y+(height-size)/2,size,top,bottom);
+        text(c,x+size+5,y,w-size-5,v.author,1,color,0,height);
+    }
+    static PictureSize cover_size(const media::Canvas& c,int w,int h) {
+        return uint64_t(w)*c.density<=160u*65536u&&uint64_t(h)*c.density<=90u*65536u
+            ?PictureSize::small:PictureSize::regular;
+    }
+    void cover(media::Canvas& c,const Video& v,int x,int y,int w,int h,PictureSize size,int top,int bottom,bool home=false) {
+        if(y>=bottom||y+h<=top)return;
+        const auto image=covers.want(v.pic,size,!scroll_busy());
+        if(image)picture(c,x,y,w,h,image,top,bottom);
+        else {
+            c.rect(x,y,w,h,ui::colors.fill,home?0:6);
+            if(!home)ui::icon(c,"play",x+w/2,y+h/2,muted,24);
+        }
+        const int by=y+h-28;
+        if(by>=bottom||by+24<=top)return;
         char time[32];duration_text(v.duration,time,sizeof(time));
         // The box must exceed the font's line height for Host middle alignment.
         int badge_w=std::min(w-8,std::max(48,int(std::strlen(time))*8+12));
-        int bx=x+w-badge_w-4,by=y+h-28;
+        int bx=x+w-badge_w-4;
         c.rect(bx,by,badge_w,24,0x24292f,4);ui::label(c,bx+4,by,badge_w-8,24,time,0xffffff,1);
+    }
+    void cover(media::Canvas& c,const Video& v,int x,int y,int w,int h) {
+        const auto [top,bottom]=scroll_bounds(c.h);
+        cover(c,v,x,y,w,h,cover_size(c,w,h),top,bottom);
     }
     void nav(media::Canvas& c) {
         int top=c.h-55;c.rect(0,top,c.w,55,ui::colors.surface);c.line(0,top,c.w,top,ui::colors.border,1);
@@ -197,16 +336,35 @@ class Client {
             c.hit(i?102:101,int(i)*c.w/2,top,c.w/2,55);}
     }
     void cards(media::Canvas& c,const std::vector<Video>& videos,int top,int bottom,unsigned base) {
-        int columns=c.w>=520?3:c.w>=280?2:1,gap=10,width=(c.w-24-gap*(columns-1))/columns;
-        bool compact=c.w>=500&&c.h<380;int image_h=width*9/16,row_h=image_h+(compact?47:65);
+        const bool home=page==Page::home;
+        const int columns=c.w>=520?3:c.w>=280?2:1,gap=10,width=(c.w-2*card_margin-gap*(columns-1))/columns;
+        const bool compact=c.w>=500&&c.h<380;
+        const int image_h=width*9/16,row_h=image_h+(compact?61:80),card_h=row_h-gap;
+        const auto size=cover_size(c,width,image_h);
+        if(home)home_cover_size=size;
         max_scroll=std::max(0,int((videos.size()+columns-1)/columns)*row_h-(bottom-top));scroll=std::clamp(scroll,0,max_scroll);
         c.clip(0,top,c.w,bottom-top);
-        for(unsigned i=0;i<videos.size();++i){int x=12+int(i%columns)*(width+gap),y=top+int(i/columns)*row_h-scroll;
-            if(y+row_h<top||y>=bottom||(y>=top&&bottom-y<24))continue;
-            c.rect(x,y,width,row_h-10,ui::colors.surface,6);cover(c,videos[i],x,y,width,image_h);
-            text(c,x+5,y+image_h+7,width-10,videos[i].title,compact?1:2);
-            c.text(x+5,y+image_h+(compact?27:46),width-10,videos[i].author,muted);
-            c.hit(base+i,x,std::max(top,y),width,std::min(bottom,y+row_h-10)-std::max(top,y));}
+        const unsigned first=unsigned(scroll/row_h)*columns;
+        for(unsigned i=first;i<videos.size();++i){int x=card_margin+int(i%columns)*(width+gap),y=top+int(i/columns)*row_h-scroll;
+            if(y>=bottom)break;
+            if(y+card_h<=top)continue;
+            if(!home)c.rect(x,y,width,card_h,ui::colors.surface,6);
+            if(y+image_h>top){
+                cover(c,videos[i],x,y,width,image_h,size,top,bottom,home);
+                if(home){
+                    auto& [begin,end]=visible_home_covers;
+                    if(begin==end)begin=i;
+                    end=i+1;
+                }
+            }
+            // The cover is opaque. Fill only the footer pixels on the home grid.
+            if(home&&y+image_h<bottom)c.rect(x,y+image_h,width,card_h-image_h,ui::colors.surface);
+            const int title_y=y+image_h+7,author_y=y+image_h+(compact?27:46);
+            if(title_y<bottom&&title_y+(compact?19:38)>top)text(c,x+5,title_y,width-10,videos[i].title,compact?1:2);
+            if(home){
+                if(author_y<bottom&&author_y+20>top)text(c,x+5,author_y,width-10,videos[i].author,1,muted,0,20);
+            }else author(c,videos[i],x+5,author_y,width-10,16,top,bottom,muted);
+            c.hit(base+i,x,std::max(top,y),width,std::min(bottom,y+card_h)-std::max(top,y));}
         c.unclip();
     }
 public:
@@ -215,64 +373,127 @@ public:
     char query[192]{};
     unsigned quality=16;
     uint32_t max_pixels=0;
-    bool dirty=true,want_network=true,in_player=false,play_request=false,input_changed=false;
+    bool dirty=true,scroll_changed=false,want_network=true,in_player=false,play_request=false,input_changed=false;
     uint64_t resume_us=0;
     int scroll=0;
     void start() {
-        account_get=++sequence;pxa_storage_request_get(account_get,"billy.account.v1",16);
-        history_get=++sequence;saved_get=++sequence;search_get=++sequence;
-        pxa_storage_request_get(search_get,"bili.search.v1",14);
-        pxa_storage_request_get(history_get,"bili.history.v1",15);pxa_storage_request_get(saved_get,"bili.saved.v1",13);
+        account_get=++sequence;
+        if(pxa_storage_request_get(account_get,"billy.account.v1",16))account_get=0;
+        popular_get=++sequence;
+        if(pxa_storage_request_get(popular_get,popular_key.data(),popular_key.size()))popular_get=0;
+        history_get=++sequence;saved_get=++sequence;
+        if(pxa_storage_request_get(history_get,"bili.history.v1",15)){history_get=0;history_loading=false;}
+        if(pxa_storage_request_get(saved_get,"bili.saved.v1",13)){saved_get=0;saved_loading=false;}
     }
     void notice(const char *message){std::snprintf(info,sizeof(info),"%s",message);info_until=now+3500;dirty=true;}
     void permission_result(bool granted){if(!granted){want_network=false;std::snprintf(error,sizeof(error),"需要网络权限才能浏览视频");dirty=true;}}
     bool event(const pxa_event_t& e) {
         if(covers.event(e))return true;
+        if(popular_get&&e.service==PXA_STORAGE_SERVICE&&e.opcode==PXA_STORAGE_GET&&e.token==popular_get){
+            pxa_storage_get_result_t result{};Library cached;
+            const bool valid=pxa_storage_parse_get(&e,popular_get,&result)&&!result.status&&
+                cached.decode(result.value.data,result.value.size);
+            popular_get=0;
+            if(valid){
+                saved_popular.assign(result.value.data,result.value.data+result.value.size);
+                if(page==Page::home&&home_section==Section::popular&&popular_page==1&&popular.empty()){
+                    for(const auto& record:cached.records)popular.push_back(record.video);
+                    if(!popular.empty()){if(*error){notice(error);error[0]=0;}dirty=true;}
+                }
+            }
+            return true;
+        }
         if(account_get && e.service==PXA_STORAGE_SERVICE && e.opcode==PXA_STORAGE_GET && e.token==account_get){pxa_storage_get_result_t r{};
-            account_loaded=pxa_storage_parse_get(&e,account_get,&r)&&(r.status==PXA_STATUS_NOT_FOUND||(!r.status&&account.decode(r.value.data,r.value.size)));account_get=0;dirty=true;
+            account_loaded=pxa_storage_parse_get(&e,account_get,&r)&&(r.status==PXA_STATUS_NOT_FOUND||(!r.status&&account.decode(r.value.data,r.value.size)));account_get=0;
+            if(page==Page::library || (page==Page::home && home_section==Section::dynamic) ||
+               (page==Page::section && needs_account(section)))dirty=true;
             if(!account_loaded)notice("登录状态读取失败，原数据已保留");return true;}
         if(api.token && e.service==PXA_NET_SERVICE && e.opcode==PXA_HTTP_OPEN && e.token==api.token)return api.event(e);
         if(search_get && e.service==PXA_STORAGE_SERVICE && e.opcode==PXA_STORAGE_GET && e.token==search_get){
             pxa_storage_get_result_t r{};bool ok=pxa_storage_parse_get(&e,search_get,&r);
-            searches_loaded=ok&&(r.status==PXA_STATUS_NOT_FOUND||(!r.status&&searches.decode(r.value.data,r.value.size)));search_get=0;dirty=true;return true;}
+            searches_loaded=ok&&(r.status==PXA_STATUS_NOT_FOUND||(!r.status&&searches.decode(r.value.data,r.value.size)));search_get=0;
+            if(page==Page::search)dirty=true;return true;}
         if(e.service==PXA_STORAGE_SERVICE && e.opcode==PXA_STORAGE_GET && (e.token==history_get||e.token==saved_get)) {
             bool h=e.token==history_get;pxa_storage_get_result_t result{};
             bool valid=pxa_storage_parse_get(&e,e.token,&result);
             bool loaded=valid && (result.status==PXA_STATUS_NOT_FOUND || (!result.status && (h?history:saved).decode(result.value.data,result.value.size)));
             if(h){history_loaded=loaded;history_loading=false;history_get=0;}else{saved_loaded=loaded;saved_loading=false;saved_get=0;}
-            if(!loaded)notice("本地记录读取失败，已保留原数据");dirty=true;return true;
+            if(!loaded)notice("本地记录读取失败，已保留原数据");
+            if(page==Page::library || page==Page::detail)dirty=true;return true;
         }
         if(save_token && e.service==PXA_STORAGE_SERVICE && e.token==save_token) {
             int32_t status=0;
             if(!pxa_storage_parse_status(&e,save_token,PXA_STORAGE_SET,&status)||status){
-                if(save_kind==3)account_loaded=false;else if(save_kind==2)searches_loaded=false;else if(save_kind==0)history_loaded=false;else saved_loaded=false;notice("本地记录保存失败");}
+                if(save_kind==4)saved_popular.clear();
+                else{if(save_kind==3)account_loaded=false;else if(save_kind==2)searches_loaded=false;else if(save_kind==0)history_loaded=false;else saved_loaded=false;notice("本地记录保存失败");}
+            }
             save_token=0;return true;
         }
         return false;
     }
     void pump(uint64_t time,uint64_t network,bool foreground) {
-        now=time;permission=network;save_pump();
+        now=time;permission=network;
+        if(scroll_busy()&&!in_player){api.pump(now,1);return;}
+        save_pump();
         if(!foreground || in_player)return;
-        if(network&&!initial_fetch&&account_get==0){initial_fetch=true;load_nav();}
-        if(network && deferred_fetch){initial_fetch=true;deferred_fetch=false;if(page==Page::detail)open(selected);else fetch_list();}
+        // The ESP Host accepts four pending KV operations per activation.
+        if(!searches_requested&&!account_get&&!popular_get&&!history_get&&!saved_get){
+            searches_requested=true;search_get=++sequence;
+            if(pxa_storage_request_get(search_get,"bili.search.v1",14))search_get=0;
+        }
+        if(network&&account_get==0&&(!initial_fetch||deferred_fetch)){
+            initial_fetch=true;deferred_fetch=false;
+            if(page==Page::detail)open(selected,true);else fetch_list();
+        }
+        if(retry_at&&now>=retry_at){retry_at=0;if(!submit_api()&&!api.done)api.fail();}
         api.pump(now);if(api.done){api.done=false;complete();}
         if(page==Page::login&&login.valid){if(now>=login.expires){login.valid=false;std::snprintf(error,sizeof(error),"二维码已过期，请刷新");dirty=true;}
             else if(!api.active&&now>=login.next_poll){char url[180];std::snprintf(url,sizeof(url),"https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=%s",login.key);login.next_poll=now+2500;get(url,Job::poll);}}
-        covers.pump(now,network,!api.active&&page!=Page::login);
-        if(covers.changed){covers.changed=false;dirty=true;}
+        if(update_cover_targets){
+            update_cover_targets=false;
+            if(page==Page::home){
+                // The last scroll frame already collected the visible cover indices.
+                if(!scroll_changed&&!dirty){
+                    covers.begin();
+                    const auto [first,last]=visible_home_covers;
+                    for(size_t i=first;i<std::min(last,popular.size());++i)covers.want(popular[i].pic,home_cover_size,true);
+                }
+            }else refresh_picture_targets=true;
+        }else if(const auto picture=covers.pump(now,network,page!=Page::login,!request_pending()))ready_picture=picture;
         if(info_until && now>info_until){info_until=0;dirty=true;}
     }
-    void suspend(){if(api.active)deferred_fetch=true;cancel_api();covers.stop();save_pump();dirty=true;}
-    bool busy() const{return api.active;}
+    void suspend(){if(request_pending())deferred_fetch=true;cancel_api();covers.stop();save_pump();pointer_down=false;scroll_quiet_until=0;dirty=true;}
+    bool busy() const{return request_pending();}
     bool search_input() const{return !in_player && page==Page::search;}
-    void open(const Video& video) {
+    void open(const Video& video,bool refresh=false) {
         if(page!=Page::detail&&!push_page())return;
         if(std::strcmp(selected.bvid,video.bvid))parts.clear();
         selected=video;page=Page::detail;scroll=0;dirty=true;
+        if(!refresh&&now<view_cache.expires&&!std::strcmp(view_cache.video.bvid,selected.bvid)){
+            cancel_api();error[0]=0;
+            parts=view_cache.parts;set_view(view_cache.video);return;
+        }
         char url[160];std::snprintf(url,sizeof(url),"https://api.bilibili.com/x/web-interface/view?bvid=%s",selected.bvid);get(url,Job::view);
     }
-    bool apply_view_data(media::json::Value root){Video video;if(!parse_video(root.get("data"),video))return false;auto wanted=selected.cid;parts=video_parts(root.get("data"),video);
-        selected=video;for(const auto& part:parts)if(part.cid==wanted&&!std::strcmp(part.bvid,video.bvid)){selected.cid=part.cid;selected.duration=part.duration;if(parts.size()>1)std::snprintf(selected.title,sizeof(selected.title),"%s",part.title);break;}return true;}
+    void set_view(const Video& video){
+        const auto wanted=selected.cid;
+        const auto avatar=std::to_array(selected.avatar);
+        selected=video;
+        if(!*selected.avatar)std::memcpy(selected.avatar,avatar.data(),avatar.size());
+        for(const auto& part:parts)if(part.cid==wanted&&!std::strcmp(part.bvid,video.bvid)){
+            selected.cid=part.cid;selected.duration=part.duration;
+            if(parts.size()>1)std::snprintf(selected.title,sizeof(selected.title),"%s",part.title);
+            break;
+        }
+    }
+    bool apply_view_data(media::json::Value root){
+        Video video;if(!parse_video(root.get("data"),video))return false;
+        if(!*video.avatar&&!std::strcmp(video.bvid,selected.bvid))
+            std::memcpy(video.avatar,selected.avatar,sizeof(video.avatar));
+        parts=video_parts(root.get("data"),video);set_view(video);
+        if(parts.size()<=16)view_cache={video,parts,now+120000};
+        return true;
+    }
     void apply_view(media::json::Value root){apply_view_data(root);}
     std::string cookie() const{return account.cookie();}
     void record(uint64_t position_us,bool finished=false) {
@@ -295,17 +516,19 @@ public:
         else if(id==130){if(page!=Page::login&&!push_page())return;cancel_api();page=Page::login;scroll=0;login_start();dirty=true;}
         else if(id==131){if(!logout_confirm){logout_confirm=true;dirty=true;}else{clear_account();account_loaded=dirty=true;notice("已退出登录");}}
         else if(id>=132&&id<=136){const Section types[]={Section::cloud_history,Section::folders,Section::watch_later,Section::followings,Section::dynamic};enter_section(types[id-132]);}
-        else if(id>=140&&id<=143){if(api.active&&job==Job::view){notice("正在读取视频信息…");return;}
+        else if(id>=140&&id<=143){if(request_pending()&&job==Job::view){notice("正在读取视频信息…");return;}
             if((id==141&&!selected.aid)||(id==142&&!selected.mid)){notice("请先刷新视频详情");return;}const Section types[]={Section::parts,Section::comments,Section::author,Section::related};enter_section(types[id-140]);}
         else if(id>=400&&id<528&&id-400<section_data.videos.size()){auto v=section_data.videos[id-400];open(v);}
         else if(id>=600&&id<700&&id-600<section_data.entries.size()){
             auto entry=section_data.entries[id-600];if(section==Section::folders){if(!push_page())return;folder_id=entry.id;section=Section::favorites;section_page=1;section_data.clear();scroll=0;fetch_section();}
-            else if(section==Section::followings){if(!push_page())return;section_context={};section_context.mid=entry.id;std::snprintf(section_context.author,sizeof(section_context.author),"%s",entry.title);section=Section::author;section_page=1;section_data.clear();scroll=0;fetch_section();}dirty=true;}
+            else if(section==Section::followings){if(!push_page())return;section_context={};section_context.mid=entry.id;std::snprintf(section_context.author,sizeof(section_context.author),"%s",entry.title);
+                std::memcpy(section_context.avatar,entry.avatar,sizeof(entry.avatar));section=Section::author;section_page=1;section_data.clear();scroll=0;fetch_section();}dirty=true;}
         else if(id==100){trail.clear();cancel_api();page=Page::search;scroll=0;error[0]=0;dirty=true;}
         else if(id==101){trail.clear();cancel_api();page=Page::home;section=home_section;scroll=0;error[0]=0;if(popular.empty())fetch_list();dirty=true;}
-        else if(id==102){trail.clear();cancel_api();page=Page::library;scroll=0;error[0]=0;dirty=true;}
+        else if(id==102){trail.clear();cancel_api();page=Page::library;scroll=0;error[0]=0;dirty=true;
+            if(account.logged_in()&&!*account.name)load_nav();}
         else if(id==103)back();
-        else if(id==104){if(!permission)want_network=true;else if(page==Page::detail)open(selected);else if(mixin.empty()&&page!=Page::login)load_nav();else fetch_list();}
+        else if(id==104){if(!permission)want_network=true;else if(page==Page::detail)open(selected,true);else fetch_list();}
         else if(id==105||id==106){bool cursor=section==Section::dynamic||section==Section::cloud_history;
             if(page==Page::home&&home_section==Section::dynamic){
                 if(id==106){if(!home_data.more||home_cursors.size()>=64){notice("没有更多动态，请刷新后重试");return;}home_cursors.push_back(home_data.next);++home_page;}
@@ -319,8 +542,8 @@ public:
         else if(id==109){
             if(saved_loading)notice("正在读取稍后再看…");
             else {if(saved.erase(selected.bvid))notice("已从稍后再看移除");else{saved.put(selected);notice("已加入稍后再看");}saved_dirty=dirty=true;}}
-        else if(id==110){play_request=true;auto *r=history.find(selected.bvid);
-            resume_us=r && (!r->video.cid||r->video.cid==selected.cid) && r->position>5 && r->position+5<selected.duration?uint64_t(r->position)*1000000:0;
+        else if(id==110 || id==111){play_request=true;
+            resume_us=id==110?uint64_t(resume_seconds())*1000000:0;
             if(!permission)want_network=true;}
         else if(id>=112 && id<=114){quality=id==112?16:id==113?32:64;dirty=true;}
         else if(id==115){search_page=1;scroll=0;fetch_list();}
@@ -331,17 +554,56 @@ public:
         else if(id>=200 && id<224){const auto& videos=page==Page::search?results:popular;if(id-200<videos.size())open(videos[id-200]);}
         else if(id>=300 && id<306){const auto& list=library_saved?saved:history;if(id-300<list.records.size())open(list.records[id-300].video);}
     }
+    std::pair<int,int> scroll_bounds(int height) const {
+        if(page==Page::detail)return {50,height-58};
+        if(page==Page::section)return {92,height-12};
+        if(page==Page::library)return {52,height-55};
+        return {height<380?88:103,height-65};
+    }
+    pxa_canvas_dirty_rect_t scroll_region(const media::Canvas& c) const {
+        const auto [top,bottom]=scroll_bounds(c.h);
+        const int margin=page==Page::home?card_margin:0;
+        return {c.viewport.content.x+margin,c.viewport.content.y+top,c.w-2*margin,bottom-top};
+    }
+    bool incremental_frame_due() const {
+        if(scroll_changed)return page==Page::home||now-last_scroll_present>=PXA_CLOCK_MIN_PERIOD_MS||!scroll_busy();
+        return ready_picture||refresh_picture_targets;
+    }
+    uint8_t picture_regions(const pxa_canvas_dirty_rect_t*& regions) const {
+        regions=picture_damage.data();
+        return damage_count;
+    }
+    void cancel_pointer(){pointer_down=false;scroll_quiet_until=0;}
     void pointer(media::Canvas& c,const pxa_ui_pointer_data_t& p) {
         int x=p.x-c.viewport.content.x,y=p.y-c.viewport.content.y;
-        if(p.phase==PXA_POINTER_DOWN){pointer_down=true;scrolled=false;down_y=y;down_scroll=scroll;}
-        else if(pointer_down && p.phase==PXA_POINTER_MOVE && down_y>=(page==Page::detail?52:page==Page::section?92:page==Page::library?52:(c.h<380?88:103)) && down_y<c.h-(page==Page::detail?66:55)) {
-            if(std::abs(y-down_y)>6)scrolled=true;
-            if(scrolled){scroll=std::clamp(down_scroll+down_y-y,0,max_scroll);dirty=true;}}
-        else if(p.phase==PXA_POINTER_UP){if(pointer_down && !scrolled)click(c.find(x,y));pointer_down=false;}
-        else if(p.phase==PXA_POINTER_CANCEL)pointer_down=false;
+        if(p.phase==PXA_POINTER_DOWN){
+            if(pointer_down)return;
+            pointer_down=true;pointer_id=p.pointer_id;scrolled=false;down_x=x;down_y=y;down_scroll=scroll;down_hit=c.find(x,y);
+            const auto [top,bottom]=scroll_bounds(c.h);
+            scroll_pointer=max_scroll>0&&y>=top&&y<bottom;
+        }
+        else if(pointer_down&&p.pointer_id==pointer_id&&(p.phase==PXA_POINTER_MOVE||p.phase==PXA_POINTER_UP)){
+            if(std::abs(y-down_y)>6||std::abs(x-down_x)>6)scrolled=true;
+            if(scrolled&&scroll_pointer){
+                const int next=std::clamp(down_scroll+down_y-y,0,max_scroll);
+                if(next!=scroll){scroll=next;scroll_changed=update_cover_targets=true;}
+            }
+            if(p.phase==PXA_POINTER_UP){
+                pointer_down=false;
+                if(update_cover_targets)scroll_quiet_until=now+64;
+                if(!scrolled&&down_hit==c.find(x,y))click(down_hit);
+            }
+        }
+        else if(p.phase==PXA_POINTER_CANCEL&&pointer_down&&p.pointer_id==pointer_id){
+            pointer_down=false;
+            if(update_cover_targets)scroll_quiet_until=now+64;
+        }
     }
     void render(media::Canvas& c,bool loading,const char *player_message) {
-        covers.begin();max_scroll=0;int w=c.w,h=c.h;
+        damage_count=0;merged_damage=false;
+        visible_home_covers={};
+        if(!scroll_busy())covers.begin();
+        max_scroll=0;int w=c.w,h=c.h;
         if(page==Page::login) {
             std::memcpy(qr_commands,c.frame.data,c.frame.length);c.frame.data=qr_commands;c.frame.capacity=sizeof(qr_commands);
             ui::icon(c,"back",23,25,ink);c.hit(103,4,3,42,44);ui::label(c,48,3,w-60,44,"扫码登录",ink,0,1);
@@ -355,8 +617,7 @@ public:
                     size_t at=(size_t(row)*size+col)*2;pixels[at]=pixels[at+1]=value;}}
             else{c.rect(x,y,size,size,ui::colors.surface,8);ui::icon(c,"refresh",x+size/2,y+size/2,muted,36);}
             int tx=wide?w/2:12,tw=wide?w/2-12:w-24,ty=wide?70:y+size+10;
-            auto login_lines=lines(login.scanned?"已扫码，请在手机确认":"使用哔哩哔哩 App 扫码",tw,2);
-            for(auto& row:login_lines){ui::label(c,tx,ty,tw,19,row.c_str(),ink,1);ty+=19;}ty+=12;
+            ty+=text(c,tx,ty,tw,login.scanned?"已扫码，请在手机确认":"使用哔哩哔哩 App 扫码",2,ink,1)+12;
             if(*error){text(c,tx,ty,tw,error,2,ui::colors.danger);ty+=42;}else if(!login.valid){ui::label(c,tx,ty,tw,24,api.active?"正在获取二维码…":"点击刷新重新获取",muted,1);ty+=30;}
             else{ui::label(c,tx,ty,tw,22,"仅在本机保存登录状态",muted,1);ty+=30;}
             ui::pill(c,104,tx+(tw-110)/2,std::min(h-42,ty),110,"刷新二维码",false,pink,muted,ui::colors.surface);
@@ -368,36 +629,70 @@ public:
             else ui::label(c,12,52,w-24,30,section==Section::parts?"选择要播放的分 P / 合集视频":section_context.author,muted);
             int top=92,bottom=h-12;
             if(*error){text(c,20,top+14,w-40,error,3,muted);ui::pill(c,needs_account(section)&&!account.logged_in()?130:104,w/2-50,top+84,100,needs_account(section)&&!account.logged_in()?"扫码登录":"重试",true,pink,ink,ui::colors.surface);}
-            else if(api.active&&section_data.videos.empty()&&section_data.entries.empty())ui::label(c,12,top+30,w-24,24,"正在加载…",muted,1);
+            else if(request_pending()&&section_data.videos.empty()&&section_data.entries.empty())ui::label(c,12,top+30,w-24,24,"正在加载…",muted,1);
             else if(section==Section::parts||!section_data.entries.empty()){
-                int content=0;if(section==Section::parts)content=int(section_data.videos.size())*66;
-                else for(const auto& entry:section_data.entries)content+=*entry.body?62+int(lines(entry.body,w-48,12).size())*19:70;
-                max_scroll=std::max(0,content-(bottom-top));scroll=std::clamp(scroll,0,max_scroll);int y=top-scroll;c.clip(0,top,w,bottom-top);
-                unsigned index=0;if(section==Section::parts){for(const auto& video:section_data.videos){if(y+62>=top&&y<bottom){c.rect(12,y,w-24,58,ui::colors.surface,8);
-                    text(c,22,y+7,w-44,video.title,2);char time[32],duration[64];duration_text(video.duration,time,sizeof(time));std::snprintf(duration,sizeof(duration),"P%u · %s",index+1,time);
-                    ui::label(c,22,y+39,w-44,18,duration,muted);c.hit(400+index,12,std::max(top,y),w-24,std::min(bottom,y+58)-std::max(top,y));}y+=66;++index;}}
-                else for(const auto& entry:section_data.entries){int height=*entry.body?62+int(lines(entry.body,w-48,12).size())*19:70;
-                    if(y+height>=top&&y<bottom){c.rect(12,y,w-24,height-8,ui::colors.surface,8);auto title=lines(entry.title,w-48,1);
-                        if(!title.empty())ui::label(c,24,y+5,w-48,24,title[0].c_str(),ink);
-                        if(*entry.body)text(c,24,y+33,w-48,entry.body,12);ui::label(c,24,y+height-29,w-48,20,entry.subtitle,muted);
-                        if(section==Section::folders||section==Section::followings)c.hit(600+index,12,std::max(top,y),w-24,std::min(bottom,y+height-8)-std::max(top,y));}y+=height;++index;}
+                const bool parts_list=section==Section::parts;
+                auto& entries=section_data.entries;
+                if(!parts_list && section_data.measured_width!=w){
+                    int end=0;
+                    for(auto& entry:entries){
+                        end+=*entry.body?62+text_height(entry.body,w-48,12):70;
+                        entry.row_end=end;
+                    }
+                    section_data.measured_width=w;
+                }
+                int content=parts_list?int(section_data.videos.size())*66:entries.back().row_end;
+                max_scroll=std::max(0,content-(bottom-top));scroll=std::clamp(scroll,0,max_scroll);
+                c.clip(0,top,w,bottom-top);
+                if(parts_list){
+                    unsigned index=scroll/66;
+                    for(int y=top-scroll+int(index)*66;index<section_data.videos.size()&&y<bottom;++index,y+=66){
+                        if(y+58<=top)continue;
+                        const auto& video=section_data.videos[index];
+                        c.rect(12,y,w-24,58,ui::colors.surface,8);
+                        text(c,22,y+7,w-44,video.title,2);char time[32],duration[64];duration_text(video.duration,time,sizeof(time));std::snprintf(duration,sizeof(duration),"P%u · %s",index+1,time);
+                        ui::label(c,22,y+39,w-44,18,duration,muted);c.hit(400+index,12,std::max(top,y),w-24,std::min(bottom,y+58)-std::max(top,y));
+                    }
+                }else{
+                    auto first=std::upper_bound(entries.begin(),entries.end(),scroll,[](int offset,const Entry& e){return offset<e.row_end;});
+                    unsigned index=unsigned(first-entries.begin());
+                    int start=index?entries[index-1].row_end:0;
+                    for(;index<entries.size();++index){
+                        const auto& entry=entries[index];
+                        int y=top+start-scroll,height=entry.row_end-start;
+                        if(y>=bottom)break;
+                        start=entry.row_end;
+                        if(y+height-8<=top)continue;
+                        c.rect(12,y,w-24,height-8,ui::colors.surface,8);
+                        const bool following=section==Section::followings;
+                        if(following)avatar(c,entry.avatar,24,y+13,36,top,bottom);
+                        const int left=following?70:24;
+                        text(c,left,y+5,w-left-24,entry.title,1,ink,0,24);
+                        if(*entry.body)text(c,24,y+33,w-48,entry.body,12);
+                        ui::label(c,left,y+height-29,w-left-24,20,entry.subtitle,muted);
+                        if(section==Section::folders||section==Section::followings)c.hit(600+index,12,std::max(top,y),w-24,std::min(bottom,y+height-8)-std::max(top,y));
+                    }
+                }
                 c.unclip();
             }else if(!section_data.videos.empty())cards(c,section_data.videos,top,bottom,400);
             else ui::label(c,12,top+30,w-24,24,section==Section::comments?"暂无可展示的评论":"暂时没有内容",muted,1);
         } else if(page==Page::detail) {
             c.rect(0,0,w,h,ui::colors.surface);
             auto layout=ui::detail_layout(w,h);int bottom=h-58;
-            int title_height=int(lines(selected.title,layout.info_w,2).size())*19;
+            int title_height=text_height(selected.title,layout.info_w,2);
             int info_height=title_height+41+29+42+80+(*error?62:! *selected.description?0:66);
             int content_end=layout.info_y+info_height;
             max_scroll=std::max(0,content_end-layout.body_bottom);scroll=std::clamp(scroll,0,max_scroll);
             c.clip(0,50,w,std::max(1,bottom-50));
-            cover(c,selected,layout.cover_x,layout.cover_y-(layout.split?0:scroll),layout.cover_w,layout.cover_h);
+            const int cover_y=layout.cover_y-(layout.split?0:scroll);
+            if(cover_y<bottom&&cover_y+layout.cover_h>50)cover(c,selected,layout.cover_x,cover_y,layout.cover_w,layout.cover_h);
             int x=layout.info_x,y=layout.info_y-scroll,iw=layout.info_w;
             c.clip(layout.split?x:0,50,layout.split?iw:w,std::max(1,bottom-50));
-            y+=text(c,x,y,iw,selected.title,2);
-            c.circle(x+12,y+19,12,ui::colors.selection);ui::label(c,x,y+7,24,24,"UP",pink,1);
-            ui::label(c,x+34,y+7,iw-34,24,selected.author,ink);if(selected.mid)c.hit(142,x,std::max(50,y+7),iw,std::max(0,std::min(bottom,y+31)-std::max(50,y+7)));y+=41;
+            if(y<bottom&&y+title_height>50)text(c,x,y,iw,selected.title,2);
+            y+=title_height;
+            author(c,selected,x,y+7,iw,24,50,bottom,ink);
+            if(selected.mid&&y+7<bottom&&y+31>50)c.hit(142,x,std::max(50,y+7),iw,std::min(bottom,y+31)-std::max(50,y+7));
+            y+=41;
             char views[32],dm[32],stats[96];count_text(selected.views,views,sizeof(views));count_text(selected.danmaku,dm,sizeof(dm));
             std::snprintf(stats,sizeof(stats),"%s 播放  ·  %s 弹幕",views,dm);ui::label(c,x,y,iw,22,stats,muted);y+=29;
             const unsigned qualities[]={16,32,64};const char *labels[]={"360p","480p","720p"};
@@ -415,19 +710,32 @@ public:
             ui::label(c,48,3,w-104,44,"视频详情",ink,0,1);
             ui::icon(c,saved.find(selected.bvid)?"bookmark-filled":"bookmark",w-25,25,saved.find(selected.bvid)?pink:muted);c.hit(109,w-48,3,44,44);
             c.rect(0,bottom,w,58,ui::colors.surface);c.line(0,bottom,w,bottom,ui::colors.border,1);
-            c.rect(12,bottom+9,w-24,40,pink,20);
-            auto *r=history.find(selected.bvid);bool resume=r&&(!r->video.cid||r->video.cid==selected.cid)&&r->position>5&&r->position+5<selected.duration;
-            ui::icon(c,"play",34,bottom+29,ui::colors.on_primary,20);
-            ui::label(c,56,bottom+9,w-112,40,loading?"正在准备…":resume?"继续播放":"立即播放",ui::colors.on_primary,1);
-            if(!loading)c.hit(110,12,bottom+6,w-24,46);
+            const auto resume=resume_seconds();
+            const bool compact=w<270;
+            const int restart_width=resume&&!loading?(compact?66:82):0;
+            const int play_width=w-24-restart_width;
+            c.rect(12,bottom+9,play_width,40,pink,20);
+            char play_label[48]="立即播放";
+            if(resume){
+                char elapsed[24];duration_text(resume,elapsed,sizeof(elapsed));
+                std::snprintf(play_label,sizeof(play_label),compact?"继续 %s":"继续播放 %s",elapsed);
+            }
+            if(!compact)ui::icon(c,"play",34,bottom+29,ui::colors.on_primary,20);
+            int label_inset=compact?0:36;
+            ui::label(c,12+label_inset,bottom+9,play_width-label_inset,40,loading?"正在准备…":play_label,ui::colors.on_primary,1);
+            if(!loading)c.hit(110,12,bottom+6,play_width,46);
+            if(restart_width){
+                ui::label(c,w-12-restart_width,bottom+6,restart_width,46,"从头播放",pink,1);
+                c.hit(111,w-12-restart_width,bottom+6,restart_width,46);
+            }
             if(loading){c.rect(0,bottom-25,w,25,ui::colors.surface);ui::label(c,14,bottom-25,w-28,25,player_message,muted,1);}
             if(max_scroll>0){int track=bottom-62,thumb=std::max(16,track*track/(track+max_scroll));
-                c.rect(w-4,56+scroll*(track-thumb)/max_scroll,2,thumb,0xd5d9e0,1);}
+                c.rect(w-4,56+scroll*(track-thumb)/max_scroll,2,thumb,ui::colors.border,1);}
 
         } else {
             if(page==Page::home) {
-                ui::label(c,12,10,60,36,"billy",pink,0,1);c.rect(76,10,w-88,36,ui::colors.surface,18);ui::icon(c,"search",96,28,muted,20);
-                ui::label(c,112,10,w-132,36,"搜索视频 / BV号",muted);c.hit(100,76,8,w-88,42);
+                c.rect(12,10,w-24,36,ui::colors.surface,18);ui::icon(c,"search",32,28,muted,20);
+                ui::label(c,48,10,w-72,36,"搜索视频 / BV号",muted);c.hit(100,12,8,w-24,42);
             } else if(page==Page::search) {
                 ui::icon(c,"back",20,27,ink,22);c.hit(103,3,5,36,42);c.rect(41,10,w-101,36,ui::colors.surface,16);
                 ui::label(c,w-59,8,56,38,"搜索",pink,1);c.hit(115,w-59,5,56,42);
@@ -437,8 +745,7 @@ public:
                 int content=112+rows*36+(list.records.empty()?56:int(list.records.size())*76);unsigned first_hit=c.count;
                 max_scroll=std::max(0,content-(bottom-top));scroll=std::clamp(scroll,0,max_scroll);int y=top-scroll;c.clip(0,top,w,bottom-top);
                 c.rect(12,y,w-24,48,ui::colors.surface,8);ui::icon(c,"person",34,y+24,pink,24);
-                auto names=lines(account.logged_in()?(*account.name?account.name:"已登录"):"登录哔哩哔哩",w-156,1);
-                if(!names.empty())ui::label(c,56,y,w-156,48,names[0].c_str(),ink);
+                text(c,56,y,w-156,account.logged_in()?(*account.name?account.name:"已登录"):"登录哔哩哔哩",1,ink,0,48);
                 ui::label(c,w-92,y,76,48,account.logged_in()?(logout_confirm?"确认退出":"退出登录"):"扫码登录",pink,1);c.hit(account.logged_in()?131:130,w-96,std::max(top,y),80,std::max(0,std::min(bottom,y+48)-std::max(top,y)));y+=58;
                 const char *names2[]={"云端历史","我的收藏","稍后再看","我的关注","关注动态"};
                 int bw=(w-24-(columns-1)*6)/columns;
@@ -447,7 +754,7 @@ public:
                 ui::pill(c,108,22+(w-34)/2,y,(w-34)/2,"本地稍后看",library_saved,pink,muted,ui::colors.surface);y+=42;
                 if(list.records.empty())ui::label(c,12,y+12,w-24,32,library_saved?"还没有稍后再看的视频":"还没有观看记录",muted,1);
                 for(unsigned i=0;i<list.records.size();++i){if(y+70>=top&&y<bottom){const auto& v=list.records[i].video;c.rect(12,y,w-24,68,ui::colors.surface,8);cover(c,v,12,y,100,56);
-                    text(c,122,y+4,w-146,v.title,2);ui::label(c,122,y+44,w-146,20,v.author,muted);c.hit(300+i,12,std::max(top,y),w-24,std::min(bottom,y+68)-std::max(top,y));}y+=76;}
+                    text(c,122,y+4,w-146,v.title,2);author(c,v,122,y+44,w-146,16,top,bottom,muted);c.hit(300+i,12,std::max(top,y),w-24,std::min(bottom,y+68)-std::max(top,y));}y+=76;}
                 for(unsigned i=first_hit;i<c.count;++i){auto& hit=c.hits[i];int end=std::min(bottom,hit.y+hit.h);hit.y=std::max(top,hit.y);hit.h=std::max(0,end-hit.y);}c.unclip();
             } else {
                 int row=h<380?56:66,top=h<380?88:103;
@@ -461,13 +768,13 @@ public:
 
                 const auto& videos=page==Page::home?popular:results;
                 if(*error&&!(page==Page::search&&!*query)){text(c,20,top+20,w-40,error,2,muted);ui::pill(c,page==Page::home&&home_section==Section::dynamic&&!account.logged_in()?130:104,w/2-50,top+74,100,page==Page::home&&home_section==Section::dynamic&&!account.logged_in()?"扫码登录":"重试",true,pink,ink,ui::colors.surface);}
-                else if(api.active && videos.empty()&&!(page==Page::search&&!*query)){ui::label(c,20,top+36,w-40,24,"正在加载…",muted,1);}
+                else if(videos.empty()&&(request_pending()||(page==Page::home&&!initial_fetch))&&!(page==Page::search&&!*query)){ui::label(c,20,top+36,w-40,24,"正在加载…",muted,1);}
                 else if(page==Page::search&&!*query&&!searches.terms.empty()){
                     int bottom=h-65;max_scroll=std::max(0,int(searches.terms.size())*44-(bottom-top));scroll=std::clamp(scroll,0,max_scroll);
                     c.clip(0,top,w,bottom-top);
                     for(unsigned i=0;i<searches.terms.size();++i){int y=top+int(i)*44-scroll;if(y+40<top||y>=bottom)continue;
                         c.rect(12,y,w-24,38,ui::colors.surface,8);ui::icon(c,"clock",28,y+19,muted,18);
-                        auto rows=lines(searches.terms[i].c_str(),w-74,1);if(!rows.empty())ui::label(c,46,y,w-68,38,rows[0].c_str(),ink);
+                        text(c,46,y,w-74,searches.terms[i].c_str(),1,ink,0,38);
                         c.hit(180+i,12,std::max(top,y),w-24,std::min(bottom,y+38)-std::max(top,y));}
                     c.unclip();
                 }else if(videos.empty()||(page==Page::search&&!*query)){
@@ -479,7 +786,9 @@ public:
             nav(c);
         }
         if(info_until>now){c.rect(16,h-102,w-32,32,ink,12);ui::label(c,24,h-102,w-48,32,info,ui::colors.surface,1);}
-        covers.prune();dirty=false;
+        ready_picture=0;refresh_picture_targets=false;
+        if(scroll_changed)last_scroll_present=now;
+        dirty=false;
     }
 };
 }

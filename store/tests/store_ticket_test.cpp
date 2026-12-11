@@ -66,7 +66,15 @@ int main(void) {
     assert(store_client_build_variant_url(url,sizeof(url),"p","pxa-nes",root,"",STORE_FORMAT_WASM));
     assert(strstr(url,"&artifact_format=wasm"));
     assert(store_client_build_variant_url(url,sizeof(url),"p","pxa-nes",root,"",STORE_FORMAT_AUTO));
-    assert(!strstr(url,"artifact_format"));
+    assert(!strstr(url,"artifact_format") && !strstr(url,"check_only"));
+    assert(store_client_build_identity_url(url,sizeof(url),"p","demo",root,"",true));
+    assert(strstr(url,"&check_only=true"));
+    const char legacy[] = R"({"payload":{"item":{"name":"Demo","app_id":"demo","lineage_root_key_id":"root","version":"1","release_sequence":null,"screenshots":[{"url":"x"}]}}})";
+    store_version_t version{};
+    assert(store_json_parse_version((const uint8_t *)legacy, sizeof(legacy)-1, &version));
+    assert(!strcmp(version.app_id,"demo") && !strcmp(version.version,"1") && version.release_sequence==0);
+    assert(!store_json_parse_version((const uint8_t *)legacy, sizeof(legacy)-2, &version));
+    assert(!store_json_parse_version((const uint8_t *)detail, sizeof(detail)-1, &version));
     assert(!store_client_build_variant_url(url,sizeof(url),"p","pxa-nes",root,"",static_cast<store_package_format_t>(3)));
     const char *variant = R"({"payload":{"item":{"app_id":"demo","package_format":"wasm","available_formats":["aot","wasm","future"],"size":123}}})";
     store_app_t format_app{};

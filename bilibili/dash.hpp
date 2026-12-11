@@ -12,6 +12,7 @@ struct Segment {
     uint64_t offset, pts, end;
     uint32_t bytes;
     bool random_access;
+    bool access_checked=false;
 };
 struct FragmentDefaults {
     uint32_t track = 0, duration = 0, size = 0, flags = 0;
@@ -187,7 +188,7 @@ inline bool fragment_defaults(Bytes tfhd, FragmentDefaults& defaults) {
 }
 
 inline bool parse_run(Bytes moof, uint64_t moof_offset, uint64_t data, uint64_t end, uint64_t start,
-                      const DashStream& stream, Track& track) {
+                      const DashStream& stream, Track& track, Sample* first_sample=nullptr) {
     auto traf = child(moof, "traf");
     auto tfhd = child(traf, "tfhd"), tfdt = child(traf, "tfdt"), trun = child(traf, "trun");
     auto defaults = stream.defaults;
@@ -226,13 +227,60 @@ inline bool parse_run(Bytes moof, uint64_t moof_offset, uint64_t data, uint64_t 
         auto pts = int64_t(dts) + delta;
         uint64_t time = pts < 0 ? 0 : media_us(uint64_t(pts), track.timescale);
         time -= std::min(time, stream.presentation_skip);
+        const Sample sample{start + offset, time, size, uint32_t(media_us(length, track.timescale))};
+        if (first_sample) {
+            if (sample_flags & 0x10000) return false;
+            *first_sample=sample;
+            return true;
+        }
         if (track.video && !(sample_flags & 0x10000))
             track.sync_samples.push_back(uint32_t(track.samples.size()));
-        track.samples.push_back({start + offset, time, size, uint32_t(media_us(length, track.timescale))});
+        track.samples.push_back(sample);
         offset += size;
         dts += length;
     }
     return true;
+}
+
+// Some indexes omit the SAP type. Verify the first access unit in a
+// resident segment before abandoning any reference pictures from its predecessor.
+inline bool starts_with_idr(Bytes segment,const DashStream& stream,const Track& video) {
+    Bytes moof{};
+    size_t moof_at=0;
+    Sample first{};
+    Track description;
+    description.timescale=video.timescale;
+    if (!video.nal_bytes || video.nal_bytes>4) return false;
+    boxes(segment,[&](Box box) {
+        const size_t at=size_t(box.data.data()-segment.data());
+        if (box.type==tag("moof")) {
+            if (!moof.empty()) return false;
+            moof=box.data;
+            moof_at=at-box.header;
+        } else if (box.type==tag("mdat")) {
+            if (!moof.empty())
+                parse_run(moof,moof_at,at,at+box.data.size(),0,stream,description,&first);
+            return false;
+        }
+        return true;
+    });
+    auto au=segment.subspan(first.offset,first.size);
+    bool idr=false;
+    while (!au.empty()) {
+        if (au.size()<=video.nal_bytes) return false;
+        uint32_t size=0;
+        for (unsigned i=0;i<video.nal_bytes;++i) size=(size<<8)|au[i];
+        au=au.subspan(video.nal_bytes);
+        if (!size || size>au.size() || (au.front()&0x80)) return false;
+        const unsigned type=au.front()&31;
+        if (type==5) {
+            if (!(au.front()&0x60) || size<2) return false;
+            idr=true;
+        }
+        else if (type!=6 && type!=7 && type!=8 && type!=9 && type!=12) return false;
+        au=au.subspan(size);
+    }
+    return idr;
 }
 
 // A fully received moof can index samples as soon as the mdat header arrives.

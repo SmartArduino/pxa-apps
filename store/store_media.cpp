@@ -16,18 +16,32 @@ struct Entry {
     std::optional<pxa::Asset> asset;
     State state = State::empty;
     bool wanted = false, screenshot = false;
+    unsigned priority = 0;
+    std::uint64_t last_use = 0;
 };
 struct Loader {
     pxa::Transport transport;
     pxa::RequestTable requests;
     pxa::TaskScope tasks;
-    std::array<Entry, media_capacity> entries;
+    std::array<Entry, media_capacity + 4> entries;
+    std::uint64_t use = 0;
     int active = -1;
     std::uint64_t permission = 0;
     bool changed = false, paused = false;
 
+    auto oldest_offscreen() {
+        auto oldest = entries.end();
+        for (auto it = entries.begin(); it != entries.end(); ++it)
+            if (it->state == State::ready && !it->wanted &&
+                (oldest == entries.end() || it->last_use < oldest->last_use))
+                oldest = it;
+        return oldest;
+    }
+
     pxa::Task<void> load(unsigned index) {
         auto result = co_await fetch(entries[index]);
+        if (!result && store_retryable_network(static_cast<int32_t>(result.error())))
+            result = co_await fetch(entries[index]);
         entries[index].state = result ? State::ready : State::failed;
         active = -1;
         changed = true;
@@ -46,7 +60,7 @@ struct Loader {
             "content-type", "content-encoding"};
         auto pending = pxa::HttpClient(transport, requests).open(
             {.url = url, .headers = headers, .wanted_headers = wanted,
-             .options = {.buffer_bytes = 2048, .header_bytes = 256,
+             .options = {.buffer_bytes = entry.screenshot ? 4096u : 2048u, .header_bytes = 256,
                          .max_body_bytes = 131072, .timeout_ms = 12000}}, borrowed);
         borrowed.release();
         auto exchange = co_await std::move(pending);
@@ -54,15 +68,16 @@ struct Loader {
         auto response = co_await std::move(*exchange).response();
         if (!response) co_return std::unexpected(response.error());
         if (response->status_code != 200)
-            co_return std::unexpected(pxa::Error::not_found);
+            co_return std::unexpected(store_retryable_http(response->status_code)
+                ? pxa::Error::unavailable : pxa::Error::not_found);
         auto encoding = response->headers.first("content-encoding");
         if (encoding && !pxa::http_header_equal(*encoding, "identity"))
             co_return std::unexpected(pxa::Error::unsupported);
         auto image = co_await pxa::AssetService(transport, requests).decode_image(
             std::move(response->body),
-            {.max_width = std::uint16_t(entry.screenshot ? 320 : 64),
-             .max_height = std::uint16_t(entry.screenshot ? 320 : 64),
-             .max_pixels = entry.screenshot ? 32768u : 4096u,
+            {.max_width = std::uint16_t(entry.screenshot ? 480 : 64),
+             .max_height = std::uint16_t(entry.screenshot ? 480 : 64),
+             .max_pixels = entry.screenshot ? 65536u : 4096u,
              .max_encoded_bytes = 131072});
         if (!image) co_return std::unexpected(image.error());
         entry.asset.emplace(std::move(*image));
@@ -70,17 +85,21 @@ struct Loader {
     }
     void pump() {
         if (paused || active >= 0 || !permission) return;
+        int selected = -1;
         for (unsigned i = 0; i < entries.size(); ++i) {
-            auto &entry = entries[i];
+            const auto &entry = entries[i];
             if (!entry.wanted || entry.state != State::waiting) continue;
-            active = int(i);
-            entry.state = State::loading;
-            if (!tasks.start(load(i))) {
-                entry.state = State::failed;
-                active = -1;
-                changed = true;
-            }
-            return;
+            if (selected < 0 || entry.priority < entries[unsigned(selected)].priority)
+                selected = int(i);
+        }
+        if (selected < 0) return;
+        active = selected;
+        auto &entry = entries[unsigned(selected)];
+        entry.state = State::loading;
+        if (!tasks.start(load(unsigned(selected)))) {
+            entry.state = State::failed;
+            active = -1;
+            changed = true;
         }
     }
     void cancel() {
@@ -97,18 +116,34 @@ void media_start() {
 }
 void media_update(std::span<const MediaRequest> visible, std::uint64_t permission) {
     loader.permission = permission;
-    for (auto &e : loader.entries) {
-        e.wanted = std::ranges::any_of(visible, [&](auto r) {
+    for (auto &e : loader.entries) if (e.state != State::empty) {
+        const auto match = std::ranges::find_if(visible, [&](auto r) {
             return r.path == e.path.data() && r.screenshot == e.screenshot;
         });
+        e.wanted = match != visible.end();
+        if (e.wanted) {
+            e.priority = unsigned(match - visible.begin());
+            e.last_use = ++loader.use;
+        }
     }
     if (loader.active >= 0 && !loader.entries[unsigned(loader.active)].wanted)
         loader.cancel();
-    for (auto &e : loader.entries) if (!e.wanted && e.state != State::empty) {
-        e = {};
+    // Keep a small decoded-icon working set when a card scrolls out of view.
+    // Full-size screenshots are released as soon as the gallery stops using them.
+    for (auto &e : loader.entries)
+        if (!e.wanted && (e.state != State::ready || e.screenshot)) {
+            loader.changed |= e.state == State::ready;
+            e = {};
+        }
+    const auto offscreen = std::ranges::count_if(loader.entries, [](const auto &entry) {
+        return !entry.wanted && entry.state == State::ready;
+    });
+    for (auto kept = offscreen; kept > 4; --kept) {
+        *loader.oldest_offscreen() = {};
         loader.changed = true;
     }
-    for (auto r : visible) {
+    for (unsigned priority = 0; priority < visible.size(); ++priority) {
+        auto r = visible[priority];
         if (r.path.empty() || r.path.size() >= STORE_MAX_MEDIA_URL) continue;
         if (std::ranges::any_of(loader.entries, [&](auto &e) {
             return e.wanted && r.path == e.path.data() && r.screenshot == e.screenshot;
@@ -116,11 +151,18 @@ void media_update(std::span<const MediaRequest> visible, std::uint64_t permissio
         auto slot = std::ranges::find_if(loader.entries, [](auto &e) {
             return e.state == State::empty;
         });
-        if (slot == loader.entries.end()) break;
+        if (slot == loader.entries.end()) {
+            slot = loader.oldest_offscreen();
+            if (slot == loader.entries.end()) break;
+            loader.changed = true;
+            *slot = {};
+        }
         std::memcpy(slot->path.data(), r.path.data(), r.path.size());
         slot->path[r.path.size()] = 0;
         slot->wanted = true;
         slot->screenshot = r.screenshot;
+        slot->priority = priority;
+        slot->last_use = ++loader.use;
         slot->state = State::waiting;
     }
     loader.pump();

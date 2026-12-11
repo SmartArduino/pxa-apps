@@ -77,18 +77,41 @@ messages:
     source: Check updates
     context: Query the catalog for every installed application
     max_bytes: 32
+  action.stop_check:
+    source: "Stop check"
+    context: Stop the scan of installed apps
+    max_bytes: 96
+  status.check_busy:
+    source: "Store is loading. Try again shortly."
+    context: Another foreground request owns the catalog client
+    max_bytes: 96
   status.checking_updates:
-    source: Checking updates...
-    context: Update checks are in progress
-    max_bytes: 48
+    source: "Checking {done}/{total}"
+    context: Completed lookups during the current scan
+    max_bytes: 96
+    placeholders:
+      done: u32
+      total: u32
+  status.update_check_stopped:
+    source: "Stopped · checked {done}/{total}"
+    context: Scan stopped and earlier results retained
+    max_bytes: 96
+    placeholders:
+      done: u32
+      total: u32
   status.updates_checked:
-    source: Update check complete
-    context: All installed applications have been checked
-    max_bytes: 48
+    source: "Updates available: {found}"
+    context: Updates confirmed in the completed scan
+    max_bytes: 96
+    placeholders:
+      found: u32
   status.update_check_failed:
-    source: Some update checks failed
-    context: One or more application lookups failed
-    max_bytes: 48
+    source: "Updates: {found} · failed checks: {failed}"
+    context: Some app lookups failed
+    max_bytes: 96
+    placeholders:
+      found: u32
+      failed: u32
   action.open:
     source: Open
     context: Launch an installed application
@@ -177,6 +200,14 @@ messages:
     source: All
     context: Catalog filter that clears the search query
     max_bytes: 24
+  search.clear_query:
+    source: Clear search filter
+    context: Return to the current unfiltered catalog without changing the category or sort
+    max_bytes: 64
+  search.no_matches:
+    source: No matching apps or games
+    context: An active search finished without any results
+    max_bytes: 64
   search.title:
     source: Search
     context: Search screen title

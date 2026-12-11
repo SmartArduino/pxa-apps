@@ -26,6 +26,14 @@ struct DashPrefetch {
     uint64_t retry_at=0;
     void discard() { response.cancel();response.release_body();retry_at=0; }
     bool pending() const { return response.active || response.done; }
+    void yield_connection() {
+        if (response.has_range_prefix()) response.fail();
+        else discard();
+    }
+    bool usable() const {
+        return response.active || (response.done &&
+            (response.has_range_prefix() || (!response.failed && response.used==response.limit)));
+    }
 };
 constexpr size_t progressive_prebuffer_limit=768*1024;
 constexpr size_t dash_audio_group=160*1024,dash_video_group=256*1024;
@@ -42,6 +50,9 @@ constexpr unsigned player_hud_ms=4000;
 constexpr int player_header_dp=52, player_controls_dp=96;
 media::Canvas scene{0}; // Billy handles pointer input on the Canvas node.
 bili::Client client;
+constexpr uint64_t theme_token=5;
+bool awaiting_theme=true;
+uint32_t theme_generation=0;
 bili::Http http,audio_http,dm_http;
 DashPrefetch video_prefetch,audio_prefetch;
 bili::DanmakuSegment dm_segment;
@@ -55,6 +66,7 @@ bili::Track video,audio_track;
 bili::DashStream dash_video,dash_audio;
 bili::DashRangeParser video_range_parser, audio_range_parser;
 bool dash_playback=false,dash_opening=false,range_started_early=false;
+uint64_t opening_reserve_started=0;
 unsigned audio_range_retries=0;
 unsigned video_range_retries=0;
 
@@ -97,7 +109,8 @@ uint64_t async_packets=0,async_overlap=0,async_submit_us=0,surface_blocks=0;
 uint64_t async_retry_at=0, fused_frames=0;
 bool fuse_surface=true, ordered_surface=true;
 uint64_t scaled_us=0,display_us=0,aac_us=0,video_read_us=0,net_us=0;
-uint64_t box_offset=0,box_bytes=0,cache_offset=0,play_started=0,pause_started=0,frame_id=0,video_pts=0;
+uint64_t box_offset=0,box_bytes=0,cache_offset=0,play_started=0,frame_id=0,video_pts=0;
+uint64_t last_present_ms=0,omitted_pictures=0;
 size_t vi=0,ai=0,pcm_used=0,pcm_at=0;
 unsigned qn=16,boxes_seen=0,surface_w=0,surface_h=0,surface_x=0,surface_y=0;
 unsigned output_w=0,output_h=0;
@@ -111,6 +124,7 @@ bool mapped_surface=false,mapped_filled=false,mapped_strided=false;
 bool async_decode=true,async_pending=false,async_drain=false;
 bool poll_frame_supported=true;
 bool buffering=false;
+bili::PlaybackSync sync_state;
 bool compact_video=false;
 bool limit_video_pages=false;
 uint32_t audio_rate=0,audio_channels=0;
@@ -128,6 +142,9 @@ void reset_encoded_batch() {
     encoded_retry_at=0;
 }
 void close_audio_output() {
+    sync_state.mixer_end=UINT64_MAX;sync_state.audio_sent=0;
+    sync_state.mixer_observation={};
+    sync_state.silent_intro=sync_state.empty=sync_state.waiting=false;
     close(audio);cancel(audio_token);cancel(gain_token);cancel(query_token);
     next_query=0;
     audio_ready=audio_drained=encoded_audio=encoded_finishing=encoded_drained=false;
@@ -140,11 +157,13 @@ void discard_prefetch() {
 }
 void status(const char *s) { std::snprintf(message,sizeof(message),"%s",s); dirty=true; if(!client.in_player)client.notice(s); pxa_log_write(PXA_LOG_LEVEL_INFO,s); }
 void browser_window() {
+    if(awaiting_theme)return;
     pxa_window_config_t window{};window.status_bar_icons=window.navigation_bar_icons=bili::ui::colors.dark?1:2;
     window.status_bar_color=window.navigation_bar_color=pxa_canvas_rgba(bili::ui::colors.background);pxa_window_configure(&window);
 }
+uint64_t position();
 void stop() {
-    if(client.in_player){if(playing||surface)client.record(video_pts,ended);client.leave_player();}
+    if(client.in_player){if(playing||surface)client.record(position(),ended);client.leave_player();}
     pxa_window_keep_screen_on(0);
     browser_window(); pxa_window_set_rotation(0);
     http.cancel(); audio_http.cancel(); dm_http.cancel(); close(decoder); close(surface); close(audio);
@@ -166,12 +185,13 @@ void stop() {
     decltype(scaled){}.swap(scaled);
     decltype(scale_x){}.swap(scale_x);
     dash_video={}; dash_audio={}; dash_playback=dash_opening=false;
-    paged_video={};opening_video_segment={};playurl_retried=false;playurl_retry_at=0;
+    paged_video={};opening_video_segment={};opening_reserve_started=0;playurl_retried=false;playurl_retry_at=0;
     limit_video_pages=false;
     video_range_parser={}; range_started_early=false;
     audio_range_retries=0;
     http.release_body(); audio_http.release_body();
     playing=paused=audio_ready=frame_pending=draining=buffering=false;file_bytes=0;
+    sync_state={};
     pcm_open={};audio_output_unavailable=false;
     encoded_allowed=true;encoded_audio=encoded_finishing=encoded_drained=false;
     reset_encoded_batch();
@@ -180,8 +200,9 @@ void stop() {
     encoded_batches_built=encoded_batches_blocked=encoded_batches_written=0;
     player_pointer=-1; consume_up=false;
     hud=overlay_dirty=true; dragging=seeking=ended=video_eof=audio_drained=want_surface=false; duration_us=discard_before_pts=audio_discard_before_pts=0; job=Job::none; vi=ai=pcm_used=pcm_at=0;
-    pcm_packet.reset();pcm_speed.reset(); audio_cache_offset=UINT64_MAX; play_started=video_pts=pause_pts=pause_started=drag_pts=0;
+    pcm_packet.reset();pcm_speed.reset(); audio_cache_offset=UINT64_MAX; play_started=video_pts=pause_pts=drag_pts=0;
     stats_at=decoded_us=decoded_frames=skipped_frames=frame_id=audio_pts_base=0;
+    last_present_ms=omitted_pictures=0;
     video_inputs=video_disposable_inputs=video_disposable_skips=0;
     async_decode=fuse_surface=ordered_surface=true;async_pending=async_drain=false;fused_frames=0;
     poll_frame_supported=true;
@@ -230,6 +251,7 @@ void audio_open_failed(int32_t result) {
     }
     cancel(audio_token);
     audio_output_unavailable=true;
+    sync_state.mixer_end=UINT64_MAX;sync_state.silent_intro=sync_state.waiting=sync_state.empty=false;
     reset_encoded_batch();
     pcm_used=pcm_at=0;
     pcm_packet.reset();
@@ -286,6 +308,7 @@ void open_video() {
     status("正在准备播放…");
 }
 void reset_video_range() {
+    sync_state.video_cached=0;
     paged_video={};
     video_range_parser={}; range_started_early=false;
     video_range_retries=0;
@@ -324,8 +347,13 @@ bool fetch_dash(bool audio_stream) {
     if (stream.next==stream.segments.size() || destination.active || destination.done) return false;
     if (prefetched.pending()) {
         auto& response=prefetched.response;
-        if (!prefetched.continuation && prefetched.first==stream.next && !response.failed &&
-            (response.active || (response.done && response.used==response.limit))) {
+        if (!prefetched.continuation && prefetched.first==stream.next && prefetched.usable()) {
+            if (response.done && response.used<response.limit) {
+                auto& other=audio_stream ? http : audio_http;
+                if (other.active || other.done) return false;
+                auto& other_prefetch=audio_stream ? video_prefetch : audio_prefetch;
+                if (other_prefetch.response.active) other_prefetch.yield_connection();
+            }
             const bool in_flight=response.active;
             destination.accept_body(response);
             if (!audio_stream) { job=Job::dash_video;reset_video_range();paged_video=prefetched.paged; }
@@ -338,7 +366,7 @@ bool fetch_dash(bool audio_stream) {
         prefetched.discard();
     }
     if (http.active || audio_http.active || (!audio_stream && audio_prefetch.response.active)) return false;
-    if (audio_stream && video_prefetch.response.active) video_prefetch.discard();
+    if (audio_stream && video_prefetch.response.active) video_prefetch.yield_connection();
     if (dash_opening && !audio_stream) opening_video_segment=bili::dash_range(stream,0);
     auto range=bili::dash_range(stream,audio_stream ? dash_audio_group : video_page_target());
     const size_t cache_budget=dash_cache_budget-extra_display_bytes();
@@ -401,15 +429,18 @@ bool continue_video_page(const bili::Sample *sample=nullptr) {
     if (page.offset==http.start && page.bytes<=http.used) {
         fail("DASH 分段头超过读取窗口");return true;
     }
+    sync_state.video_cached=0;
     defer_danmaku();
     auto& prefetched=video_prefetch.response;
-    if (video_prefetch.continuation && video_prefetch.pending() && !prefetched.failed &&
+    if (video_prefetch.continuation && video_prefetch.usable() &&
         prefetched.start==page.offset && prefetched.limit==page.bytes) {
+        if (prefetched.done && prefetched.used<prefetched.limit && audio_prefetch.response.active)
+            audio_prefetch.yield_connection();
         http.accept_body(prefetched);
         pxa_log_write(PXA_LOG_LEVEL_INFO,"BILI_PREFETCH video page continued");
     } else {
         if (video_prefetch.pending()) video_prefetch.discard();
-        if (audio_prefetch.response.active) audio_prefetch.discard();
+        if (audio_prefetch.response.active) audio_prefetch.yield_connection();
         if (!http.begin(++serial,dash_video.url.c_str(),net_permission,now_ms(),page.bytes,true,page.offset,
                         nullptr,nullptr,dash_transfer_timeout_ms)) {
             fail("无法读取 DASH 视频分段窗口");return true;
@@ -459,7 +490,6 @@ bool start_dash_prefetch(bool audio_stream,uint64_t now,const bili::VideoPage *p
     auto& prefetched=audio_stream ? audio_prefetch : video_prefetch;
     const size_t limit=audio_stream ? dash_audio_group : dash_video_group;
     const auto range=page ? bili::DashRange{page->offset,page->bytes,stream.next} : bili::dash_range(stream,limit);
-    if (audio_stream && range.bytes>limit) return false;
     const bool paged=!audio_stream && !page && range.bytes>video_page_limit();
     const size_t bytes=paged ? video_page_target() : range.bytes;
     const size_t extra_video=audio_stream ? 0 : bytes;
@@ -499,7 +529,7 @@ void prefetch_dash(uint64_t media_time) {
     const bool video_remaining=dash_video.next<dash_video.segments.size();
     const bool large_next_video=video_remaining && dash_video.segments[dash_video.next].bytes>512*1024;
     // A large range can hold the one HTTPS slot for several seconds.
-    const uint64_t audio_lead_us=(large_next_video ? 15000000ULL : 5000000ULL)*speed_quarters/4;
+    const uint64_t audio_lead_us=(large_next_video ? 15000000ULL : 8000000ULL)*speed_quarters/4;
     uint64_t audio_end=UINT64_MAX,video_end=UINT64_MAX;
     if (!audio_prefetch.pending() && now>=audio_prefetch.retry_at && !dash_audio_end() &&
         ai<audio_track.samples.size() && audio_track.samples.back().pts<=audio_track.samples[ai].pts+audio_lead_us)
@@ -522,9 +552,8 @@ void prefetch_dash(uint64_t media_time) {
         const auto end=dash_video.segments[dash_video.next-1].end;
         if (end<=std::max(media_time,video.samples[vi].pts)+lead_us) video_end=end;
     }
-    // Once audio runs dry, demand cancels an in-flight video prefetch.
-    // Leave time to refill audio even when the video decoder is behind.
-    const bool audio_due=audio_end!=UINT64_MAX && audio_end<=media_time+3000000ULL*speed_quarters/4;
+    // Allow for connection setup before a large video request takes the slot.
+    const bool audio_due=audio_end!=UINT64_MAX && audio_end<=media_time+5000000ULL*speed_quarters/4;
     const bool video_first=!audio_due && video_end<audio_end && (!large_next_video || audio_end==UINT64_MAX);
     if (video_first && start_dash_prefetch(false,now)) return;
     if (audio_end!=UINT64_MAX && start_dash_prefetch(true,now)) return;
@@ -532,18 +561,29 @@ void prefetch_dash(uint64_t media_time) {
 }
 bool catch_up_dash(uint64_t media_time) {
     if (!dash_playback || paused || seeking || frame_pending || http.active || http.done ||
-        !dash_video.next || dash_video.next==dash_video.segments.size() ||
-        media_time<=dash_video.segments[dash_video.next-1].end+500000)
+        !dash_video.next || dash_video.next==dash_video.segments.size())
         return false;
-    const auto target=bili::dash_segment_at(dash_video,media_time);
-    const auto& segment=dash_video.segments[target];
-    if (target<dash_video.next || !segment.random_access) return false;
+    const auto end=dash_video.segments[dash_video.next-1].end;
+    const bool behind=media_time>displayed_pts && media_time-displayed_pts>320000;
+    if (media_time<end && (!behind || end-media_time>180000ULL*speed_quarters/4)) return false;
+    const auto target=bili::dash_segment_at(dash_video,std::max(end,media_time));
+    auto& segment=dash_video.segments[target];
+    if (target<dash_video.next) return false;
     const auto& pending=video_prefetch.response;
     // Let the old video keep advancing while the next GOP is still opening.
     // After the first burst arrives, the in-flight request can be promoted.
     const bool matching=!video_prefetch.continuation && video_prefetch.first==target;
     const bool ready=matching &&
         (pending.done || (pending.active && pending.used>=32*1024));
+    if (!segment.random_access && !segment.access_checked && matching && ready &&
+        video_prefetch.usable() && bili::dash_contains_segment(segment,pending.start,pending.used)) {
+        const bili::Bytes bytes{pending.data(),pending.used};
+        segment.random_access=bili::starts_with_idr(bytes.subspan(segment.offset-pending.start,segment.bytes),
+                                                  dash_video,video);
+        segment.access_checked=true;
+    }
+    if (!segment.random_access) return false;
+    if (media_time<=end+500000 && (!behind || !ready)) return false;
     if (!ready && (audio_http.active || audio_prefetch.response.active ||
         (video_prefetch.response.active && matching))) return false;
     const auto previous=dash_video.next;
@@ -569,13 +609,28 @@ void start_dash() {
         if (audio_track.audio) dash_audio.next=bili::dash_segment_at(dash_audio,audio_discard_before_pts);
         resume_pending=0;
     }
-    // Buffer the first audio window before starting the video transfer. The
-    // decoder and Surface can then open while that transfer is still running.
+    // Buffer the first audio window before starting the video transfer.
     fetch_dash(audio_track.audio && !dash_audio.segments.empty());
 }
 bool try_open_dash_video() {
     if (!dash_opening || vi>=video.samples.size() ||
         !bili::window(video.samples[vi],http.start,http.data(),http.used)) return false;
+    const auto& display=scene.viewport.display;
+    // The decoder and HTTPS can compete for the internal DMA heap during
+    // startup on compact software-decoding boards.
+    if(http.active&&capability.implementation==PXA_VIDEO_SOFTWARE&&display.width&&display.height&&
+       display.width<=320&&display.height<=320)return false;
+    // Measure from the first complete sample, excluding DNS and TLS latency.
+    // A slow first burst needs more playable time to bridge the next delivery.
+    if (http.active) {
+        const auto now=now_ms();
+        if (!opening_reserve_started) opening_reserve_started=now;
+        const auto elapsed=now-opening_reserve_started;
+        const uint64_t reserve_us=elapsed<650 ? 1200000 : 2600000;
+        const auto target=video.samples[vi].pts+reserve_us*speed_quarters/4;
+        if (elapsed<3000 && !bili::buffered_through(video,vi,http.start,http.used,target))
+            return false;
+    }
     dash_opening=false;
     open_video();
     return true;
@@ -603,9 +658,12 @@ void create_surface(bool allow_triple=true) {
     mapped_buffer_count=2;
     const bool near_full = surface_w*100u >= display.width*97u &&
         surface_h*100u >= display.height*97u;
+    const bool padded_360 = host_surface && qn==16 &&
+        bili::pad_360p_scanout(surface_w,surface_h,display.width,display.height);
     const bool region_surface = qn==16 && host_surface &&
         bili::letterboxed_host_surface(surface_w,surface_h,display.width,display.height);
-    if ((host_surface && ((display.width<=320 && display.height<=320) || near_full)) ||
+    if ((host_surface && ((display.width<=320 && display.height<=320) || near_full || padded_360 ||
+                          (region_surface && allow_triple))) ||
         (mapped_surface && !region_surface && !compact_video && display.width==display.height && display.width<=480)) {
         output_w=display.width; output_h=display.height;
     } else if (compact_video && host_surface && surface_w<=display.width && display.width-surface_w<=2) {
@@ -619,7 +677,7 @@ void create_surface(bool allow_triple=true) {
     const bool fullscreen = output_w==display.width && output_h==display.height;
     // Host output is allocated against the native Surface budget. One extra
     // slot allows the next picture to be prepared during panel presentation.
-    if (allow_triple && dash_playback && qn==16 && (fullscreen || region_surface)) {
+    if (!padded_360 && allow_triple && dash_playback && qn==16 && (fullscreen || region_surface)) {
         if (host_surface && size_t(output_w)*output_h<=854u*480u) {
             mapped_buffer_count=3;
         } else if (!host_surface && mapped_surface && output_w==output_h && output_w<=480) {
@@ -818,6 +876,7 @@ const uint8_t *cached(const bili::Sample& sample,bool audio_sample=false) {
     if(http.active || audio_http.active)return nullptr;
     auto& cache=audio_sample ? audio_http : http;
     if (!cache.active) {
+        sync_state.video_cached=0;
         uint64_t offset=sample.offset&~UINT64_C(16383);
         size_t bytes=std::max<size_t>(512*1024,sample.size+size_t(sample.offset-offset));
         if (audio_sample) {
@@ -832,7 +891,7 @@ uint64_t position() {
     if (ended) return duration_us;
     if (dragging) return drag_pts;
     if (paused) return std::min(pause_pts,duration_us);
-    return play_started && now_ms()>play_started ? std::min(bili::media_position(play_started,play_offset,now_ms(),speed_quarters),duration_us) : video_pts;
+    return play_started ? std::min(sync_state.clock(play_started,play_offset,now_ms(),speed_quarters),duration_us) : video_pts;
 }
 void show_hud(bool visible) {
     if (hud!=visible) {hud=visible;overlay_dirty=dirty=true;}
@@ -852,13 +911,22 @@ void reset_danmaku_timeline(uint32_t time_ms) {
 void pause_playback(bool value,bool save_position=true) {
     if (paused==value) return;
     if (value) {
-        if (save_position) client.record(video_pts);
+        pause_pts=position();
+        if (save_position) client.record(pause_pts);
         next_history=0;
-        pause_pts=position(); pause_started=now_ms();
         close_audio_output();
         ai=size_t(std::lower_bound(audio_track.samples.begin(),audio_track.samples.end(),pause_pts,
             [](const bili::Sample& sample,uint64_t pts){return sample.pts<pts;})-audio_track.samples.begin());
-    } else if (play_started) play_started+=now_ms()-pause_started;
+    } else if (play_started) {
+        play_offset=pause_pts;play_started=now_ms();
+        if (audio_enabled() && audio_track.audio && (ai<audio_track.samples.size() || !dash_audio_end())) {
+            sync_state.mixer_end=pause_pts;
+            if (ai<audio_track.samples.size() && audio_track.samples[ai].pts>pause_pts+bili::PlaybackSync::low_water_us) {
+                sync_state.mixer_end=audio_track.samples[ai].pts;
+                sync_state.silent_intro=true;
+            }
+        }
+    }
     paused=value;show_hud(true);dirty=true;
 }
 void seek(uint64_t requested,bool stay_paused=false,bool user_scrub=false) {
@@ -877,6 +945,8 @@ void seek(uint64_t requested,bool stay_paused=false,bool user_scrub=false) {
     discard_before_pts=audio_discard_before_pts=actual;
     close_audio_output();
     frame_pending=video_eof=ended=false;
+    sync_state={};displayed_pts=actual;
+    last_present_ms=0;
     async_pending=async_drain=mapped_filled=false;
     surface_retry_at=0;
     async_retry_at=0;
@@ -921,8 +991,8 @@ void seek(uint64_t requested,bool stay_paused=false,bool user_scrub=false) {
             audio_http.cancel();audio_http.used=0;audio_cache_offset=UINT64_MAX;
         }
     }
-    playing=true;paused=stay_paused;seeking=true;video_pts=pause_pts=actual;pause_started=now_ms();
-    play_started=dash_playback ? 0 : now_ms();play_offset=actual;show_hud(true);
+    playing=true;paused=stay_paused;seeking=true;video_pts=pause_pts=actual;
+    play_started=0;play_offset=actual;show_hud(true);
     char line[120];std::snprintf(line,sizeof(line),"BILI_SEEK requested_ms=%llu actual_ms=%llu sample=%zu",
         (unsigned long long)(requested/1000),(unsigned long long)(actual/1000),vi);pxa_log_write(PXA_LOG_LEVEL_INFO,line);
 }
@@ -998,6 +1068,7 @@ bool decode_audio_sample() {
         int result=open_audio();
         if (result) { audio_open_failed(result); if (!playing || audio_output_unavailable) return false; }
     }
+    sync_state.audio_sent=s.pts+s.duration;
     ++ai;audio_drained=false;
     return true;
 }
@@ -1022,12 +1093,71 @@ void resume_with_pcm(int32_t error) {
             dash_audio.next=segment;
         }
     }
+    if (play_started && (ai<audio_track.samples.size() || !dash_audio_end())) {
+        play_offset=target;play_started=now_ms();sync_state.mixer_end=target;
+    }
     char line[104];
     std::snprintf(line,sizeof(line),"BILI_AUDIO async error=%d, switching to PCM at %llu ms",
         int(error),(unsigned long long)(target/1000));
     pxa_log_write(PXA_LOG_LEVEL_WARN,line);
 }
-bool pump_encoded_audio(uint64_t media_time) {
+bool sample_ready(const bili::Sample& s,bool sound) {
+    if (dash_playback) {
+        const auto& source=sound ? audio_http : http;
+        return bili::requested(s,source.start,source.used);
+    }
+    return bili::requested(s,cache_offset,http.used) || bili::requested(s,audio_cache_offset,audio_http.used);
+}
+uint64_t audio_submission_limit(uint64_t media_time) {
+    const uint64_t picture=std::max(displayed_pts,video_pts);
+    const auto lead=encoded_audio && play_started ? bili::PlaybackSync::encoded_lead_us : bili::PlaybackSync::max_lead_us;
+    // Separate DASH ranges and fully cached MP4s can supply sound even when
+    // the decoder or the next video range is late. Keep only a bounded lead.
+    const bool independent=last_present_ms && play_started && !seeking && !sync_state.silent_intro &&
+        (dash_playback || (file_bytes && !cache_offset && http.used==file_bytes));
+    const uint64_t target=independent
+        ? bili::PlaybackSync::independent_audio_limit(media_time,displayed_pts,speed_quarters,lead)
+        : picture+lead*speed_quarters/4;
+    uint64_t limit=video_eof ? UINT64_MAX : target;
+    if (!independent && !video_eof) {
+        auto& end=sync_state.video_cached;
+        // The common case reuses the previous proof. Only inspect sample
+        // offsets when the mixer needs credit for a new group of packets.
+        const uint64_t known=std::max(sync_state.video_sent,picture);
+        if (end<target && (ai>=audio_track.samples.size() || sync_state.empty || sync_state.waiting ||
+                audio_track.samples[ai].pts+160000*speed_quarters/4>=end))
+            end=bili::readable_end(video,vi,known,target,[](const auto& s){return sample_ready(s,false);});
+        limit=bili::PlaybackSync::audio_limit(picture,std::max(known,end),speed_quarters,lead);
+    }
+    if (!sync_state.empty && !sync_state.waiting) return limit;
+    // A completed short page must be consumed before its successor can
+    // replace it. A partial download can accumulate the full resume reserve.
+    uint64_t video_reserve=independent || video_eof ? UINT64_MAX : limit;
+    if (video_reserve!=UINT64_MAX && !http.active && limit>media_time &&
+        ((frame_pending && video_pts>media_time) ||
+         (vi<video.samples.size() && sample_ready(video.samples[vi],false) &&
+          video.samples[vi].pts+video.samples[vi].duration>media_time))) video_reserve=UINT64_MAX;
+    const uint64_t resume_target=media_time+bili::PlaybackSync::resume_us*speed_quarters/4+1;
+    uint64_t audio_end=bili::readable_end(audio_track,ai,sync_state.audio_sent,resume_target,
+        [](const auto& s){return sample_ready(s,true);});
+    if ((dash_audio_end() && ai==audio_track.samples.size()) ||
+        (ai<audio_track.samples.size() && sample_ready(audio_track.samples[ai],true) &&
+         !audio_http.active && (!http.active || dash_playback))) audio_end=UINT64_MAX;
+    const bool wait=sync_state.should_wait(media_time,speed_quarters,video_reserve,audio_end);
+    // After an actual video underrun let more compressed media arrive before
+    // restarting. The mixer's submission limit is shorter than this reserve.
+    const bool filling=sync_state.waiting && !independent && dash_playback && http.active && !wait &&
+        !bili::buffered_through(video,vi,http.start,http.used,media_time+1000000ULL*speed_quarters/4);
+    if ((wait || filling)!=sync_state.waiting) {
+        sync_state.waiting=wait || filling;
+        if (hud) dirty=true;
+        const char *reason=independent ? "BILI_BUFFER waiting for audio" : "BILI_BUFFER waiting for both tracks";
+        pxa_log_write(PXA_LOG_LEVEL_INFO,sync_state.waiting ? reason : "BILI_BUFFER resumed");
+    }
+    if (!sync_state.waiting) sync_state.empty=false;
+    return limit;
+}
+bool pump_encoded_audio(uint64_t media_time,uint64_t limit) {
     if (!encoded_allowed || speed_quarters!=4 || audio_track.rate<8000 || audio_track.rate>48000)
         return false;
     if (!audio && !audio_token && ai<audio_track.samples.size()) {
@@ -1053,7 +1183,7 @@ bool pump_encoded_audio(uint64_t media_time) {
     }
     // Open the mixer first, then hold the first AAC batch until the reordered
     // video picture is ready. Network refill after a seek can take seconds.
-    if (dash_playback && !play_started && !frame_pending && !video_eof) return true;
+    if (!play_started && !frame_pending && !video_eof) return true;
     if (ai==audio_track.samples.size() && dash_audio_end()) {
         if (!encoded_finishing) {
             const auto result=pxa_audio_finish_encoded(audio);
@@ -1077,6 +1207,7 @@ bool pump_encoded_audio(uint64_t media_time) {
     // Refill from 600 to 750 ms ahead in batches. A previously blocked batch
     // already owns its input bytes and can be retried as soon as the Host drains.
     if (ai==audio_track.samples.size() ||
+        sync_state.waiting || audio_track.samples[ai].pts>=limit ||
         (!encoded_batch_count && audio_track.samples[ai].pts>media_time+600000)) return true;
     const auto now=now_ms();
     if (now<encoded_retry_at) return true;
@@ -1085,7 +1216,7 @@ bool pump_encoded_audio(uint64_t media_time) {
         unsigned count=0;
         for (; count<PXA_AUDIO_ENCODED_BATCH_MAX && ai+count<audio_track.samples.size(); ++count) {
             const auto &s=audio_track.samples[ai+count];
-            if (s.pts>media_time+750000) break;
+            if (s.pts>media_time+750000 || s.pts>=limit) break;
             if (s.size+7>PXA_AUDIO_ENCODED_PACKET_BYTES) {
                 if (count) break;
                 resume_with_pcm(PXA_STATUS_LIMIT_EXCEEDED);return true;
@@ -1108,6 +1239,8 @@ bool pump_encoded_audio(uint64_t media_time) {
     const auto result=pxa_audio_write_encoded(audio,encoded_batch.data(),encoded_batch.size());
     if (result==int(encoded_batch.size())) {
         ai+=encoded_batch_count;
+        const auto& last=audio_track.samples[ai-1];
+        sync_state.audio_sent=last.pts+last.duration;
         ++encoded_batches_written;
         reset_encoded_batch();
         audio_drained=false;
@@ -1123,6 +1256,17 @@ void accept_frame(const pxa_video_frame_t& f) {
     if (f.width!=video.width || f.height!=video.height) { fail("视频尺寸发生变化，请重新播放"); return; }
     decoded_us+=f.decode_us;++decoded_frames;
     if(f.pts_us<discard_before_pts)return;
+    if (last_present_ms && audio_ready && play_started && !paused && !seeking && !async_drain &&
+        !sync_state.silent_intro && vi<video.samples.size()) {
+        const uint64_t now=now_ms();
+        const auto clock=sync_state.clock(play_started,play_offset,now,speed_quarters);
+        if (clock>f.pts_us && bili::PlaybackSync::omit_late_picture(clock-f.pts_us,speed_quarters,now-last_present_ms,f.decode_us) &&
+            sample_ready(video.samples[vi],false)) {
+            video_pts=f.pts_us;
+            ++omitted_pictures;
+            return;
+        }
+    }
     if (host_surface || mapped_surface) { video_pts=f.pts_us; frame_pending=true; mapped_filled=false; return; }
     uint64_t reading=now_us();
     frame_scaled=false;
@@ -1205,11 +1349,18 @@ bool show_frame() {
     // the Host's packed output while this picture waits for its PTS.
     if (async_decode && async_packets && (host_surface || mapped_surface) && !prepare_frame()) return false;
     if (!play_started) {
-        if (!paused && audio_enabled() && !audio_track.samples.empty()) return false;
+        if (!paused && audio_enabled() && audio_track.audio && !audio_drained) {
+            if (ai<audio_track.samples.size() && !sync_state.audio_sent &&
+                audio_track.samples[ai].pts>video_pts+bili::PlaybackSync::low_water_us) {
+                // Play a silent introduction up to the first audio PTS.
+                sync_state.mixer_end=audio_track.samples[ai].pts;
+                sync_state.silent_intro=true;
+            } else if (audio || audio_token || ai<audio_track.samples.size() || !dash_audio_end()) return false;
+        }
         play_started=now_ms();play_offset=video_pts;
     }
     if (!paused) {
-        const uint64_t clock=bili::media_position(play_started,play_offset,now_ms(),speed_quarters);
+        const uint64_t clock=sync_state.clock(play_started,play_offset,now_ms(),speed_quarters);
         // Mapped presents reach the panel on a subsequent refresh. Submit up
         // to one refresh early so the decoder can start the next access unit.
         const uint64_t lead=(host_surface || mapped_surface) && frame_id && !seeking ? 15000u*speed_quarters/4 : 0;
@@ -1236,7 +1387,7 @@ bool show_frame() {
         }
         surface_retry_at=0;
         if (n!=(host_surface ? 0 : 16)) { fail("视频提交失败"); return false; }
-        ++frame_id; displayed_pts=video_pts; mapped_index=-1; frame_pending=false; seeking=false;
+        ++frame_id; displayed_pts=video_pts; last_present_ms=now_ms(); mapped_index=-1; frame_pending=false; seeking=false;
         return true;
     }
     uint64_t scale_started=now_us();
@@ -1260,7 +1411,7 @@ bool show_frame() {
     uint32_t bytes=0;
     if (!pxa_surface_build_queue_frame(control,sizeof(control),surface,++frame_id,nullptr,0,&bytes) ||
         pxa_control_packet(control,bytes)) { fail("视频提交失败"); return false; }
-    displayed_pts=video_pts;frame_pending=false;seeking=false; return true;
+    displayed_pts=video_pts;last_present_ms=now_ms();frame_pending=false;seeking=false; return true;
 }
 bool submit_video(uint64_t pts, bool drain,const bili::CachedAvcPacket& packet={}) {
     auto submit=[&](auto import) {
@@ -1332,7 +1483,7 @@ void pump() {
     for (auto* prefetched:{&audio_prefetch,&video_prefetch}) {
         auto& response=prefetched->response;
         response.pump_with_idle(now,dash_prefetch_idle_ms);
-        if (response.done && (response.failed || response.used!=response.limit)) {
+        if (response.done && !prefetched->usable()) {
             prefetched->discard();prefetched->retry_at=now+4000;
         }
     }
@@ -1362,7 +1513,8 @@ void pump() {
         if (!index_video_range()) {fail("DASH 视频分段格式无效");return;}
         try_open_dash_video();
     }
-    if (surface && hud && player_pointer<0 && !paused && !seeking && !buffering && playing && now_ms()>hud_until) show_hud(false);
+    if (surface && hud && player_pointer<0 && !paused && !seeking && !buffering && !sync_state.waiting &&
+        playing && now_ms()>hud_until) show_hud(false);
     if (surface && hud && now_ms()>hud_tick) {dirty=true;hud_tick=now_ms()+500;}
     if (!playing || (paused && !seeking) || dragging || !decoder || !surface ||
         (audio_prompt && audio_track.audio)) return;
@@ -1380,14 +1532,15 @@ void pump() {
         // by seeking. Pause, stop and completion still save the current point.
         if (!next_history) next_history=now+history_checkpoint_interval_ms;
         else if (now>=next_history) {
-            client.record(video_pts);
+            client.record(position());
             next_history=now+history_checkpoint_interval_ms;
         }
     }
     if (now_ms()-stats_at>=5000) {
-        char line[180]; std::snprintf(line,sizeof(line),"BILI shown=%llu decoded=%llu skipped=%llu decode_mean_us=%llu video_pts_ms=%llu audio_next=%zu",
+        char line[180]; std::snprintf(line,sizeof(line),"BILI shown=%llu decoded=%llu skipped=%llu decode_mean_us=%llu video_pts_ms=%llu audio_next=%zu omitted=%llu",
             (unsigned long long)frame_id,(unsigned long long)decoded_frames,(unsigned long long)skipped_frames,
-            (unsigned long long)(decoded_frames ? decoded_us/decoded_frames : 0),(unsigned long long)(video_pts/1000),ai);
+            (unsigned long long)(decoded_frames ? decoded_us/decoded_frames : 0),(unsigned long long)(video_pts/1000),ai,
+            (unsigned long long)omitted_pictures);
         pxa_log_write(PXA_LOG_LEVEL_INFO,line); stats_at=now_ms();
         std::snprintf(line,sizeof(line),"BILI_TIME scale_ms=%llu display_ms=%llu read_ms=%llu aac_ms=%llu net_ms=%llu",
             (unsigned long long)(scaled_us/1000),(unsigned long long)(display_us/1000),(unsigned long long)(video_read_us/1000),
@@ -1411,14 +1564,16 @@ void pump() {
                 (unsigned long long)async_submit_us,(unsigned long long)surface_blocks,(unsigned long long)fused_frames);
             pxa_log_write(PXA_LOG_LEVEL_INFO,line);
         }
-        std::snprintf(line,sizeof(line),"BILI_CLOCK media_ms=%llu video_ms=%llu lag_ms=%lld",
-            (unsigned long long)(position()/1000),(unsigned long long)(video_pts/1000),
-            (long long)(int64_t(position()/1000)-int64_t(video_pts/1000)));pxa_log_write(PXA_LOG_LEVEL_INFO,line);
+        const uint64_t media_ms=position()/1000;
+        const auto& mixer=sync_state.mixer_observation;
+        std::snprintf(line,sizeof(line),"BILI_CLOCK media_ms=%llu video_ms=%llu lag_ms=%lld mixer_ms=%llu holds=%u held_ms=%llu",
+            (unsigned long long)media_ms,(unsigned long long)(displayed_pts/1000),
+            (long long)(int64_t(media_ms)-int64_t(displayed_pts/1000)),(unsigned long long)(audio_rate ? mixer.samples*1000/audio_rate : 0),
+            mixer.holds,(unsigned long long)mixer.held_ms);pxa_log_write(PXA_LOG_LEVEL_INFO,line);
     }
     if (audio_ready && now_ms()>=next_query && !query_token) {
         query_token=++serial; next_query=now_ms()+250; pxa_audio_query(query_token,audio);
     }
-    bool pcm_free=pump_pcm(); if (!playing) return;
     show_frame(); if (!playing) return;
     if (!paused && ai>=audio_track.samples.size() && !dash_audio_end()) {
         fetch_dash(true);
@@ -1426,30 +1581,41 @@ void pump() {
         // reference frames alongside the Host's PCM session.
         if (!playing || (!play_started && audio_track.audio)) return;
     }
-    const uint64_t media_time=play_started
-        ? bili::media_position(play_started,play_offset,now_ms(),speed_quarters) : discard_before_pts;
+    const uint64_t media_time=play_started ? sync_state.clock(play_started,play_offset,now_ms(),speed_quarters) : discard_before_pts;
     prefetch_dash(media_time);
-    if (!paused && audio_enabled() && pump_encoded_audio(media_time)) {
-        if (!playing) return;
-        // Once the DASH audio session exists, decode through the H.264 reorder
-        // delay while its clock is still stopped. show_frame waits for audio.
-        if (!play_started && audio_enabled() && (audio_token || audio) &&
-            !(dash_playback && encoded_audio)) return;
-    } else {
+    const bool sound=!paused && audio_enabled() && audio_track.audio;
+    const uint64_t limit=sound ? audio_submission_limit(media_time) : 0;
+    if (sync_state.waiting && ai<audio_track.samples.size() && !dash_playback)
+        cached(audio_track.samples[ai],true);
+    if (!playing) return;
+    if (sync_state.silent_intro && media_time+20000*speed_quarters/4>=sync_state.mixer_end)
+        sync_state.silent_intro=false;
+    if (sound && !sync_state.silent_intro && !pump_encoded_audio(media_time,limit)) {
         // Older Hosts and speed changes use synchronous PCM.
+        bool pcm_free=(play_started || frame_pending || video_eof) && !sync_state.waiting && pump_pcm();
         const auto audio_started=now_us();
-        for (unsigned packets=0; packets<3 && pcm_free && !paused && audio_enabled() &&
-            ai<audio_track.samples.size() &&
+        for (unsigned packets=0; packets<3 && pcm_free && playing &&
+            ai<audio_track.samples.size() && audio_track.samples[ai].pts<limit &&
             (audio_track.samples[ai].pts<=media_time+450000 || vi>=video.samples.size()); ++packets) {
-            if (!decode_audio_sample()) return;
+            if (!decode_audio_sample()) break;
             pcm_free=pump_pcm();
             if (!playing) return;
             if (now_us()-audio_started>=8000) break;
         }
+        // The audio track may end before the video. Its final partial PCM
+        // packet must reach the mixer before releasing the audio clock.
+        if (playing && pcm_free && pcm_packet.frames && audio_ready &&
+            ai==audio_track.samples.size() && dash_audio_end()) {
+            const int result=pcm_packet.write(audio);
+            if (result<0 && result!=PXA_STATUS_WOULD_BLOCK) {fail("音频尾帧输出失败");return;}
+            audio_drained=false;
+        }
         const uint64_t audio_guard_us=(pcm_open.buffered ? 360000ULL : 160000ULL)*speed_quarters/4;
-        if (audio_ready && pcm_free && ai<audio_track.samples.size() &&
+        if (audio_ready && pcm_free && ai<audio_track.samples.size() && audio_track.samples[ai].pts<limit &&
+            sample_ready(audio_track.samples[ai],true) &&
             audio_track.samples[ai].pts<media_time+audio_guard_us) return;
     }
+    if (!playing) return;
     bool prepare_with_next=false;
     if (async_pending) {
         if (frame_pending) return;
@@ -1475,11 +1641,15 @@ void pump() {
     if (frame_pending && !prepare_with_next && !(async_decode && (host_surface || mapped_surface) && mapped_filled)) return;
     if ((!prepare_with_next && catch_up_dash(media_time)) || !playing) return;
     if (vi<video.samples.size()) {
-        if (!seeking && media_time>video.samples[vi].pts+500000 && !video.sync_samples.empty()) {
+        if (!seeking && media_time>video.samples[vi].pts+280000 && !video.sync_samples.empty()) {
             size_t target=vi;
+            // Start decoding a resident random access point shortly before its
+            // presentation deadline, including the cost of picture reordering.
+            const uint64_t horizon=media_time+180000ULL*speed_quarters/4;
             for (auto key:video.sync_samples) {
-                if (key>vi && video.samples[key].pts<=media_time) target=key;
-                if (video.samples[key].pts>media_time) break;
+                const auto& sample=video.samples[key];
+                if (sample.pts>horizon) break;
+                if (key>vi && (sample.pts<=media_time || sample_ready(sample,false))) target=key;
             }
             if (target>vi) {
                 // An IDR retires prior references itself. Reinitializing here
@@ -1506,7 +1676,10 @@ void pump() {
                 pxa_log_write(PXA_LOG_LEVEL_INFO,line);
             }
             bool non_reference=false;
-            const bool late=!seeking && media_time>sample.pts+100000;
+            // Preserve a disposable picture until its nominal display interval
+            // has elapsed. Decoding it later delays newer reference pictures.
+            const uint64_t display_interval=sample.duration ? sample.duration : 100000;
+            const bool late=last_present_ms && !seeking && media_time>sample.pts+display_interval;
             bili::CachedAvcPacket packet;
             static_assert(bili::Http::headroom>=bili::CachedAvcPacket::header_bytes);
             // cached() has verified that this complete DASH sample is in http.
@@ -1523,6 +1696,7 @@ void pump() {
                 continue;
             }
             if (submit_video(sample.pts,false,packet)) {
+                sync_state.video_sent=std::max(sync_state.video_sent,sample.pts+sample.duration);
                 ++vi;++video_inputs;
                 video_disposable_inputs+=non_reference;
             }
@@ -1545,15 +1719,10 @@ void pump() {
             submit_video(0,true);
             if (!playing || !video_eof) return;
         }
-        if (pcm_used || !dash_audio_end()) return;
-        if (pcm_packet.frames && audio_ready) {
-            int result=pcm_packet.write(audio);
-            if(result==PXA_STATUS_WOULD_BLOCK)return;
-            if(result<0){fail("音频尾帧输出失败");return;}
-            audio_drained=false;
-        }
+        if (pcm_used || pcm_packet.frames || !dash_audio_end() ||
+            (sound && (ai<audio_track.samples.size() || audio_token))) return;
         if (audio && !audio_drained) return;
-        playing=false;ended=true;client.record(video_pts,true);close(audio);audio_ready=false;show_hud(true);
+        playing=false;ended=true;client.record(duration_us,true);close(audio);audio_ready=false;show_hud(true);
         pxa_window_keep_screen_on(0);status("播放结束");
     }
 }
@@ -1693,7 +1862,7 @@ void present_danmaku() {
 void time_text(uint64_t us,char *out,size_t bytes) {
     bili::duration_text(us/1000000,out,bytes);
 }
-void render() {
+void render(bool incremental=false) {
     bool editing=!surface && client.search_input();
     if (scene.input_mode!=editing) {scene.input_mode=editing;scene.invalidate();}
     bool fresh=!scene.initialized;
@@ -1709,8 +1878,10 @@ void render() {
         if (scene.content_clip) scene.clip(0,0,w,h);
         bili::ui::icon(scene,"back",23,player_header_dp/2,0xffffff);scene.hit(21,2,1,44,player_header_dp-2);
         char hint[96];
-        if(buffering && file_bytes)std::snprintf(hint,sizeof(hint),"缓冲 %u%%",unsigned(std::min<uint64_t>(100,http.used*100/file_bytes)));
-        else std::snprintf(hint,sizeof(hint),"%s",seeking?"正在定位…":buffering?"正在缓冲…":paused?"已暂停":ended?"播放结束":audio_output_unavailable?"音频不可用 · 无声播放":"");
+        const bool show_buffer=sync_state.waiting || (buffering && (!play_started || !audio_track.audio || !audio_enabled()));
+        if(show_buffer && file_bytes && !dash_playback && file_bytes<=progressive_prebuffer_limit)
+            std::snprintf(hint,sizeof(hint),"缓冲 %u%%",unsigned(std::min<uint64_t>(100,http.used*100/file_bytes)));
+        else std::snprintf(hint,sizeof(hint),"%s",paused?"已暂停":seeking?"正在定位…":show_buffer?"正在缓冲…":ended?"播放结束":audio_output_unavailable?"音频不可用 · 无声播放":"");
         scene.text(48,*hint?10:18,w-114,title,0xffffff);
         if (*hint) scene.text(48,28,w-114,hint,0xb3bac9);
         char speed[24];std::snprintf(speed,sizeof(speed),"%g×",double(speed_quarters)/4);
@@ -1729,7 +1900,16 @@ void render() {
         scene.hit(20,center-28,h-48,56,48);
         bili::ui::label(scene,center+58,h-48,78,48,"+10 秒",0xffffff,1);scene.hit(23,center+52,h-48,88,48);
     }
-    bool presented=scene.present();if(presented)overlay();
+    const auto scroll_area=client.scroll_region(scene);
+    const pxa_canvas_dirty_rect_t* regions=nullptr;
+    uint8_t region_count=0;
+    if(incremental&&!fresh){
+        if(client.scroll_changed){if(scroll_area.width>0&&scroll_area.height>0){regions=&scroll_area;region_count=1;}}
+        else if(!(region_count=client.picture_regions(regions)))return;
+    }
+    client.scroll_changed=false;
+    bool presented=scene.present(regions,region_count);
+    if(presented&&surface)overlay();
     bool input_ok=true;
     if (fresh && editing)input_ok=scene.input(30,49,12,std::max(40,w-113),client.query,sizeof(client.query)-1,bili::ui::colors.surface,bili::ui::colors.text);
     if(!input_ok)scene.invalidate();
@@ -1757,7 +1937,7 @@ void click(unsigned id) {
     }
     else if(id==24){static constexpr unsigned rates[]={4,5,6,8,3,2};unsigned next=4;for(unsigned i=0;i<6;++i)if(rates[i]==speed_quarters)next=rates[(i+1)%6];
         bool resume=playing&&!paused&&!ended;if(resume)pause_playback(true);speed_quarters=next;pcm_speed.reset();
-        play_offset=pause_pts;play_started=pause_started=now_ms();if(resume)pause_playback(false);show_hud(true);dirty=true;}
+        play_offset=pause_pts;play_started=now_ms();if(resume)pause_playback(false);show_hud(true);dirty=true;}
     else if (id==22 || id==23) {
         uint64_t current=position();seek(id==22 ? (current>10000000?current-10000000:0) : std::min(duration_us,current+10000000),paused,true);
     }
@@ -1803,8 +1983,12 @@ extern "C" PXA_CPU_FEATURE_CALLBACK void pxa_app_set_cpu_features(uint32_t mask)
 }
 extern "C" int32_t pxa_app_start(const uint8_t *data,uint32_t size) {
     pxa_ui_environment_t e{}; if (pxa_ui_parse_start_environment(data,size,&e)) scene.environment(e);
+    theme_generation=0;
+    awaiting_theme=pxa_ui_theme_get(theme_token);
     pxa_window_request_snapshot(3); pxa_clock_set_period(PXA_CLOCK_MIN_PERIOD_MS); pxa_video_request_capability(2,0);
-    browser_window();pxa_ui_theme_get(5);client.start();render();return 0;
+    client.start();
+    if(!awaiting_theme){bili::ui::fallback_theme(e.color_scheme);browser_window();render();}
+    return 0;
 }
 extern "C" int32_t pxa_app_on_event(const uint8_t *data,uint32_t size) {
     pxa_event_t e{}; if (!pxa_parse_event(data,size,&e)) return PXA_EVENT_UNHANDLED;
@@ -1813,7 +1997,16 @@ extern "C" int32_t pxa_app_on_event(const uint8_t *data,uint32_t size) {
         if (pxa_surface_parse_released(&e,&released) && released.handle==surface) surface_retry_at=0;
     }
     pxa_ui_theme_t theme{};
-    if(pxa_ui_parse_theme_event(&e,&theme)){bili::ui::theme(theme);scene.invalidate();client.dirty=dirty=true;if(!surface)browser_window();}
+    if(pxa_ui_parse_theme_event(&e,&theme)){
+        // A change notification may arrive before the initial query reply.
+        if((e.opcode==PXA_UI_THEME_CHANGED || (e.token==theme_token && !theme_generation)) && theme.generation!=theme_generation){
+            theme_generation=theme.generation;awaiting_theme=false;
+            bili::ui::theme(theme);scene.invalidate();client.cancel_pointer();dirty=true;
+            if(!surface)browser_window();
+        }
+    }else if(awaiting_theme && e.service==PXA_SERVICE_UI && e.opcode==PXA_UI_THEME_GET && e.token==theme_token){
+        awaiting_theme=false;bili::ui::fallback_theme(scene.viewport.display.color_scheme);browser_window();dirty=true;
+    }
     bool client_event=client.event(e);
     if (!client_event && e.service==PXA_NET_SERVICE && e.opcode==PXA_HTTP_OPEN) {
         if (e.token==audio_http.token) audio_http.event(e);
@@ -1928,19 +2121,38 @@ extern "C" int32_t pxa_app_on_event(const uint8_t *data,uint32_t size) {
         pxa_audio_state_result_t state{};
         if (pxa_audio_parse_state(&e,query_token,&state)) { query_token=0;
             if (!state.status && audio_rate && !paused) {
-                if (!encoded_audio || state.accepted_samples) {
-                    play_offset=audio_pts_base+state.accepted_samples*250000*speed_quarters/audio_rate;
-                    play_started=now_ms();
+                if (state.accepted_samples) {
+                    const auto measured_at=now_ms();
+                    if (!seeking && !encoded_drained)
+                        sync_state.mixer_observation.observe(measured_at,state.accepted_samples);
+                    const uint64_t rendered=audio_pts_base+state.accepted_samples*250000*speed_quarters/audio_rate;
+                    const bool advanced=rendered!=play_offset || !play_started;
+                    play_offset=rendered;
+                    play_started=measured_at;
+                    sync_state.mixer_end=rendered+(advanced ? uint64_t(state.queued_samples)*250000*speed_quarters/audio_rate : 0);
+                    sync_state.empty=!state.queued_samples;
                 }
+                next_query=now_ms()+std::clamp<uint64_t>(uint64_t(state.queued_samples)*500/audio_rate,35,200);
                 audio_drained=!state.queued_samples && ai==audio_track.samples.size() && dash_audio_end() &&
                     !pcm_used && !pcm_packet.frames && (!encoded_audio || encoded_drained);
-                if(audio_drained){close(audio);audio_ready=false;}
+                if(audio_drained){close(audio);audio_ready=false;sync_state.mixer_end=UINT64_MAX;
+                    sync_state.waiting=sync_state.empty=false;}
             }
         }
     }
     pxa_window_snapshot_t ws{};
-    if (pxa_window_parse_snapshot(&e,3,&ws) || pxa_window_parse_metrics_changed(&e,&ws)) { scene.window(ws); dirty=true; }
-    pxa_ui_environment_t env{}; if (pxa_ui_parse_environment_event(&e,&env)) { scene.environment(env); dirty=true; }
+    if (pxa_window_parse_snapshot(&e,3,&ws) || pxa_window_parse_metrics_changed(&e,&ws)) {
+        if(scene.window(ws)){client.cancel_pointer();dirty=true;}
+    }
+    pxa_ui_environment_t env{};
+    if (pxa_ui_parse_environment_event(&e,&env)) {
+        const bool font_changed=env.font_scale_q16!=scene.viewport.display.font_scale_q16;
+        if(scene.environment(env) || font_changed){client.cancel_pointer();dirty=true;}
+        if(!awaiting_theme && !theme_generation && bili::ui::colors.dark!=(env.color_scheme==PXA_UI_COLOR_SCHEME_DARK)){
+            bili::ui::fallback_theme(env.color_scheme);scene.invalidate();dirty=true;
+            if(!surface)browser_window();
+        }
+    }
     pxa_ui_event_data_t ui{}; if (pxa_ui_parse_event(&e,&ui) && ui.node==30){pxa_ui_event_text(&ui,client.query,sizeof(client.query));client.dirty=true;}
     pxa_ui_pointer_data_t p{};
     if (pxa_ui_parse_pointer(&e,&p) && p.node==2 &&
@@ -1955,10 +2167,12 @@ extern "C" int32_t pxa_app_on_event(const uint8_t *data,uint32_t size) {
     }
     if (!background) {
         if(want_surface && decoder && !surface_token)make_surface();
-        uint64_t started=now_us();
-        for(unsigned n=0;n<12;++n) {
-            auto previous=ai+vi+frame_id;pump();
-            if(previous==ai+vi+frame_id || now_us()-started>=8000)break;
+        if(client.in_player){
+            uint64_t started=now_us();
+            for(unsigned n=0;n<12;++n) {
+                auto previous=ai+vi+frame_id;pump();
+                if(previous==ai+vi+frame_id || now_us()-started>=8000)break;
+            }
         }
         client.pump(now_ms(),net_permission,true);
         if(client.want_network && !network_prompt && !net_permission){client.want_network=false;network_prompt=true;permission(1,"net.client","web");}
@@ -1966,7 +2180,10 @@ extern "C" int32_t pxa_app_on_event(const uint8_t *data,uint32_t size) {
         if(client.input_changed){client.input_changed=false;scene.invalidate();dirty=true;}
         if(client.dirty){dirty=true;client.dirty=false;}
         pump_danmaku();
-        if(dirty)render();
+        if(!awaiting_theme){
+            if(dirty)render();
+            else if(!client.in_player&&client.incremental_frame_due())render(true);
+        }
         present_danmaku();
     }
     return PXA_EVENT_HANDLED;

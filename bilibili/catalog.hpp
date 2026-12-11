@@ -8,7 +8,7 @@
 #include <vector>
 namespace bili {
 struct Video {
-    char bvid[13]{},title[192]{},author[64]{},pic[256]{},description[512]{};
+    char bvid[13]{},title[192]{},author[64]{},pic[256]{},description[512]{},avatar[160]{};
     uint64_t cid=0,aid=0,mid=0;
     uint32_t duration=0,views=0,danmaku=0;
 };
@@ -35,20 +35,39 @@ inline std::string plain_title(std::string_view s) {
     }
     return out;
 }
-inline bool picture_url(std::string_view input,char *out,size_t capacity,bool thumbnail=true) {
-    std::string url;
-    if(input.starts_with("//"))url="https:";
-    else if(input.starts_with("http://")){url="https://";input.remove_prefix(7);}
-    url+=input;
-    if(!url.starts_with("https://"))return false;
-    auto slash=url.find('/',8);if(slash==std::string::npos)return false;
-    auto host=std::string_view(url).substr(8,slash-8);
+enum class PictureSize { original, small, regular, avatar };
+inline std::string_view picture_path(std::string_view input) {
+    if(input.starts_with("https://"))input.remove_prefix(8);
+    else if(input.starts_with("http://"))input.remove_prefix(7);
+    else if(input.starts_with("//"))input.remove_prefix(2);
+    else return {};
+    return input;
+}
+inline bool picture_url(std::string_view input,char *out,size_t capacity,PictureSize size=PictureSize::regular) {
+    input=picture_path(input);
+    auto slash=input.find('/');if(slash==std::string_view::npos)return false;
+    auto host=input.substr(0,slash);
     if(host!="hdslb.com" && !host.ends_with(".hdslb.com"))return false;
     for(char c:host)if(!((c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='.'||c=='-'))return false;
-    if(url.find_first_of("\r\n\t\\?#@",8)!=std::string::npos)return false;
-    if(thumbnail)url+="@320w_180h_1c.jpg";
-    if(url.size()>=capacity)return false;
-    std::memcpy(out,url.c_str(),url.size()+1);return true;
+    if(input.find_first_of("\r\n\t\\?#@")!=std::string_view::npos)return false;
+    constexpr std::string_view prefix="https://";
+    std::string_view suffix;
+    if(size==PictureSize::small)suffix="@160w_90h_1c.jpg";
+    else if(size==PictureSize::regular)suffix="@320w_180h_1c.jpg";
+    else if(size==PictureSize::avatar)suffix="@64w_64h_1c.jpg";
+    const size_t tail=suffix.size();
+    if(input.size()+prefix.size()+tail>=capacity)return false;
+    std::memcpy(out,prefix.data(),prefix.size());
+    std::memcpy(out+prefix.size(),input.data(),input.size());
+    if(tail)std::memcpy(out+prefix.size()+input.size(),suffix.data(),tail);
+    out[prefix.size()+input.size()+tail]=0;
+    return true;
+}
+inline bool parse_avatar(media::json::Value face,char (&out)[160]) {
+    char url[sizeof(out)]{};
+    bool truncated=false;
+    return face.string(url,sizeof(url),&truncated)&&!truncated&&
+        picture_url(url,out,sizeof(out),PictureSize::original);
 }
 inline uint32_t seconds(std::string_view text) {
     uint64_t value=0,part=0;unsigned colons=0;
@@ -73,10 +92,12 @@ inline bool parse_video(media::json::Value value,Video& out) {
     while(n<title.size() && n && (uint8_t(title[n])&0xc0)==0x80)--n;
     std::memcpy(out.title,title.data(),n);out.title[n]=0;
     if(!*out.title)return false;
-    if(!value.get("owner").get("name").string(out.author,sizeof(out.author)))value.get("author").string(out.author,sizeof(out.author));
-    char picture[384]{};value.get("pic").string(picture,sizeof(picture));picture_url(picture,out.pic,sizeof(out.pic),false);
+    const auto owner=value.get("owner");
+    if(!owner.get("name").string(out.author,sizeof(out.author)))value.get("author").string(out.author,sizeof(out.author));
+    if(!parse_avatar(owner.get("face"),out.avatar))parse_avatar(value.get("upic"),out.avatar);
+    char picture[384]{};value.get("pic").string(picture,sizeof(picture));picture_url(picture,out.pic,sizeof(out.pic),PictureSize::original);
     value.get("desc").string(out.description,sizeof(out.description));out.cid=value.get("cid").number();
-    out.aid=value.get("aid").number();out.mid=value.get("owner").get("mid").number(value.get("mid").number());
+    out.aid=value.get("aid").number();out.mid=owner.get("mid").number(value.get("mid").number());
     out.duration=value.get("duration").number();
     if(!out.duration){char duration[32]{};if(value.get("duration").string(duration,sizeof(duration)))out.duration=seconds(duration);}
     out.views=value.get("stat").get("view").number(value.get("play").number());

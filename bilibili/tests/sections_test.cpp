@@ -18,8 +18,13 @@ int main(int argc,char **argv){using namespace bili;
     bytes[4]='\n';assert(!b.decode(bytes.data(),bytes.size()));assert(b.cookie()==cookie);
     assert(!a.accept_url("https://passport.biligame.com/crossDomain?DedeUserID=123&SESSDATA=bad%3Bheader&bili_jct=test"));assert(a.cookie()==cookie);
     std::string view=R"({"data":{"pages":[{"cid":1,"part":"第一集","duration":10},{"cid":2,"part":"第二集","duration":20}]}})";Video parent;std::snprintf(parent.bvid,sizeof(parent.bvid),"BV1J4411v7g6");auto parts=video_parts(json(view).get("data"),parent);assert(parts.size()==2&&parts[1].cid==2&&parts[1].duration==20);
-    SectionData data;std::string h=R"({"data":{"list":[{"title":"历史视频","cover":"https://i0.hdslb.com/a.jpg","author_name":"UP","duration":99,"history":{"bvid":"BV1J4411v7g6","cid":22}}],"cursor":{"max":10,"view_at":20,"business":"archive"}}})";
+    SectionData data;std::string h=R"({"data":{"list":[{"title":"历史视频","cover":"https://i0.hdslb.com/a.jpg","author_face":"//i0.hdslb.com/face.jpg","author_name":"UP","duration":99,"history":{"bvid":"BV1J4411v7g6","cid":22}}],"cursor":{"max":10,"view_at":20,"business":"archive"}}})";
     data.parse(json(h),Section::cloud_history,parent);assert(data.videos.size()==1&&data.videos[0].duration==99&&data.videos[0].cid==22&&data.more&&data.next=="max=10&view_at=20&business=archive");
+    assert(!std::strcmp(data.videos[0].avatar,"https://i0.hdslb.com/face.jpg"));
+    std::string dynamic=R"({"data":{"items":[{"modules":{"module_author":{"name":"UP","mid":42,"face":"//i0.hdslb.com/dynamic.jpg"},"module_dynamic":{"major":{"archive":{"bvid":"BV1J4411v7g6","title":"动态视频","duration_text":"1:35"}}}}}]}})";
+    data.parse(json(dynamic),Section::dynamic,parent);
+    assert(data.videos.size()==1&&data.videos[0].mid==42&&data.videos[0].duration==95&&
+           !std::strcmp(data.videos[0].avatar,"https://i0.hdslb.com/dynamic.jpg"));
     std::string c=R"({"data":{"replies":[{"rpid":1,"member":{"uname":"测试"},"content":{"message":"一条评论🙂"},"replies":[{"member":{"uname":"回复"},"content":{"message":"二级"}}]}],"page":{"num":1,"count":21}}})";
     data.parse(json(c),Section::comments,parent);assert(data.entries.size()==2&&data.more);
     std::string qr=R"({"url":"https://passport.bilibili.com/h5-app/passport/login/scan?navhide=1&qrcode_key=0123456789abcdef0123456789abcdef&from=main-fe-header","qrcode_key":"0123456789abcdef0123456789abcdef"})";

@@ -1,3 +1,4 @@
+#include <cstring>
 /* Bounded JSON reader for the PXA device catalog envelope.
  *
  * This reader never allocates. Unknown fields are skipped, truncated strings
@@ -847,17 +848,15 @@ int store_json_parse_catalog(const uint8_t *data, size_t size,
     return parsed && it.json.offset == size;
 }
 
-int store_json_parse_app_detail(const uint8_t *data, size_t size,
-                                store_app_t *app, store_gallery_t *gallery) {
+template <typename ReadItem>
+static bool parse_item_envelope(const uint8_t *data, size_t size, ReadItem read_item) {
     store_json_t json;
     store_json_iterator_t envelope;
     store_json_iterator_t payload;
     char key[STORE_JSON_KEY_BYTES];
     int more;
     int parsed = 0;
-    if (data == NULL || app == NULL) return 0;
-    store_app_t value{};
-    store_gallery_t images{};
+    if (!data) return false;
     json.data = data;
     json.size = size;
     json.offset = 0;
@@ -872,7 +871,7 @@ int store_json_parse_app_detail(const uint8_t *data, size_t size,
                 if (!json_next(&payload, '}', key, sizeof(key), &more)) return 0;
                 if (!more) break;
                 if (text_equal(key, "item")) {
-                    if (!parse_app(&payload.json, &value, gallery ? &images : nullptr)) return 0;
+                    if (!read_item(&payload.json)) return 0;
                     parsed = 1;
                 } else if (!json_skip_value(&payload.json, 1)) {
                     return 0;
@@ -884,7 +883,50 @@ int store_json_parse_app_detail(const uint8_t *data, size_t size,
         }
     }
     json_skip_whitespace(&envelope.json);
-    if (!parsed || envelope.json.offset != size) return 0;
+    return parsed && envelope.json.offset == size;
+}
+
+bool store_json_parse_version(const uint8_t *data, size_t size, store_version_t *out) {
+    store_version_t value{};
+    if (!out || !parse_item_envelope(data, size, [&](store_json_t *json) {
+        store_json_iterator_t fields;
+        if (!json_object_begin(json, &fields)) return false;
+        char key[STORE_JSON_KEY_BYTES];
+        int more;
+        for (;;) {
+            if (!json_next(&fields, '}', key, sizeof(key), &more)) return false;
+            if (!more) break;
+            if (text_equal(key, "app_id")) {
+                if (!json_read_string(&fields.json, value.app_id, sizeof(value.app_id))) return false;
+            } else if (text_equal(key, "lineage_root_key_id")) {
+                if (!json_read_string(&fields.json, value.lineage_root_key_id, sizeof(value.lineage_root_key_id))) return false;
+            } else if (text_equal(key, "version")) {
+                if (!json_read_string(&fields.json, value.version, sizeof(value.version))) return false;
+            } else if (text_equal(key, "release_sequence")) {
+                uint8_t first;
+                if (!json_peek(&fields.json, &first)) return false;
+                if (first == 'n') {
+                    if (fields.json.size - fields.json.offset < 4 ||
+                        memcmp(fields.json.data + fields.json.offset, "null", 4) != 0) return false;
+                    fields.json.offset += 4;
+                    value.release_sequence = 0;
+                } else if (!json_read_u64(&fields.json, &value.release_sequence)) return false;
+            } else if (!json_skip_value(&fields.json, 1)) return false;
+        }
+        *json = fields.json;
+        return true;
+    }) || !value.app_id[0] || !value.version[0] || !value.lineage_root_key_id[0]) return false;
+    *out = value;
+    return true;
+}
+
+int store_json_parse_app_detail(const uint8_t *data, size_t size,
+                                store_app_t *app, store_gallery_t *gallery) {
+    store_app_t value{};
+    store_gallery_t images{};
+    if (!app || !parse_item_envelope(data, size, [&](store_json_t *json) {
+        return parse_app(json, &value, gallery ? &images : nullptr);
+    })) return 0;
     *app = value;
     if (gallery) *gallery = images;
     return 1;

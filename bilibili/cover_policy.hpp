@@ -10,6 +10,9 @@ struct CoverPolicy {
     std::array<uint64_t,20> admitted{};
     unsigned count=0,cursor=0,failures=0;
     void defer(uint64_t until){next=std::max(next,until);}
+    bool ready(uint64_t now) const {
+        return now>=next&&(count<admitted.size()||now-admitted[cursor]>=60000);
+    }
     bool admit(uint64_t now) {
         if(now<next)return false;
         if(count>=20 && now-admitted[cursor]<60000){defer(admitted[cursor]+60000);return false;}

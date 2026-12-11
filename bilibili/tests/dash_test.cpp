@@ -77,6 +77,22 @@ int main() {
     assert(track.samples.size() == 2 && track.samples[0].offset == 912 + offset);
     assert(track.samples[0].pts == 980000 && track.samples[1].pts == 1040000);
     assert(track.sync_samples.size() == 1 && track.sync_samples[0] == 0);
+    auto probe=media;
+    track.nal_bytes=1;
+    probe[offset]=2;
+    probe[offset+1]=0x65;
+    assert(bili::starts_with_idr(probe,stream,track));
+    probe[offset+1]=0x41;
+    assert(!bili::starts_with_idr(probe,stream,track));
+    probe[offset+1]=0x05;
+    assert(!bili::starts_with_idr(probe,stream,track));
+    probe[offset+1]=0x65;
+    probe[offset]=4;
+    assert(!bili::starts_with_idr(probe,stream,track));
+    probe[offset]=2;
+    for (size_t bytes=0; bytes<probe.size(); ++bytes)
+        assert(!bili::starts_with_idr(bili::Bytes(probe).first(bytes),stream,track));
+    track.nal_bytes=4;
     auto two_fragments=media;
     two_fragments.insert(two_fragments.end(),media.begin(),media.end());
     bili::DashRangeParser incremental;

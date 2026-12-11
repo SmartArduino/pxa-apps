@@ -20,14 +20,19 @@ int main(int argc,char **argv) {
     assert(!bili::seconds("1:2:3:4") && !bili::seconds("999999999999999999"));
     char url[320];assert(bili::picture_url("//i0.hdslb.com/bfs/archive/test.jpg",url,sizeof(url)));
     assert(!std::strcmp(url,"https://i0.hdslb.com/bfs/archive/test.jpg@320w_180h_1c.jpg"));
+    assert(bili::picture_url("//i0.hdslb.com/bfs/archive/test.jpg",url,sizeof(url),bili::PictureSize::small));
+    assert(!std::strcmp(url,"https://i0.hdslb.com/bfs/archive/test.jpg@160w_90h_1c.jpg"));
+    assert(bili::picture_url("http://i1.hdslb.com/bfs/face/up.png",url,sizeof(url),bili::PictureSize::avatar));
+    assert(!std::strcmp(url,"https://i1.hdslb.com/bfs/face/up.png@64w_64h_1c.jpg"));
     assert(bili::picture_url("http://i0.hdslb.com/bfs/a.jpg",url,sizeof(url)));
     assert(!bili::picture_url("https://i0.hdslb.com.evil/a.jpg",url,sizeof(url)));
     assert(!bili::picture_url("https://a@i0.hdslb.com/a.jpg",url,sizeof(url)));
     assert(!bili::picture_url("file:///tmp/a",url,sizeof(url)));
     assert(!bili::picture_url("https://i0.hdslb.com/a\r\nb",url,sizeof(url)));
-    const char json[]=R"({"code":0,"data":{"result":[{"bvid":"BV1J4411v7g6","title":"<em>测试</em> &amp; 视频","author":"UP","pic":"//i0.hdslb.com/a.jpg","duration":"1:02","play":12345}]}})";
+    const char json[]=R"({"code":0,"data":{"result":[{"bvid":"BV1J4411v7g6","title":"<em>测试</em> &amp; 视频","author":"UP","pic":"//i0.hdslb.com/a.jpg","upic":"//i2.hdslb.com/face.png","duration":"1:02","play":12345}]}})";
     auto list=bili::parse_list({reinterpret_cast<const uint8_t*>(json),sizeof(json)-1},true);
     assert(list.size()==1 && list[0].duration==62 && list[0].views==12345 && !std::strcmp(list[0].title,"测试 & 视频"));
+    assert(!std::strcmp(list[0].avatar,"https://i2.hdslb.com/face.png"));
     bili::Library library;for(unsigned i=0;i<10;++i){auto video=list[0];video.bvid[11]=char('0'+i);video.cid=1000+i;library.put(video,i*10);}
     assert(library.records.size()==6 && library.records.front().position==90);
     auto bytes=library.encode();assert(bytes.size()<=2048);

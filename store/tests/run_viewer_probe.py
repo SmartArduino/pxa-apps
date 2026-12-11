@@ -65,6 +65,7 @@ def main():
                     str(source_root / 'store_viewer_probe.c')], check=True)
     profiles = [
         ('mosaico', 480, 480, 305, 1, 40), ('pai', 296, 240, 130, 1, 16),
+        ('gamekit2', 320, 240, 125, 0, 0),
         ('watcher', 412, 412, 284, 2, 206), ('small', 240, 240, 160, 0, 0),
         ('low-dpi', 240, 240, 80, 0, 0), ('high-dpi', 720, 720, 480, 1, 60)]
 

@@ -103,6 +103,21 @@ int main(){bili::Http http;uint64_t permission=uint64_t(1)<<32;
     playback.pump_with_idle(191,50);
     assert(!playback.active && playback.failed && playback.used==3);
     would_block=false;
+    // A speculative request gave up the connection for the other track.
+    // Move its validated prefix to playback, then fetch only the remainder.
+    assert(http.begin(7,"https://video.example/track",permission,100,8,true,900));
+    assert(!http.has_range_prefix());
+    reply_range="bytes 900-903/1200";reply_body="abcd";would_block=true;
+    http.token=0;http.handle=uint64_t(1)<<32;http.pump(101);
+    assert(http.active && http.has_range_prefix());
+    http.fail();playback.accept_body(http);
+    assert(playback.done && playback.has_range_prefix() && !http.has_range_prefix());
+    assert(playback.resume_range(8,"https://video.example/track",permission,200,1000));
+    assert(request.find("bytes=904-907")!=request.npos);
+    reply_range="bytes 904-907/1200";reply_body="efgh";would_block=false;
+    playback.token=0;playback.handle=uint64_t(1)<<32;playback.pump(201);
+    assert(playback.done && !playback.failed && !playback.has_range_prefix());
+    assert(playback.used==8 && !std::memcmp(playback.data(),"abcdefgh",8));
     for (size_t received:{2u,4u,5u}) {
         assert(http.begin(7,"https://video.example/track",permission,100,8,true,900));
         assert(!http.shorten_received_range(4));

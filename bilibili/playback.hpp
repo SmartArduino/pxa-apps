@@ -6,6 +6,69 @@ namespace bili {
 inline uint64_t media_position(uint64_t anchor_ms,uint64_t offset_us,uint64_t now_ms,unsigned speed_quarters=4) {
     return offset_us+(now_ms>anchor_ms ? (now_ms-anchor_ms)*250*speed_quarters : 0);
 }
+// The renderer counts source samples. Wall time may interpolate between
+// snapshots, but cannot represent sound the mixer has never received.
+struct PlaybackSync {
+    static constexpr uint64_t max_lead_us=500000, encoded_lead_us=750000, video_grace_us=50000;
+    static constexpr uint64_t low_water_us=90000, resume_us=320000;
+    // Present regularly even when decoding cannot keep pace. A newer picture
+    // must already be available to decode before omitting a late conversion.
+    static bool omit_late_picture(uint64_t lag_us,unsigned speed,uint64_t since_present_ms,
+                                  uint64_t decode_us) {
+        return lag_us>120000ULL*speed/4 && since_present_ms<45 &&
+            decode_us<90000-since_present_ms*1000;
+    }
+    // Count repeated renderer samples across snapshots. Sub-query gaps are
+    // invisible to this diagnostic. Reset when the output session changes.
+    struct {
+        uint64_t samples=0,last_progress_ms=0,counted_ms=0,held_ms=0;
+        unsigned holds=0;
+        void observe(uint64_t now,uint64_t consumed) {
+            if (!consumed) return;
+            if (consumed!=samples) {
+                samples=consumed;
+                last_progress_ms=now;
+                counted_ms=0;
+                return;
+            }
+            const uint64_t elapsed=now-last_progress_ms;
+            if (elapsed<120) return;
+            if (!counted_ms) ++holds;
+            held_ms+=elapsed-counted_ms;
+            counted_ms=elapsed;
+        }
+    } mixer_observation;
+    uint64_t mixer_end=UINT64_MAX, audio_sent=0, video_sent=0, video_cached=0;
+    bool empty=false, waiting=false, silent_intro=false;
+
+    uint64_t clock(uint64_t anchor,uint64_t offset,uint64_t now,unsigned speed) const {
+        return std::min(mixer_end,media_position(anchor,offset,now,speed));
+    }
+    // Independent DASH audio can arrive while the next video range is
+    // stalled. Bound submissions against both clocks, including at 2x speed.
+    static uint64_t independent_audio_limit(uint64_t media,uint64_t picture,unsigned speed,uint64_t lead) {
+        return std::min(media,picture)+lead*speed/4;
+    }
+    static uint64_t audio_limit(uint64_t picture,uint64_t available,unsigned speed,uint64_t lead=max_lead_us) {
+        // Leave room for the Host's 400 ms mixer pre-roll. At a missing
+        // video packet only a short grace interval can run past the picture.
+        return std::min(picture+lead*speed/4,available+video_grace_us*speed/4);
+    }
+    bool should_wait(uint64_t time,unsigned speed,uint64_t video_limit,uint64_t audio_end) const {
+        if (!empty && !waiting) return false;
+        const uint64_t target=time+(waiting ? resume_us : low_water_us)*speed/4;
+        return video_limit<=target || audio_end<=target;
+    }
+};
+template<class Readable>
+inline uint64_t readable_end(const Track& track,size_t next,uint64_t end,uint64_t target,Readable readable) {
+    for (;next<track.samples.size() && end<target;++next) {
+        const auto& s=track.samples[next];
+        if (!readable(s)) break;
+        end=std::max(end,s.pts+s.duration);
+    }
+    return end;
+}
 // Bounded PCM rate conversion; changing speed also changes pitch.
 struct PcmSpeed {
     unsigned phase=0;
@@ -30,6 +93,11 @@ inline bool compact_video_window(unsigned sw,unsigned sh,unsigned dw,unsigned dh
     if (dw!=dh || !dw || dw>480 || uint64_t(sw)*sh<=256u*1024u) return false;
     const auto content=fit(sw,sh,dw,dh);
     return (size_t(dw)*dh-size_t(content.width)*content.height)*4>=256u*1024u;
+}
+// On an 800x480 panel, including the two 15-row bars permits direct
+// scanout. Use two buffers so large H.264 reference lists can still fit.
+inline bool pad_360p_scanout(unsigned width,unsigned height,unsigned dw,unsigned dh) {
+    return dw==800 && dh==480 && width==800 && height==450;
 }
 inline bool letterboxed_host_surface(unsigned width,unsigned height,unsigned dw,unsigned dh) {
     // Retain the video rows on small square panels. The UI owns the two bars.
