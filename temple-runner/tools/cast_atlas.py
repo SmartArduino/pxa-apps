@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageOps
 
 from pack_texture import pack, write_array
@@ -50,15 +51,40 @@ def guardian_atlas(size):
     return atlas
 
 
-def bake_cast(output, fallback, leather):
+def finish_surface(patch, tile, cloth):
+    if tile not in (0, 2, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14):
+        return patch
+    rgb = np.asarray(patch, dtype=float)
+    height = rgb @ [.30, .59, .11] / 255
+    along, across = np.gradient(height)
+    slope = .83*across+.55*along
+    rows, columns = np.indices(height.shape)
+    if tile in (0, 2, 4, 10, 12):
+        grain = cloth + .045*np.sin(2.4*columns-1.6*rows)
+        gain = 1 + .55*slope + grain
+        sheen = 5*np.maximum(0, 1-height*1.45)
+    elif tile == 11:
+        gain = .96 + .71*slope
+        sheen = 68*np.exp(-((columns+rows*.55-18)/3.3)**2)*np.sqrt(height)
+    else:
+        gain = .92 + .79*slope
+        sheen = 26*np.exp(-((slope-.11)/.073)**2)*np.sqrt(height)
+    result = rgb*gain[:,:,None]+sheen[:,:,None]
+    return Image.fromarray(np.uint8(np.clip(result,0,255)))
+
+
+def bake_cast(output, fallback, cloth, leather):
     sheet = Image.open(resources / 'runner/expedition-cast-source.png').convert('RGB')
     atlases = {}
+    weave = ImageOps.autocontrast(cloth.convert('L').resize((32,32), Image.Resampling.LANCZOS), cutoff=2)
+    grain = (np.asarray(weave,dtype=float)-128)/1400
     for row, name in enumerate(costumes):
         outfit = costume(sheet, name, row, leather)
         atlas = Image.new('RGB', (128, 128))
         for tile in range(16):
             column, line = tile % 4, tile // 4
-            atlas.paste(sample(outfit, 4, column, line, 32), (column * 32, line * 32))
+            patch = finish_surface(sample(outfit, 4, column, line, 32), tile, grain)
+            atlas.paste(patch, (column * 32, line * 32))
         atlases['actor_' + name] = atlas
     eclipse = guardian_atlas(32)
     training = Image.new('RGB', (128, 512))

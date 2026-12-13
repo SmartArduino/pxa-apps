@@ -40,7 +40,7 @@ struct Renderer {
     bool compact_view() const { return width>=height&&height<=240; }
     static constexpr unsigned cast_start=123, cast_rows=5;
     bool cast_palette=false;
-    int cast_theme=-1,requested_theme=-1;
+    int cast_theme=-1,requested_theme=-1,lighting_retry=0;
     static int biome_at(float distance){return int(distance/400.f)%3;}
     pxa::Result<bool> sync_lighting(pxa::game::Renderer&,const State&);
     uint8_t cast_light(int level) const {
@@ -48,7 +48,7 @@ struct Renderer {
     }
     unsigned stride_skin=runner_count;
     static constexpr int stride_material=57,effect_material=-3;
-    enum class Effect : uint8_t { Shadow, Glow, Spark, Shell, Ripple, Flare, Dust, Sun };
+    enum class Effect : uint8_t { Shadow, Glow, Spark, Shell, Ripple, Flare, Flame, Sun };
     void effect(Effect,V3 center,float span,float height,uint32_t color,uint8_t layer=3);
     void runner_effects(const State&);
     bool gallery_loaded=false, scenery_palette=false,rich_art=false,sanctum_loaded=false,actor_textures=false,mist_palette=false,paving_loaded[3]{},prop_textures=false,tree_textures=false,direct_hud=false,hud_skin_loaded=false,hud_icons_loaded=false;
@@ -97,6 +97,9 @@ struct Renderer {
     bool skin_resident[runner_count]{};
     bool set_runner_skin(pxa::game::Renderer&,unsigned id);
     bool paged=false,run_assets=false;
+    bool compact_dialog(Mode mode) const {
+        return paged&&direct_hud&&display&&display->shape==2&&(mode==Mode::Paused||mode==Mode::Dead);
+    }
     bool upload(pxa::game::Renderer& target,bool page_assets=false);
     bool sync_page(pxa::game::Renderer&,bool running);
     void upload_details(pxa::game::Renderer& target,bool title_fallback=false);
@@ -114,7 +117,6 @@ struct Renderer {
     void fallen_tree(float z);
     void tree(float x,float z,int variant);
     void cliff(int side,int index,float x,float z,int biome);
-    void orb(V3 c,V3 radii,int color,int sides=8);
     bool guardian_texture=false;
     void monster(const State& s);
     void panel(pxa::game::Frame& f,float x,float y,float w,float h,uint32_t fill,uint32_t border);

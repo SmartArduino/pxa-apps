@@ -4,9 +4,12 @@ Generated material samples are baked into the existing texture sizes.
 """
 from pathlib import Path
 import math,random
+import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 from cast_atlas import bake_cast
 from pack_texture import pack, write_array
+from paving_art import stone_tile
+from scene_details import effect_masks, waymarks
 from sky_art import SKY_COLORS, MIST, RIVER, gradient_colors, water_colors
 root=Path(__file__).resolve().parents[1]
 if not (root/'core.hpp').exists():root=Path(__file__).resolve().parent
@@ -22,10 +25,11 @@ def material_samples(path):
 
 cloth,leather,basalt,jade=material_samples('brand/expedition-materials-source.png')
 masonry=dict(zip((10,4,6,11),material_samples('valley/masonry-source.png')))
+masonry[7]=Image.open(root/'resources/valley/guardian-stone-source.png').convert('RGB').resize((64,64),Image.Resampling.LANCZOS)
 stone_relief=list(ImageOps.autocontrast(basalt.convert('L'),cutoff=2).getdata())
 jade_relief=list(ImageOps.autocontrast(jade.convert('L'),cutoff=2).getdata())
 colors=[0]*256
-ramps=[((56,72,70),(178,186,169)),((29,61,42),(124,149,77)),((55,34,25),(180,126,70)),((27,68,64),(137,175,141))]
+ramps=[((47,62,61),(198,195,171)),((12,48,41),(169,191,72)),((55,34,25),(180,126,70)),((27,68,64),(137,175,141))]
 for tile,(low,high) in enumerate(ramps):
  for i in range(48):
   rgb=[round(l+(h-l)*i/47)for l,h in zip(low,high)]
@@ -40,27 +44,25 @@ colors[1]=65535;pixels=[0]*(256*256)
 def ramp_index(low,steps,value,stride=2):
  return low+stride*max(0,min(steps-1,round(value*(steps-1))))
 
-def ruins_texel(tile,red,green,blue):
+def timber_texel(red,green,blue):
  luma=.30*red+.59*green+.11*blue
- if tile==4:return ramp_index(240,16,(luma-66)/184,1)
- if tile==11:
-  if green>red*.53 and red>85:return ramp_index(224,16,(luma-50)/182,1)
-  return ramp_index(112,24,(luma-12)/115)
- if tile==10 and green>blue*1.46 and green>red*.93:return ramp_index(64,24,(luma-15)/155)
- return ramp_index(16,24,(luma-11)/179)
+ if green>red*.53 and red>85:return ramp_index(224,16,(luma-50)/182,1)
+ return ramp_index(112,24,(luma-12)/115)
 
+relief_tiles={4:.45,6:.43,7:.42,10:.54}
 for tile in range(12):
- if tile in masonry:
+ if tile in relief_tiles:continue
+ if tile==11:
   for offset,color in enumerate(masonry[tile].getdata()):
    row,column=divmod(offset,64)
-   pixels[(tile//4*64+row)*256+tile%4*64+column]=ruins_texel(tile,*color)
+   pixels[(tile//4*64+row)*256+tile%4*64+column]=timber_texel(*color)
   continue
  rng=random.Random(0x52454c49+tile*277)
  for y in range(64):
   for x in range(64):
    noise=rng.uniform(-1.25,1.25);edge=min(x,y,63-x,63-y);r=math.hypot(x-31.5,y-31.5);a=math.atan2(y-31.5,x-31.5)
    value=30+noise+math.sin(x*.17+y*.13)*.8;palette_tile=0;direct=None
-   if tile in (0,1,5,7):
+   if tile in (0,1,5):
     # Broad bevel, a thin recessed joint and quiet honed stone grain.
     if edge<1:value=7
     elif edge<3:value=39 if x+y<64 else 20
@@ -79,11 +81,6 @@ for tile in range(12):
      value-=6
      if edge>8 and (abs(x-31.5)<1 or abs(y-31.5)<1):value-=5
      if (8<x<15 or 49<x<56) and (8<y<15 or 49<y<56):palette_tile=3;value=30+noise
-    if tile==7:
-     palette_tile=3;value=24+noise
-     if 19<r<21 or 25<r<27:direct=231+round(noise)
-     elif r<15 and abs(r-(3+(a+math.pi)*1.9))<1.2:direct=235
-     if 27<r<29:value=11
    elif tile==2:
     # Furrowed bark, with winding ridges and an eye around a broken twig.
     palette_tile=2
@@ -120,7 +117,7 @@ for tile in range(12):
     if r>28:value-=6
    if direct is None:
     if tile in (0,1,5):value+=(stone_relief[y*64+x]-128)/12
-    if tile in (3,7):value+=(jade_relief[y*64+x]-128)/9
+    if tile==3:value+=(jade_relief[y*64+x]-128)/9
    value=max(0,min(47,round(value)));px=x+(tile%4)*64;py=y+(tile//4)*64
    pixels[py*256+px]=direct if direct is not None else 16+48*palette_tile+(value & ~1)
 # Box-filter in RGB space. Quantize back to colors used by the source tile,
@@ -129,8 +126,27 @@ def channels(c):
  return ((c>>11)*255//31,((c>>5)&63)*255//63,(c&31)*255//31)
 
 rgb565=[channels(c) for c in colors]
+atlas=np.asarray(pixels,dtype=np.uint8).reshape(256,256)
 for tile in range(12):
  ox,oy=tile%4*64,tile//4*64
+ if tile in relief_tiles:
+  sample=np.asarray(masonry[tile], dtype=float)
+  red,green,blue=sample.transpose(2,0,1)
+  moss=(tile==10)&(green>blue*1.4)&(green>red*.93)
+  brass=(tile==7)&(red>green*1.08)&(green>blue*1.55)&(red>100)
+  eyes=(tile==7)&(green>red*1.5)&(blue>red*1.4)&(green>75)
+  for size,tx,ty in [(64,ox,oy),(32,tile%8*32,192+tile//8*32),(16,128+tile%8*16,224+tile//8*16)]:
+   step=64//size
+   result=stone_tile(sample@[.30,.59,.11],moss,step,relief_tiles[tile],brass)
+   if tile==7:
+    luminous=eyes.reshape(size,step,size,step).mean(axis=(1,3))>.32
+    intensity=green.reshape(size,step,size,step).mean(axis=(1,3))
+    result[luminous]=253+np.clip((intensity[luminous]-75)//65,0,2).astype(np.uint8)
+    if size==16:
+     base=(result.astype(int)-1)%28
+     miniature=np.where(result>=253,202,np.where(base>=25,226+6*(base-25),16+2*((23*base+9)//19)))
+   atlas[ty:ty+size,tx:tx+size]=result
+  continue
  source=[[pixels[(oy+y)*256+ox+x] for x in range(64)] for y in range(64)]
  candidates=sorted({index for row in source for index in row})
  for size in (32,16):
@@ -143,12 +159,14 @@ for tile in range(12):
     if tile==8:
      opaque=[v for v in indices if v]
      if len(opaque)*2 < len(indices):
-      pixels[(ty+y)*256+tx+x]=0
+      atlas[ty+y,tx+x]=0
       continue
      indices=opaque
     block=[rgb565[v] for v in indices]
     avg=tuple(sum(c[k] for c in block)//len(block) for k in range(3))
-    pixels[(ty+y)*256+tx+x]=min(candidates,key=lambda n:sum((a-b)**2 for a,b in zip(rgb565[n],avg)))
+    atlas[ty+y,tx+x]=min(candidates,key=lambda n:sum((a-b)**2 for a,b in zip(rgb565[n],avg)))
+atlas[240:,192:]=waymarks()
+pixels=atlas.tobytes()
 p=root/'material_data.hpp'
 with p.open('w')as f:
  f.write('// Generated by tools/build_materials.py; original MIT-licensed artwork.\n#pragma once\n#include <cstdint>\nnamespace relic::materials {\n')
@@ -279,26 +297,27 @@ with p.open('a') as f:
   elif indexed[i] not in ink:indexed[i]=16
  write_array(f,'sanctum',pack(indexed))
  f.write('inline constexpr uint32_t actor_colors[16]={'+','.join(map(hex,actor_colors))+'};\n')
- bake_cast(f,actor_palette,leather)
+ bake_cast(f,actor_palette,cloth,leather)
  f.write('}\n')
 print(p)
 
-# Each tile covers a single world-oriented slice of the crown. The attachment
-# sits at u=.5 and roughly two fifths of the way down the palm tile.
 trees=Image.new('L',(256,96),0)
 # Store each canopy as a cutout in the existing indexed texture. Resolve
 # coverage after filtering so pale matte edges cannot become bright leaves.
-for xoff,name in ((0,'palm'),(64,'crown')):
- crown=Image.open(root/'resources/valley'/(name+'.webp')).convert('RGBA')
+canopies=Image.open(root/'resources/valley/canopies-source.png').convert('RGBA')
+span=canopies.width//2
+for xoff,start in ((0,0),(64,span)):
+ crown=canopies.crop((start+4,0,start+span-4,canopies.height))
+ crown=crown.crop(crown.getchannel('A').getbbox())
  crown=crown.resize((64,96),Image.Resampling.LANCZOS)
  tile=Image.new('L',crown.size)
  for y in range(96):
   for x in range(64):
    r,g,b,a=crown.getpixel((x,y))
    if a<102:continue
-   light=max(0,min(23,round((.30*r+.59*g+.11*b-16)/7.4+3.1-5.2*y/95)))
+   light=max(0,min(23,round((.30*r+.59*g+.11*b-21)/7.4+2.4-4.6*y/95)))
    index=64+2*light
-   if r>g*1.16 and r>b*1.4:index=112+2*light
+   if r>g*1.16 and r>b*1.4:index=224+light//2 if g>90 else 118+2*light
    tile.putpixel((x,y),index)
  trees.paste(tile,(xoff,0))
 # Broken bedding planes and lichen veins give the cliff a readable vertical
@@ -322,6 +341,9 @@ for y in range(64):
   top=80+2*round(2.2*moss+grain+.52*detail)
   if moss+.12*detail < -.78:top=34+2*round(1.4*grain+2*moss+.54*detail)
   trees.putpixel((192+x,y),top)
+cliff=np.asarray(trees.crop((128,0,192,64)))
+rock_luma=np.array(rgb565)[cliff]@[.30,.59,.11]
+trees.paste(Image.fromarray(stone_tile(rock_luma,cliff>=64,1,.42)),(128,0))
 # Small distant wayside props share the unused strip below the rock textures.
 for prop in range(4):
  card=Image.new('L',(32,32),0);brush=ImageDraw.Draw(card)
@@ -333,9 +355,9 @@ for prop in range(4):
   brush.polygon([(15,9),(16,4),(18,9)],fill=238 if prop==0 else 200)
  elif prop==2:
   brush.rectangle((6,28,25,31),fill=36);brush.rectangle((10,14,21,28),fill=44)
-  brush.rectangle((8,5,23,15),fill=46);brush.rectangle((5,2,26,5),fill=54)
-  brush.rectangle((9,8,13,9),fill=24);brush.rectangle((18,8,22,9),fill=24)
-  brush.rectangle((15,8,17,12),fill=54);brush.rectangle((13,17,18,21),fill=180)
+  brush.rectangle((5,2,26,4),fill=54)
+  card.paste(Image.fromarray(miniature.astype(np.uint8)).resize((16,12),Image.Resampling.NEAREST),(8,5))
+  brush.rectangle((13,18,18,22),fill=180)
  else:
   brush.rectangle((4,28,27,31),fill=38);brush.rectangle((10,3,21,28),fill=48)
   brush.rectangle((11,4,13,28),fill=58);brush.rectangle((18,4,20,28),fill=38)
@@ -343,5 +365,5 @@ for prop in range(4):
  trees.paste(card,(128+32*prop,64))
 with p.open('a') as f:
  f.write('namespace relic::materials {\n')
- write_array(f,'treetops',pack(trees.tobytes()))
+ write_array(f,'treetops',pack(trees.tobytes()+effect_masks()))
  f.write('}\n')

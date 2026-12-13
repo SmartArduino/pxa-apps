@@ -14,8 +14,11 @@ inline bool clear_of_junction(float at,float begin,float end,float half_depth){
  const float clearance=junction_half_width+half_depth;
  return at-begin>=clearance&&end-at>=clearance;
 }
+inline float row_edge(int row){
+ return paving_origin+(row-.5f)*paving_length;
+}
 inline float gap_joint(float distance){
- return paving_origin+(std::floor((distance-paving_origin)/paving_length)+.5f)*paving_length;
+ return row_edge(int(std::floor((distance-paving_origin)/paving_length))+1);
 }
 inline float gap_edge(float joint,float x,int side){
  const float* lips=side<0?near_lip:far_lip;

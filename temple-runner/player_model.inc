@@ -13,7 +13,7 @@ const bool supported=s.mode!=Mode::Roster&&!falling(s)&&on_bridge(s,runner_x,tra
 if(supported&&effects_loaded){
  const float stretch=1.f+s.pose_slide*.67f;
  effect(Effect::Shadow,{runner_x,.03f,runner_z},1.37f-airborne*.44f,(.58f-airborne*.24f)*stretch,0x0b1822);
- if(!quality&&airborne<.5f)effect(Effect::Dust,{runner_x+.28f,.034f,runner_z+.18f},1.92f,.76f*stretch,0x0c2430);
+ if(!quality&&airborne<.5f)effect(Effect::Glow,{runner_x+.28f,.034f,runner_z+.18f},2.12f,.89f*stretch,0x243936);
  if(s.landing>0)effect(Effect::Ripple,{runner_x,.045f,runner_z},1.94f-6*s.landing,.72f-2*s.landing,0xdcc492);
 }
 for(int band=0;band<2&&supported&&!effects_loaded;band++){
