@@ -8,15 +8,39 @@
 #include <cstring>
 namespace pxa {
 static bool limit_art=false;
+static bool block_world=false;
 static unsigned palette_limit=128;
 static unsigned prop_limit=32768;
+static void check_scenery_atlas(std::span<const std::byte> data){
+ const int edge=data.size()==65536?256:128,scale=256/edge;
+ assert(data.size()==size_t(edge*edge));
+ for(int row=0;row<160/scale;++row)assert(data[row*edge]==data[(row+1)*edge-1]);
+ for(int column=192/scale;column<edge;++column){
+  const auto first=data[224/scale*edge+column];
+  assert(first>=std::byte{239}&&first==data[(edge-1)*edge+column]);
+ }
+ for(int size=128/scale;size>=32/scale;size/=2){
+  const int left=size==32/scale?128/scale:0;
+  const int start=size==128/scale?160/scale:224/scale;
+  for(int column=0;column<size;++column){
+   const auto first=data[start*edge+left+column];
+   assert(first!=std::byte{});
+   for(int variant:{0,1})for(int row:{start,start+size/2-1})
+    assert(first==data[row*edge+left+variant*size+column]);
+  }
+ }
+}
 Result<void> Transport::close(uint64_t) noexcept{return {};}
 Result<uint32_t> Transport::io(uint64_t,uint32_t command,std::span<std::byte> bytes)noexcept{
+ if(block_world&&command==0x100&&bytes[8]==std::byte{2}&&bytes[9]==std::byte{2})
+  return std::unexpected(Error::resource_limit);
  if(command==0x100&&bytes.size()>palette_limit*512+game::Upload::header_bytes&&bytes[8]==std::byte{3})
   return std::unexpected(Error::resource_limit);
  if(command==0x100&&bytes[8]==std::byte{2}&&bytes[9]==std::byte{4}){
   for(unsigned index=0;index<16;++index)assert(bytes[game::Upload::header_bytes+index]==std::byte(208+index));
  }
+ if(command==0x100&&bytes[8]==std::byte{2}&&bytes[9]>=std::byte{5}&&bytes[9]<=std::byte{7})
+  check_scenery_atlas(bytes.subspan(game::Upload::header_bytes));
  if(limit_art&&command==0x100&&bytes[8]==std::byte{2}){
   const unsigned slot=std::to_integer<unsigned>(bytes[9]);
   if(prop_limit<32768&&(slot==9||slot==10||slot==15||(slot==8&&bytes.size()>prop_limit+game::Upload::header_bytes)))
@@ -31,6 +55,13 @@ using namespace relic;
 static void check_baked_scene(pxa::game::Renderer& target){
  Renderer scene;pxa::game::DrawBuffer<49152> buffer;Save save;
  scene.width=scene.height=206;scene.quality=1;scene.direct_hud=true;
+ pxa::block_world=true;
+ assert(scene.upload(target,true)&&scene.paged&&!scene.textures);
+ assert(scene.sync_page(target,true)&&scene.run_assets&&!scene.textures);
+ pxa::block_world=false;
+ scene.upload_details(target);
+ assert(scene.textures&&scene.actor_textures&&scene.paving_loaded[0]&&scene.effects_loaded);
+ assert(scene.sync_page(target,false)&&!scene.run_assets);
  assert(scene.upload(target)&&scene.effects_loaded&&scene.cast_palette);
  State state;start(state,42);state.distance=52;state.elapsed=6;state.count=0;
  auto render=[&]{
@@ -112,6 +143,27 @@ static void check_baked_scene(pxa::game::Renderer& target){
   }
   assert(gradient);
  }
+ state.distance=167;state.next_turn=180;
+ for(int direction:{-1,1}){
+  state.turn_direction=direction;render();
+  assert(count(38)==1&&count(39)>0&&count(7)>0);
+  for(int index=0;index<scene.count;++index){
+   const auto& face=scene.faces[index];
+   if(face.material==7)assert(face.light>=80&&face.light<92);
+   if(face.material!=38&&face.material!=39)continue;
+   assert((face.xy[2]-face.xy[0])*direction>0);
+   assert(face.uv[0]==(192+32*(face.material-38))*16);
+   assert(face.uv[2]-face.uv[0]==31*16&&face.uv[1]==255*16&&face.uv[5]==240*16);
+  }
+ }
+ state.distance=56;state.count=1;state.objects[0]={61,2,Kind::Gap,false};render();
+ assert(count(37)>0);
+ for(int index=0;index<scene.count;++index){
+  const auto& face=scene.faces[index];if(face.material!=37)continue;
+  assert(face.light==118);
+  for(auto coord:face.uv)assert(coord>=96*16&&coord<=127*16);
+ }
+ state.count=0;
  pxa::palette_limit=123;
  state.hunt=Hunt::Leap;state.hunt_time=.12f;
  assert(scene.upload(target)&&scene.scenery_palette&&!scene.cast_palette&&scene.guardian_texture&&scene.actor_textures);

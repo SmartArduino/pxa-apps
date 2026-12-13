@@ -23,13 +23,19 @@ namespace {
 constexpr int actor_material=40;
 constexpr int foliage_material=34;
 constexpr int river_material=37;
+constexpr int sign_material=38,inlay_material=39;
 constexpr int guardian_material=56;
 constexpr uint8_t stride_slot=17;
 constexpr uint8_t actor_texels[16]={208,209,210,211,212,213,214,215,216,217,218,219,220,221,222,223};
 constexpr int fog_start=8,deck_start=fog_start+3*3*8;
 constexpr int deck_rows=12,deck_lights=8,deck_albedos=28;
-static_assert(std::size(scenery::normal_gain)==3*9);
-constexpr uint32_t valley_mist[]={0xb0c7ad,0xe8b587,0x557995};
+constexpr int stone_tiles[]={4,6,7,10};
+constexpr unsigned stone_index(unsigned base,unsigned biome){
+ if(base>=25)return 226+6*(base-25);
+ if(base>=20)return 68+8*(base-20);
+ return biome==1?240+(15*base+9)/19:16+2*((23*base+9)/19);
+}
+static_assert(std::size(scenery::normal_gain)==3*2*9);
 constexpr float PI=3.14159265f;
 constexpr float ring[9][8][2]={{{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f}},{{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f}},{{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f}},{{1.00000000f,0.00000000f},{-0.50000000f,0.86602540f},{-0.50000000f,-0.86602540f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f}},{{1.00000000f,0.00000000f},{0.00000000f,1.00000000f},{-1.00000000f,0.00000000f},{-0.00000000f,-1.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f}},{{1.00000000f,0.00000000f},{0.30901699f,0.95105652f},{-0.80901699f,0.58778525f},{-0.80901699f,-0.58778525f},{0.30901699f,-0.95105652f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f}},{{1.00000000f,0.00000000f},{0.50000000f,0.86602540f},{-0.50000000f,0.86602540f},{-1.00000000f,0.00000000f},{-0.50000000f,-0.86602540f},{0.50000000f,-0.86602540f},{0.00000000f,0.00000000f},{0.00000000f,0.00000000f}},{{1.00000000f,0.00000000f},{0.62348980f,0.78183148f},{-0.22252093f,0.97492791f},{-0.90096887f,0.43388374f},{-0.90096887f,-0.43388374f},{-0.22252093f,-0.97492791f},{0.62348980f,-0.78183148f},{0.00000000f,0.00000000f}},{{1.00000000f,0.00000000f},{0.70710678f,0.70710678f},{0.00000000f,1.00000000f},{-0.70710678f,0.70710678f},{-1.00000000f,0.00000000f},{-0.70710678f,-0.70710678f},{-0.00000000f,-1.00000000f},{0.70710678f,-0.70710678f}}};
 // Dedicated smooth-light palette, outside the material atlas indices.
@@ -98,24 +104,19 @@ float label_advance(const char* p){
 namespace {
 uint16_t staging[32778];
 auto upload_buffer(){return std::as_writable_bytes(std::span{staging});}
-void build_effects(std::span<std::byte> pixels){
- using Effect=Renderer::Effect;
- for(int row=0;row<32;++row)for(int column=0;column<32;++column){
-  const float across=std::abs((column-15.5f)/16),up=std::abs((row-15.5f)/16);
-  const float radius=std::sqrt(across*across+up*up);
-  const float falloff=std::max(0.f,1.f-radius*radius);
-  const float core=falloff*falloff*falloff;
-  auto set=[&](Effect kind,float alpha){
-   pixels[row*256+int(kind)*32+column]=std::byte(std::clamp(int(alpha),0,255));
-  };
-  set(Effect::Shadow,184*falloff*falloff);
-  set(Effect::Glow,136*core);
-  set(Effect::Spark,340*std::max(0.f,1-radius-7*std::min(across,up))+195*core);
-  set(Effect::Shell,falloff*20+160*std::max(0.f,1-12*std::abs(radius-.87f)));
-  set(Effect::Ripple,168*std::max(0.f,1-8*std::abs(radius-.79f)));
-  set(Effect::Flare,224*core*core+75*falloff*falloff);
-  set(Effect::Dust,83*falloff*falloff);
-  set(Effect::Sun,92*core+200*std::clamp(2.f-12*radius,0.f,1.f));
+void flatten_relief(std::span<std::byte> atlas,int slot){
+ auto restore=[&](int left,int top,int size){
+  for(int row=top;row<top+size;++row)for(int column=left;column<left+size;++column){
+   auto& texel=atlas[row*256+column];
+   const unsigned packed=std::to_integer<unsigned>(texel);
+   texel=std::byte(packed>=253?202:stone_index((packed-1)%deck_albedos,0));
+  }
+ };
+ if(slot==9){restore(128,0,64);return;}
+ for(int tile:stone_tiles){
+  restore(tile%4*64,tile/4*64,64);
+  restore(tile%8*32,192+tile/8*32,32);
+  restore(128+tile%8*16,224+tile/8*16,16);
  }
 }
 void draw_effect(pxa::game::Frame& frame,Renderer::Effect kind,pxa::game::Sprite sprite,uint16_t color){
@@ -124,8 +125,8 @@ void draw_effect(pxa::game::Frame& frame,Renderer::Effect kind,pxa::game::Sprite
  pxa::game::SpriteOptions options;options.solid_color=true;options.texel_alpha=true;options.color={color};
  frame.sprites({9},{&sprite,1},options);
 }
-static bool upload_packed(pxa::game::Upload& u,uint8_t slot,uint16_t w,uint16_t h,std::span<const uint8_t> block,bool* effects=nullptr,bool halve=false,const uint8_t* remap=nullptr){
-  if(effects&&(w!=256||h!=96))return false;
+static bool upload_packed(pxa::game::Upload& u,uint8_t slot,uint16_t w,uint16_t h,std::span<const uint8_t> block,bool* effects=nullptr,bool halve=false,const uint8_t* remap=nullptr,bool flat_rock=false){
+  if(effects&&(w!=256||h!=128))return false;
   auto scratch=upload_buffer();
   auto dest=std::span{scratch}.subspan(pxa::game::Upload::header_bytes,size_t(w)*h);
   size_t in=0,out=0;
@@ -143,6 +144,7 @@ static bool upload_packed(pxa::game::Upload& u,uint8_t slot,uint16_t w,uint16_t 
    }
   }
   if(out!=dest.size())return false;
+  if(flat_rock)flatten_relief(dest,slot);
   if(remap)for(auto& pixel:dest)pixel=std::byte(remap[std::to_integer<uint8_t>(pixel)]);
   if(slot==4&&dest.size()>=sizeof(actor_texels))std::memcpy(dest.data(),actor_texels,sizeof(actor_texels));
   if(halve){
@@ -151,18 +153,21 @@ static bool upload_packed(pxa::game::Upload& u,uint8_t slot,uint16_t w,uint16_t 
    if(slot>=5&&slot<=7){
     for(int row=0;row<32;++row)std::memcpy(dest.data()+(80+row)*128,dest.data()+(224+row)*256,128);
     for(int row=0;row<16;++row)std::memcpy(dest.data()+(112+row)*128,dest.data()+(224+row)*256+128,64);
+    for(int row=0;row<8;++row)std::memcpy(dest.data()+(112+row)*128+64,dest.data()+(240+row)*256+128,32);
    }
    return bool(u.texture({slot},small_w,small_h,dest.first(small_w*small_h)));
   }
   if(effects){
-   // The Host has an unrolled sampler for power-of-two atlases. UVs stay
-   // inside the original artwork. Small Hosts can still bind the tight atlas.
-   auto padded=std::span{scratch}.subspan(pxa::game::Upload::header_bytes,256*128);
-   build_effects(padded.subspan(out));
-   *effects=bool(u.texture({slot},256,128,padded));
+   *effects=bool(u.texture({slot},w,h,dest));
    if(*effects)return true;
+   return bool(u.texture({slot},256,96,dest.first(256*96)));
   }
   return bool(u.texture({slot},w,h,dest));
+}
+bool upload_world(pxa::game::Renderer& target,pxa::game::Upload& upload,bool relief){
+ return target.supports(pxa::game::RenderCapability::painter_polygon)&&
+        target.supports(pxa::game::RenderCapability::textured_quad)&&
+        upload_packed(upload,2,256,256,materials::atlas,nullptr,false,nullptr,!relief);
 }
 }
 bool Renderer::set_runner_skin(pxa::game::Renderer& target,unsigned id){
@@ -200,20 +205,26 @@ static void cast_colors(std::span<uint16_t> colors,int biome){
 }
 pxa::Result<bool> Renderer::sync_lighting(pxa::game::Renderer& target,const State& state){
  const int next=state.mode==Mode::Running||state.mode==Mode::Paused||state.mode==Mode::Dead?biome_at(state.distance):-1;
- if(!cast_palette||next==requested_theme||!target.supports(pxa::game::RenderCapability::region_upload))return false;
+ if(!cast_palette||!target.supports(pxa::game::RenderCapability::region_upload))return false;
+ const bool retry=next==requested_theme;
+ if(retry&&(!lighting_retry||--lighting_retry))return false;
+ lighting_retry=0;
  requested_theme=next;
  if(next==cast_theme)return false;
  auto colors=std::span{staging}.subspan(pxa::game::Upload::header_bytes/2,cast_rows*256);
  cast_colors(colors,next);
  pxa::game::Upload upload(target,upload_buffer());
  auto result=upload.update_palette(cast_start,colors);
- if(!result)return std::unexpected(result.error());
+ if(!result){
+  if(!retry&&result.error()==pxa::Error::would_block)lighting_retry=3;
+  return std::unexpected(result.error());
+ }
  cast_theme=next;
  return true;
 }
 bool Renderer::upload(pxa::game::Renderer& target,bool page_assets){
  paged=page_assets&&compact_view();run_assets=!paged;
- cast_theme=requested_theme=-1;
+ cast_theme=requested_theme=-1;lighting_retry=0;
  auto scratch=upload_buffer();
  constexpr unsigned levels=deck_start+3*deck_rows+1;
  constexpr unsigned art_rows=6;
@@ -229,7 +240,7 @@ bool Renderer::upload(pxa::game::Renderer& target,bool page_assets){
   constexpr float fog_shades[]={.56f,.83f,1.06f};
   const float shade=haze?fog_shades[bank/8%3]:row<8?.36f+row*.105f:1.f;
   const float amount=haze?(bank%8+1)*.113f:level>=deck_lights?(level-deck_lights+1)*.225f:0.f;
-  const uint16_t mist=rgb(valley_mist[biome]);
+  const uint16_t mist=rgb(materials::mist[biome]);
   constexpr float shade_rgb[][3]={{.49f,.64f,.68f},{.64f,.49f,.49f},{.37f,.56f,.75f}};
   constexpr float sun_rgb[][3]={{1.39f,1.26f,.99f},{1.48f,1.18f,.83f},{.82f,1.24f,1.49f}};
   for(unsigned i=0;i<256;++i){
@@ -237,14 +248,16 @@ bool Renderer::upload(pxa::game::Renderer& target,bool page_assets){
    float relief=1.f;
    if(deck&&i>0&&i<=9*deck_albedos){
     const unsigned normal=(i-1)/deck_albedos,base=(i-1)%deck_albedos;
-    const unsigned color=base>=20?72+4*(base-20):biome==1?240+(15*base+9)/19:16+2*((23*base+9)/19);
-    c=materials::palette[color];
-    const float response=scenery::normal_gain[biome*9+normal]/128.f;
-    relief=motion::mix(1.f,response,(.24f+.76f*daylight)*(base>=20?.48f:1.f));
+    c=materials::palette[stone_index(base,biome)];
+    const float response=scenery::normal_gain[biome*18+(base>=25?9:0)+normal]/128.f;
+    relief=motion::mix(1.f,response,(.24f+.76f*daylight)*(base>=20&&base<25?.48f:1.f));
+   }else if(deck&&i>=253){
+    constexpr uint32_t jade[]={0x0f806a,0x21ddaa,0x81fff0};
+    c=rgb(jade[i-253]);
    }
    auto channel=[&](int shift,int mask){
     const int index=shift==11?0:shift==5?1:2;
-    const float gain=deck?motion::mix(shade_rgb[biome][index],sun_rgb[biome][index],daylight):shade;
+    const float gain=deck&&i<253?motion::mix(shade_rgb[biome][index],sun_rgb[biome][index],daylight):shade;
     float v=std::min(float(mask),float((c>>shift)&mask)*gain*relief);
     return int(.5f+v+amount*(((mist>>shift)&mask)-v));
    };
@@ -252,7 +265,6 @@ bool Renderer::upload(pxa::game::Renderer& target,bool page_assets){
   }
  }
  pxa::game::Upload u(target,scratch);text_alpha=target.supports(pxa::game::RenderCapability::sprite_texel_alpha);
- textures=target.supports(pxa::game::RenderCapability::painter_polygon)&&target.supports(pxa::game::RenderCapability::textured_quad);
  const uint16_t* palettes[]={scenery::interface_art_palette,scenery::day_palette,scenery::dusk_palette,scenery::night_palette,scenery::gallery_palette,hud_skin::palette};
  for(unsigned i=0;i<art_rows;++i)std::copy_n(palettes[i],256,colors.begin()+(levels+i)*256);
  cast_colors(colors.subspan(cast_start*256),-1);
@@ -261,7 +273,7 @@ bool Renderer::upload(pxa::game::Renderer& target,bool page_assets){
  mist_palette=scenery_palette||bool(u.palette(colors.first(levels*256),levels));
  if((!mist_palette&&!u.palette(colors.first(8*256),8))||!upload_packed(u,0,256,256,font::atlas)||!upload_packed(u,1,128,156,font::title_atlas))return false;
  if constexpr(font::extra_height>0)if(!upload_packed(u,3,256,font::extra_height,font::atlas_extra))return false;
- if(textures&&!upload_packed(u,2,256,256,materials::atlas))textures=false;
+ textures=upload_world(target,u,mist_palette);
  const unsigned selected=runner_skin;
  uint8_t spare=13;
  stride_skin=runner_count;
@@ -278,7 +290,7 @@ bool Renderer::upload(pxa::game::Renderer& target,bool page_assets){
  return true;
 }
 bool Renderer::sync_page(pxa::game::Renderer& target,bool running){
- if(!paged||!textures||running==run_assets)return false;
+ if(!paged||running==run_assets)return false;
  auto release=[](uint8_t slot){return pxa::game::BindingUpdate{pxa::AssetKind::texture,slot,0};};
  if(running){
   if((sanctum_loaded||gallery_loaded)&&target.replace_set(std::array{release(10),release(11)}))rich_art=sanctum_loaded=gallery_loaded=false;
@@ -292,8 +304,9 @@ bool Renderer::sync_page(pxa::game::Renderer& target,bool running){
  return true;
 }
 void Renderer::upload_details(pxa::game::Renderer& target,bool title_fallback){
- if(!textures)return;
  pxa::game::Upload upload(target,upload_buffer());
+ if(!textures&&paged&&run_assets)textures=upload_world(target,upload,mist_palette);
+ if(!textures)return;
  const unsigned selected=runner_skin;
  if(paged){
   for(unsigned index=0;index<runner_count;++index){
@@ -330,7 +343,7 @@ void Renderer::upload_details(pxa::game::Renderer& target,bool title_fallback){
  }
  if(!guardian_texture)guardian_texture=upload_packed(upload,12,64,64,materials::eclipse,nullptr,false,cast_palette?nullptr:materials::cast_fallback);
  if(!tree_textures){
-  tree_textures=upload_packed(upload,9,256,96,materials::treetops,&effects_loaded);
+  tree_textures=upload_packed(upload,9,256,128,materials::treetops,&effects_loaded,false,nullptr,!mist_palette);
   effects_loaded=effects_loaded&&text_alpha&&target.supports(pxa::game::RenderCapability::sprite_batch);
  }
  if(!prop_textures){
@@ -355,46 +368,36 @@ void Renderer::artwork(pxa::game::Frame& f,uint8_t slot,UiRect b,UiRect src,bool
  pxa::game::PolygonOptions opts;opts.painter=true;opts.affine_uv=true;opts.transparent_index0=cutout;
  f.textured_quad({slot},vertices,opts);
 }
-// Draw the visible side faces of a distant cube before the road. Split at
-// each cube corner so filtering never reads the adjacent face in the atlas.
 void Renderer::skybox(pxa::game::Frame& frame,float heading){
- constexpr float quarter=motion::pi*.5f;
- const float half_fov=std::atan(width*.5f/focal);
- const float left=heading-half_fov, right=heading+half_fov;
- const int first=int(std::floor(left/quarter+.5f));
- const int last=int(std::floor(right/quarter+.5f));
- for(int side=first;side<=last;++side){
-  const int face=(side%4+4)%4;
-  const float axis=side*quarter;
-  float begin=std::max(left,axis-quarter*.5f),end=std::min(right,axis+quarter*.5f);
-  if(end<=begin)continue;
+ constexpr float period=2.f*motion::pi/3.f;
+ const float center=.445f+heading/period;
+ const float span=std::clamp(2.f*std::atan(width*.5f/focal)/period,.47f,.98f);
+ const float left=center-span*.5f,right=center+span*.5f;
+ const float pitch=(camera_pitch_sin/camera_pitch_cos-.245f/.969523f)*focal;
+ const float crest=-height*.04f-pitch,waterline=screen_y+.025f*focal-pitch;
+ const int scale=half_scenery[theme]?2:1;
+ for(int slice=int(std::floor(left));slice<right;++slice){
   std::array<pxa::game::Vertex,4> vertices{};
   for(int edge=0;edge<2;++edge){
-   float ray=edge?end:begin;
-   float x=width*.5f+focal*std::tan(ray-heading);
-   float bank=-(x-width*.5f)*roll-(camera_pitch_sin/camera_pitch_cos-.245f/.969523f)*focal;
-   float across=(1+std::clamp(std::tan(ray-axis),-1.f,1.f))*.5f;
-   const int scale=half_scenery[theme]?2:1;
-   int16_t u=int16_t((face%2*(128/scale)+(128/scale-1)*across)*16);
+   const float ray=edge?std::min(right,float(slice+1)):std::max(left,float(slice));
+   const float column=width*((ray-left)/span);
+   const float bank=-(column-width*.5f)*roll;
    auto& top=vertices[edge];auto& bottom=vertices[3-edge];
-   top.x_q4=bottom.x_q4=int16_t(std::lround(x*16));
-   top.y_q4=int16_t((-height*.07f+bank)*16);
-   bottom.y_q4=int16_t((screen_y-focal*.10f+bank)*16);
-   top.u_q4=bottom.u_q4=u;
-   top.v_q4=int16_t((face/2*80/scale)*16);
-   bottom.v_q4=top.v_q4+(80/scale-1)*16;
+   top.x_q4=bottom.x_q4=int16_t(std::lround(column*16));
+   top.y_q4=int16_t((crest+bank)*16);
+   bottom.y_q4=int16_t((waterline+bank)*16);
+   top.u_q4=bottom.u_q4=int16_t((ray-slice)*(256/scale-1)*16);
+   bottom.v_q4=(160/scale-1)*16;
    top.light=bottom.light=118+theme;
   }
   pxa::game::PolygonOptions options;options.painter=true;options.affine_uv=true;
   frame.textured_quad({uint8_t(5+theme)},vertices,options);
  }
- constexpr float sun_angle[]={.32f,-.48f,1.13f};
- const float delta=std::remainder(sun_angle[theme]-heading,2*PI);
- if(effects_loaded&&std::abs(delta)<half_fov+.23f){
-  const float offset=focal*std::tan(delta);
-  const float elevation=motion::mix(-height*.07f,screen_y-focal*.1f,26.f/79.f)-offset*roll-(camera_pitch_sin/camera_pitch_cos-.245f/.969523f)*focal;
-  const uint16_t size=uint16_t(std::max(4.f,focal*.38f));
-  draw_effect(frame,Effect::Sun,{int16_t(width*.5f+offset-size*.5f),int16_t(elevation-size*.5f),size,size},rgb(theme==2?0xb1e5ff:0xffedac));
+ const float offset=std::remainder(.55f-center,1.f)*width/span;
+ const uint16_t size=uint16_t(std::max(4.f,focal*.38f));
+ if(effects_loaded&&theme!=2&&std::abs(offset)<(width+size)*.5f){
+  const float elevation=motion::mix(crest,waterline,.31f)-offset*roll;
+  draw_effect(frame,Effect::Sun,{int16_t(width*.5f+offset-size*.5f),int16_t(elevation-size*.5f),size,size},rgb(0xffeda6));
  }
 }
 void Renderer::rect(pxa::game::Frame& f,float x,float y,float w,float h,uint32_t c){
@@ -486,7 +489,8 @@ void Renderer::text_box(pxa::game::Frame& f,const char* value,UiRect box,float p
  const float unit=ui_scale();
  const float font_scale=display?std::clamp(display->font_scale_q16/65536.f,.75f,2.f):1.f;
  const bool numerals=*value>='0'&&*value<='9';
- if(((running_ui&&(!numerals||pixels>=18))||pixels>=28)&&
+ const bool native_round=!drawing_ui&&display&&display->shape==2;
+ if(((running_ui&&!native_round&&(!numerals||pixels>=18))||pixels>=28)&&
     inscription(f,value,box,pixels*unit*font_scale,align))return;
  if(!drawing_ui){
   hud_text(f,value,box,pixels*unit*font_scale,color,align);return;
@@ -627,31 +631,37 @@ void Renderer::face(V3 a,V3 b,V3 c,V3 d,uint32_t color,float light,int material,
  if(maxx<0||minx>width||maxy<0||miny>height)return;
  bool actor=material>=actor_material;
  bool ornament=material>=30&&material<river_material;
- const bool river=material>=river_material&&!actor;
+ const bool river=material==river_material;
+ const bool waymark=material==sign_material||material==inlay_material;
+ const bool relief=mist_palette&&(material==18||std::ranges::find(stone_tiles,material)!=std::end(stone_tiles));
  bool road=material>=24&&material<30;
  bool tree_card=material>=16&&material<24;
- bool textured=textures&&material>=0&&(material==guardian_material?guardian_texture:actor?actor_textures:river?paving_loaded[material-river_material]:ornament?prop_textures:road?paving_loaded[(material-24)/2]:tree_card?tree_textures:material<12||prop_textures);
+ bool textured=textures&&material>=0&&(material==guardian_material?guardian_texture:actor?actor_textures:river?scenery_palette&&paving_loaded[theme]:ornament?prop_textures:road?paving_loaded[(material-24)/2]:tree_card?tree_textures:waymark||material<12||prop_textures);
  // Camera-space distance also works along the side road during a turn.
  const float distance=(src[0].z+src[1].z+src[2].z+src[3].z)*.25f;
  const float t=std::clamp((distance-12.f)/47.f,0.f,1.f);
  const float haze=.90f*t*t*(3.f-2.f*t);
  uint16_t col=textured?0:rgb(lit(color,light,haze));
- const bool emissive=(material>=12&&material<=14)||material==33;
- const int illumination=emissive?7:std::clamp(int(light*6)-(theme==2?1:0),0,7);
+ const bool emissive=(material>=12&&material<=14)||material==33||waymark;
+ const int illumination=material==inlay_material?6:emissive?7:std::clamp(int(light*6)-(theme==2?1:0),0,7);
  const int band=int(haze*9.f+.5f);
- const int palette_row=actor?cast_light(illumination):road?deck_start+(material-24)/2*deck_rows+(band?deck_lights+(band-1)/2:3):
+ const int palette_row=actor?cast_light(illumination):river?118+theme:
+                       relief?deck_start+theme*deck_rows+(band?deck_lights+(band-1)/2:std::clamp(int((light-.46f)*8),0,7)):
+                       road?deck_start+(material-24)/2*deck_rows+(band?deck_lights+(band-1)/2:3):
                        mist_palette&&band?fog_start+(theme*3+illumination/3)*8+band-1:illumination;
  // Select the prefiltered tile from the projected footprint; clipping has
  // already interpolated its normalized UVs, even at the near plane.
  float footprint=std::min(maxx-minx,maxy-miny);
+ if(material==7&&mapped_uv)footprint=maxy-miny;
  int tile_size=footprint<18?16:footprint<44?32:64;
  int tx=0,ty=0;
  int tile_height=tile_size;
  if(material>=0){
   if(material==guardian_material){tile_size=tile_height=64;}
   else if(actor){int tile=material-actor_material;tx=tile%4*32;ty=tile/4*32+1;tile_size=32;tile_height=31;}
+  else if(waymark){tx=192+(material-sign_material)*32;ty=240;tile_size=32;tile_height=16;}
   else if(river){
-   const int divisor=half_scenery[material-river_material]?2:1;
+   const int divisor=half_scenery[theme]?2:1;
    tx=192/divisor;ty=224/divisor;tile_size=64/divisor;tile_height=32/divisor;
   }
   else if(ornament){
@@ -688,7 +698,8 @@ void Renderer::face(V3 a,V3 b,V3 c,V3 d,uint32_t color,float light,int material,
   const auto& p=out.xy;
   int64_t area=int64_t(p[4]-p[0])*(p[7]-p[3])-int64_t(p[5]-p[1])*(p[6]-p[2]);
   if(std::abs(area)<5)return;
-  out.depth=river?distance+200.f:distance;out.color=col;out.layer=mesh_layer;out.material=textured?material:-1;
+  out.depth=river?distance+200.f:material==inlay_material?distance-2.f:distance;
+  out.color=col;out.layer=mesh_layer;out.material=textured?material:-1;
   out.light=uint8_t(palette_row);if(actor||road)out.shades.fill(out.light);++count;
  };
  if(m==4)emit(0,1,2,3);else for(int i=1;i+1<m;i++)emit(0,i,i+1,i+1);
@@ -722,23 +733,6 @@ void Renderer::limb(V3 a,V3 b,float radius,uint32_t color,int sides,bool closed,
    for(int i=1;i+1<sides;i+=2){int k=std::min(i+2,sides-1);face(points[0],points[i],points[i+1],points[k],color,end?1.f:.85f);}
   }
  }else if(dir.y>0)for(int i=1;i+1<sides;i+=2){int k=std::min(i+2,sides-1);face(back[0],back[i],back[i+1],back[k],color,1.13f);}
-}
-void Renderer::orb(V3 c,V3 radii,int color,int sides){
- V3 points[3][8],normals[3][8];const float ys[3]={-.82f,0,.82f},rs[3]={.57f,1,.57f};
- for(int j=0;j<3;j++)for(int i=0;i<sides;i++){
-  float x=ring[sides][i][0],z=ring[sides][i][1];points[j][i]=add(c,{radii.x*x*rs[j],radii.y*ys[j],radii.z*z*rs[j]});
-  normals[j][i]=norm({x*rs[j]/radii.x,ys[j]/radii.y,z*rs[j]/radii.z});
- }
- auto emit=[&](V3 a,V3 b,V3 d,V3 e,V3 na,V3 nb,V3 nd,V3 ne){
-  V3 mid=mul(add(add(a,b),add(d,e)),.25f),outward=add(add(na,nb),add(nd,ne)),eye=sub({camera_x,camera_height+bob,camera_z},mid);
-  V3 n=add(cross(sub(b,a),sub(d,a)),cross(sub(d,a),sub(e,a)));if(n.x*outward.x+n.y*outward.y+n.z*outward.z<0)n=mul(n,-1);
-  if(n.x*eye.x+n.y*eye.y+n.z*eye.z<0)return;int before=count;
-  face(a,b,d,e,actor_colors[color],.9f);
-  if(count==before+1&&textures){auto& f=faces[before];f.material=-2;f.palette=208+color;
-   auto light=[](V3 n){return uint8_t(std::clamp(int(4.9f+1.4f*n.y-1.25f*n.x-1.3f*n.z),0,7));};f.shades={light(na),light(nb),light(nd),light(ne)};}
- };
- for(int j=0;j<2;j++)for(int i=0;i<sides;i++){int k=(i+1)%sides;emit(points[j][i],points[j][k],points[j+1][k],points[j+1][i],normals[j][i],normals[j][k],normals[j+1][k],normals[j+1][i]);}
- for(int j: {0,2}){V3 n={0,j?1.f:-1.f,0};for(int i=1;i+1<sides;i+=2){int k=std::min(i+2,sides-1);emit(points[j][0],points[j][i],points[j][i+1],points[j][k],n,n,n,n);}}
 }
 void Renderer::monster(const State& s){
  const bool caught=s.mode==Mode::Dead&&s.failure==Failure::Caught;
@@ -975,6 +969,18 @@ void Renderer::panel(pxa::game::Frame& f,float x,float y,float w,float h,uint32_
   }
   return;
  }
+ if(!drawing_ui&&paged&&hud_skin_loaded&&display&&display->shape==2&&!running_ui){
+  const auto src=hud_region(HudPlate::Quest,false);
+  const float cap=std::min({std::round(12*u),std::floor(w/2),std::floor(h/2)});
+  const float across[]={x,x+cap,x+w-cap,x+w},down[]={y,y+cap,y+h-cap,y+h};
+  const float cols[]={0,10,src.w-10,src.w},rows[]={0,10,src.h-10,src.h};
+  for(int row=0;row<3;++row)for(int col=0;col<3;++col){
+   const UiRect tile{across[col],down[row],across[col+1]-across[col],down[row+1]-down[row]};
+   if(tile.w>0&&tile.h>0)artwork(f,15,tile,{src.x+cols[col],src.y+rows[row],cols[col+1]-cols[col],rows[row+1]-rows[row]},true);
+  }
+  if(primary)rect(f,x+cap,y+h-3*u,w-2*cap,u,GOLD);
+  return;
+ }
  if(!drawing_ui&&(rich_art||prop_textures)){
   plaque(f,{x,y,w,h});
   if(primary)rect(f,x+7*u,y+h-2*u,w-14*u,u,GOLD);
@@ -986,7 +992,7 @@ void Renderer::panel(pxa::game::Frame& f,float x,float y,float w,float h,uint32_
 }
 void Renderer::tree(float x,float z,int variant){
  const float h=4.45f+.43f*(variant%5);
- if(!visible_box({x,h*.5f-1.f,z},{5.3f,h*.5f+2.7f,4.5f})){++culled_objects;return;}
+ if(!visible_box({x,h*.5f-1.f,z},{5.3f,h*.5f+3.65f,4.5f})){++culled_objects;return;}
  const bool palm=variant%5<3;
  const float lean=x<0?1.f:-1.f;
  const V3 base{x,-2.35f,z},bend{x+lean*.38f,1.25f,z-.15f},crown{x+lean*.95f,h,z+.20f};
@@ -1006,9 +1012,9 @@ void Renderer::tree(float x,float z,int variant){
   // overlap at different heights and depths around the same branch junction.
   const V3 center=palm?crown:add(crown,add(mul(actor_ring12[(variant+4*j)%12],j?.94f:.14f),
                                           {0,j?-.39f:.46f,0}));
-  const float radius_x=palm?3.25f+.23f*((variant+j)%4):(j?1.73f:1.92f);
-  const float up=palm?1.52f+.18f*j:1.64f;
-  const float down=palm?.62f+.14f*((j+variant)%3):.81f;
+  const float radius_x=palm?3.25f+.23f*((variant+j)%4):(j?2.14f:2.41f);
+  const float up=palm?2.17f+.2f*j:2.02f;
+  const float down=palm?.88f+.14f*((j+variant)%3):1.16f;
   const V3 span=mul(axis,radius_x);
   const V3 high=add(center,{0,up,0}),low=add(center,{0,-down,0});
   if(tree_textures){
@@ -1036,7 +1042,7 @@ void Renderer::cliff(int side,int index,float x,float z,int biome){
  V3 a{(previous+lip)*.5f,top,n},b{lip-side*.48f,top,mid},c{(next+lip)*.5f,top,f};
  uint32_t moss=biome==0?0x587d4f:biome==1?0x938352:0x455b60;
  uint32_t rock=biome==0?0x657369:biome==1?0xa38765:0x54616b;
- const int wall=z<29?(biome==1?4:18):-1,shelf=z<(quality?26:40)?(biome==0?19:biome==1?4:5):-1;
+ const int wall=z<29?(biome==1?4:18):-1,shelf=z<(quality?36:53)?(biome==0?19:biome==1?4:5):-1;
  // Adjacent shelves share their outer endpoints. A rising, uneven bank
  // gives the far tree line a slope while the inner cliff stays sheer.
  constexpr float ridge[]={2.1f,3.6f,2.7f,4.1f,1.7f};
@@ -1066,6 +1072,11 @@ void Renderer::cliff(int side,int index,float x,float z,int biome){
   face(bl,br,tr,tl,biome==2?0x598b96:0x83b8ae);
   face(bl,add(bl,{0,0,.30f}),add(tl,{0,0,.24f}),tl,0xb8dbcb);
   face(bl,br,add(br,{-side*.65f,0,.42f}),add(bl,{-side*.78f,0,-.4f}),0x98c8bb);
+  if(!quality&&z<25.f){
+   const V3 spray{xx-side*.64f,bottom+.23f,mid};
+   effect(Effect::Glow,spray,3.1f,1.55f,0xb7f6e1,4);
+   effect(Effect::Ripple,add(spray,{0,-.19f,0}),2.35f+.28f*std::sin(time*4.f+index),.53f,0xc2f5de,4);
+  }
  }
 }
 void Renderer::wayside_card(float x,float bottom,float z,float half_width,float height,int material){
@@ -1084,13 +1095,20 @@ void Renderer::idol(float x,float z,float s){
   return;
  }
  box(x,-.6f,z,1.7f*s,.7f*s,1.5f*s,stone,10);box(x,.1f,z,1.15f*s,1.8f*s,.92f*s,stone,6);
- orb({x,2.60f*s,z},{.71f*s,.76f*s,.57f*s},12,6);
- for(int side: {-1,1})box(x+side*.54f*s,3.05f*s,z,.27f*s,.42f*s,.34f*s,0x748a80);
- box(x,3.25f*s,z,1.8f*s,.26f*s,1.35f*s,0xb3ad83);
- box(x-.39f*s,2.62f*s,z-.56f*s,.35f*s,.15f*s,.12f*s,0x253a2d);
- box(x+.39f*s,2.62f*s,z-.56f*s,.35f*s,.15f*s,.12f*s,0x253a2d);
- box(x,2.22f*s,z-.65f*s,.3f*s,.4f*s,.3f*s,0xa5a17f);
- box(x,2.02f*s,z-.56f*s,.7f*s,.12f*s,.14f*s,0x394a3b);
+ box(x,1.88f*s,z+.10f*s,1.46f*s,1.40f*s,.94f*s,stone,6);
+ box(x,3.28f*s,z,1.8f*s,.26f*s,1.38f*s,0xb3ad83,4);
+ if(textures){
+  constexpr float columns[]={-.73f,-.44f,.44f,.73f},depths[]={-.38f,-.68f,-.68f,-.38f};
+  for(int strip=0;strip<3;++strip){
+   const float left=columns[strip]/1.46f+.5f,right=columns[strip+1]/1.46f+.5f;
+   const float uv[4][2]={{left,1},{right,1},{right,0},{left,0}};
+   auto corner=[&](int edge,float level){return V3{x+columns[edge]*s,level*s,z+depths[edge]*s};};
+   face(corner(strip,1.88f),corner(strip+1,1.88f),corner(strip+1,3.28f),corner(strip,3.28f),stone,strip==1?1.13f:.94f,7,uv);
+  }
+ }else{
+  for(int side:{-1,1})box(x+side*.36f*s,2.62f*s,z-.40f*s,.34f*s,.14f*s,.12f*s,0x3dcca0);
+  box(x,2.20f*s,z-.45f*s,.34f*s,.38f*s,.29f*s,0x474b3d);
+ }
  face({x-.34f*s,.9f*s,z-.48f*s},{x+.34f*s,.9f*s,z-.48f*s},{x+.34f*s,1.58f*s,z-.48f*s},{x-.34f*s,1.58f*s,z-.48f*s},0x7da58e,1.f,3);
 }
 void Renderer::token(V3 center,float width,float height,float yaw,int material,uint32_t color){
@@ -1119,16 +1137,11 @@ void Renderer::paving(V3 a,V3 b,V3 c,V3 d,int row,const float uv[4][2],uint32_t 
  face(a,b,c,d,stone,.99f,material,uv);
  if(!mist_palette||count!=before+1||faces[before].material<24||faces[before].depth>=22.f)return;
  auto& tile=faces[before];
- if(quality){
-  const float offset=std::abs(anchor-14.f-30.f*std::floor((anchor+1.f)/30.f));
-  const int pool=offset<2.1f?2:offset<5.f?1:0;
-  tile.shades.fill(uint8_t(deck_start+biome*deck_rows+(biome==2?2:3)+pool));
-  return;
- }
  auto light_at=[&](V3 point){
   const float along=travel+point.z;
   const float brazier=std::abs(along-14.f-30.f*std::floor((along+1.f)/30.f));
   const float pool=std::max(0.f,1.f-brazier*.24f);
+  if(quality)return uint8_t(deck_start+biome*deck_rows+(biome==2?2:3)+int(2.8f*pool));
   const float phase=(along+point.x*1.35f)*.064f;
   const float canopy=std::abs(phase-std::floor(phase)-.5f)*2.f;
   const float opening=motion::smooth(.18f,.83f,canopy);
@@ -1137,7 +1150,10 @@ void Renderer::paving(V3 a,V3 b,V3 c,V3 d,int row,const float uv[4][2],uint32_t 
   const float level=motion::mix(std::min(11.f,sun+pool*pool*7.f),biome==2?4.f:5.f,motion::smooth(11,20,distance));
   return uint8_t(deck_start+biome*deck_rows+int(level*((deck_lights-1)/11.f)+.5f));
  };
- tile.shades={light_at(a),light_at(b),light_at(c),light_at(d)};
+ if(quality&&a.z==b.z&&c.z==d.z){
+  const auto near_light=light_at(a),far_light=light_at(c);
+  tile.shades={near_light,near_light,far_light,far_light};
+ }else tile.shades={light_at(a),light_at(b),light_at(c),light_at(d)};
 }
 
 void Renderer::broken_bridge(float center,uint32_t stone){
@@ -1145,15 +1161,15 @@ void Renderer::broken_bridge(float center,uint32_t stone){
  // the top at exactly the same vertices, including when the camera passes it.
  using namespace track;
  for(int side:{-1,1}){
-  float seam=center+side*paving_length;
+  const int row=int(std::lround((travel+center+side*paving_length*.5f-paving_origin)/paving_length));
+  const float seam=row_edge(row+(side>0))-travel;
   for(int i=0;i<5;++i){
    const auto* lip=side<0?near_lip:far_lip;
    float x0=edges[i], x1=edges[i+1];
-   V3 a={x0,0,seam-side*lip[i]},b={x1,0,seam-side*lip[i+1]};
-   const int row=int(std::lround((travel+center+side*paving_length*.5f-paving_origin)/paving_length));
+   V3 a={x0,.01f,seam-side*lip[i]},b={x1,.01f,seam-side*lip[i+1]};
    const float v=side<0?1.f:0.f,u0=(x0+2.9f)/5.8f,u1=(x1+2.9f)/5.8f;
    const float uv[4][2]={{u0,v},{u1,v},{u1,v+side*lip[i+1]/paving_length},{u0,v+side*lip[i]/paving_length}};
-   paving({x0,0,seam},{x1,0,seam},b,a,row,uv,stone);
+   paving({x0,.01f,seam},{x1,.01f,seam},b,a,row,uv,stone);
    {
     float bottom0=-.62f-.26f*(i%3),bottom1=-.62f-.26f*((i+1)%3);
     face(a,b,{x1,bottom1,b.z+side*.18f},{x0,bottom0,a.z+side*.18f},stone,.45f+.065f*(i%3));
@@ -1204,19 +1220,48 @@ void Renderer::update_view_planes(){
 void Renderer::road_segment(const State& s,float begin,float end,int exit_direction){
  const bool pursuit=s.hunt!=Hunt::Away||(s.mode==Mode::Running&&s.elapsed<2.25f)||s.failure==Failure::Caught;
  const uint32_t stone=theme==1?0xbaa577:theme==2?0x6b8290:0x81958b;
+ const float deck_start_at=travel+camera_z;
+ float solid_until=deck_start_at;
+ if(std::abs(camera_x)<2.8f&&deck_start_at>=begin+2.9f){
+  const float limit=std::min(end,travel+80.f);
+  for(int row=0;row<30&&solid_until<limit&&road_lanes(solid_until)==7;++row)solid_until+=paving_length;
+  solid_until-=paving_length;
+  for(int index=0;index<s.count;++index){
+   const auto& object=s.objects[index];
+   if(object.kind==Kind::Gap&&object.distance+2*paving_length>=deck_start_at)
+    solid_until=std::min(solid_until,object.distance-2*paving_length);
+  }
+ }
  mesh_layer=4;
- if(!quality&&paving_loaded[theme]&&travel>=begin&&travel<end){
-  bool exposed=falling(s)||road_lanes(travel-4)!=7||road_lanes(travel+3)!=7||road_lanes(travel+10)!=7;
+ if(scenery_palette&&paving_loaded[theme]&&travel>=begin&&travel<end){
+  const bool bend=end-travel<26.f||travel-begin<12.f;
+  bool exposed=bend||falling(s)||road_lanes(travel-4)!=7||road_lanes(travel+3)!=7||road_lanes(travel+10)!=7;
   for(unsigned index=0;!exposed&&index<s.count;++index){
    const auto& object=s.objects[index];
    exposed=object.kind==Kind::Gap&&std::abs(object.distance-travel)<10.f;
   }
   if(exposed){
    const float scroll=std::fmod(travel+.72f*s.elapsed,14.f);
-   for(int strip=0;strip<5;++strip){
+   constexpr float water_y=-9.4f;
+   const float extent=bend?17.f:9.f;
+   const float eye=camera_height+bob;
+   const float expansion=(eye-water_y)/(eye-.01f);
+   const float hidden_until=camera_z+(solid_until-deck_start_at)*expansion;
+   const float hidden_left=camera_x+(-2.84f-camera_x)*expansion;
+   const float hidden_right=camera_x+(2.84f-camera_x)*expansion;
+   for(int strip=0;strip<(quality?3:5);++strip){
     const float near=strip*14.f-scroll,far=near+14.f;
     if(far<1.f)continue;
-    face({-9,-9.4f,near},{9,-9.4f,near},{9,-9.4f,far},{-9,-9.4f,far},materials::river[theme],1.05f,river_material+theme);
+    auto water=[&](float left,float right){
+     if(left>=right)return;
+     const float start=.5f+.5f*left/extent,stop=.5f+.5f*right/extent;
+     const float uv[4][2]={{start,1},{stop,1},{stop,0},{start,0}};
+     face({left,water_y,near},{right,water_y,near},{right,water_y,far},{left,water_y,far},materials::river[theme],1.05f,river_material,uv);
+    };
+    if(far<hidden_until&&near>=camera_z){
+     water(-extent,hidden_left);
+     water(hidden_right,extent);
+    }else water(-extent,extent);
    }
   }
  }
@@ -1229,18 +1274,6 @@ void Renderer::road_segment(const State& s,float begin,float end,int exit_direct
    float x=side*(7.9f+float((i+(side>0?2:0))%3)*1.2f);
    if(visible_box({x+side*2.f,-5.6f,z},{11.5f,7.8f,6.5f}))
     cliff(side,i,x,z,int(anchor/400)%3);
-  }
- }
- const float deck_start_at=travel+camera_z;
- float solid_until=deck_start_at;
- if(std::abs(camera_x)<2.8f&&deck_start_at>=begin+2.9f){
-  const float limit=std::min(end,travel+80.f);
-  for(int row=0;row<30&&solid_until<limit&&road_lanes(solid_until)==7;++row)solid_until+=paving_length;
-  solid_until-=paving_length;
-  for(int index=0;index<s.count;++index){
-   const auto& object=s.objects[index];
-   if(object.kind==Kind::Gap&&object.distance+2*paving_length>=deck_start_at)
-    solid_until=std::min(solid_until,object.distance-2*paving_length);
   }
  }
  int first_pier=std::max(0,int((travel-12.f)/25.6f));
@@ -1272,7 +1305,7 @@ void Renderer::road_segment(const State& s,float begin,float end,int exit_direct
  for(int i=0;i<28;i++){
   const int row=first_row+i;
   const float anchor=paving_origin+row*tile,z=anchor-travel;
-  const float raw_near=z-tile*.5f,raw_far=z+tile*.5f;
+  const float raw_near=track::row_edge(row)-travel,raw_far=track::row_edge(row+1)-travel;
   const float near=std::max(raw_near,begin+2.9f-travel),far=std::min(raw_far,end+2.9f-travel);
   if(far<=near||missing_row(z))continue;
   const unsigned lanes=road_lanes(anchor);
@@ -1285,26 +1318,26 @@ void Renderer::road_segment(const State& s,float begin,float end,int exit_direct
   for(int half=0;half<segments;++half){
    const float n=half?std::max(z,near):near,f=half||segments==1?far:std::min(z,far);
    if(n>=f)continue;
-   const float v=(raw_far-n)/tile,vf=(raw_far-f)/tile;
+   const float v=(raw_far-n)/(raw_far-raw_near),vf=(raw_far-f)/(raw_far-raw_near);
    const float uv[4][2]={{u0,v},{u1,v},{u1,vf},{u0,vf}};
    paving({left,.01f,n},{right,.01f,n},{right,.01f,f},{left,.01f,f},row,uv,stone);
   }
   if(lanes!=7){
    for(float x:{left,right}){
-    face({x,-.72f,near},{x,-.72f,far},{x,0,far},{x,0,near},stone,.65f,10);
+    face({x,-.72f,near},{x,-.72f,far},{x,.01f,far},{x,.01f,near},stone,.65f,10);
     float inset=x==left?.065f:-.065f;
     face({x,.02f,near},{x+inset,.02f,near},{x+inset,.02f,far},{x,.02f,far},0xc0a46d);
    }
    if(road_lanes(travel+z+tile)==7){
     for(int lane=-1;lane<=1;++lane)if(!(lanes&(1u<<(lane+1)))){
      float a=lane==-1?-2.9f:lane*1.8f-.9f,b=lane==1?2.9f:lane*1.8f+.9f;
-     face({a,-.72f,far},{b,-.72f,far},{b,0,far},{a,0,far},stone,.72f,10);
+     face({a,-.72f,far},{b,-.72f,far},{b,.01f,far},{a,.01f,far},stone,.72f,10);
     }
    }
    continue;
   }
-  if(camera_x < -2.9f)face({-2.9f,-.68f,near},{-2.9f,-.68f,far},{-2.9f,-.03f,far},{-2.9f,-.03f,near},stone,.65f);
-  if(camera_x > 2.9f)face({2.9f,-.68f,far},{2.9f,-.68f,near},{2.9f,-.03f,near},{2.9f,-.03f,far},stone,.8f);
+  if(camera_x < -2.9f)face({-2.9f,-.68f,near},{-2.9f,-.68f,far},{-2.9f,.01f,far},{-2.9f,.01f,near},stone,.65f,10);
+  if(camera_x > 2.9f)face({2.9f,-.68f,far},{2.9f,-.68f,near},{2.9f,.01f,near},{2.9f,.01f,far},stone,.8f,10);
 
   if(z>(quality?27.f:43.f))continue;
   for(int side=-1;side<=1;side+=2){
@@ -1327,7 +1360,7 @@ void Renderer::road_segment(const State& s,float begin,float end,int exit_direct
      face(a,b,tb,ta,0xb6a27b,.95f,4);
      face(b,c,tc,tb,0x9a946e,.80f,4);
      face(d,a,ta,td,0x9a946e,.80f,4);
-     face({x-.15f,.06f,z-.254f},{x+.15f,.06f,z-.254f},{x+.15f,.51f,z-.254f},{x-.15f,.51f,z-.254f},0x67ad90,1.14f,7);
+     face({x-.15f,.06f,z-.254f},{x+.15f,.06f,z-.254f},{x+.15f,.51f,z-.254f},{x-.15f,.51f,z-.254f},0x67ad90,1.14f,3);
     }else face({x-.275f,.72f,z-.3f},{x+.275f,.72f,z-.3f},{x+.275f,.72f,z+.3f},{x-.275f,.72f,z+.3f},0xb7b388,1.08f,4);
    }
   }
@@ -1336,25 +1369,32 @@ void Renderer::road_segment(const State& s,float begin,float end,int exit_direct
   if(gap_centers[j]+travel>=begin&&gap_centers[j]+travel<end&&gap_centers[j]>-8&&gap_centers[j]<78)broken_bridge(gap_centers[j],stone);
  }
  if(elbow&&turnz>-6){
-  // Painted approach stones point down the open arm before the exit is visible.
-  for(int n=0;n<3;++n){
-   float z=turnz-8.f-n*3.2f;
-   float x=exit_direction*(1.5f-.34f*n),dx=exit_direction*.30f;
-   face({x-dx,.032f,z-.39f},{x+dx,.032f,z},{x-dx,.032f,z+.39f},{x-dx*.44f,.032f,z},theme==2?0x89c1af:0xdfb85f);
+  const float signx=exit_direction*2.75f,signz=turnz-5.f;
+  const float half=exit_direction*.86f;
+  box(signx,.08f,signz,.18f,1.68f,.18f,0x655235,9);
+  box(signx,1.32f,signz,.27f,.14f,.25f,0xc69243);
+  if(textures){
+   face({signx-half,1.46f,signz-.12f},{signx+half,1.46f,signz-.12f},
+        {signx+half,2.32f,signz-.12f},{signx-half,2.32f,signz-.12f},0x165144,1.f,sign_material);
+  }else{
+   box(signx,1.46f,signz,1.72f,.86f,.14f,0x165144);
+   face({signx-half*.46f,1.59f,signz-.1f},{signx+half*.57f,1.89f,signz-.1f},
+        {signx-half*.46f,2.19f,signz-.1f},{signx-half*.46f,1.59f,signz-.1f},0xffdf89);
   }
- float signx=exit_direction*2.8f;
-  box(signx,.45f,turnz-5,.1f,1.7f,.1f,0x655235);box(signx,1.6f,turnz-5,1.15f,.7f,.14f,0xbca36c);
-  float dx=exit_direction*.32f;face({signx-dx,1.8f,turnz-5.08f},{signx+dx,1.95f,turnz-5.08f},{signx-dx,2.12f,turnz-5.08f},{signx-dx,1.8f,turnz-5.08f},0x264f45);
- }
- if(elbow){
-  // Close the outer edge of the square. Its paving belongs to the incoming
-  // arm, and the outgoing arm starts flush at its side.
-  box(0,.015f,turnz+2.84f,5.8f,.17f,.12f,0xb4a77c);
-  if(turnz<24)for(int mark=0;mark<2;mark++){
-   float z=turnz-5-mark*3.f,dx=exit_direction*.65f;
-   face({-dx,.035f,z-.45f},{dx,.035f,z},{-dx,.035f,z+.45f},{-dx*.65f,.035f,z},0xdcbf73,1.1f);
+  for(int mark=0;mark<3&&turnz<38.f;++mark){
+   const float along=turnz-5.1f-mark*3.2f,across=exit_direction*(1.12f-.37f*mark);
+   if(!on_bridge(s,across,travel+along))continue;
+   const float span=exit_direction*.92f;
+   if(textures){
+    face({across-span,.035f,along-.86f},{across+span,.035f,along-.86f},
+         {across+span,.035f,along+.86f},{across-span,.035f,along+.86f},0xffd774,1.f,inlay_material);
+   }else{
+    face({across-span,.035f,along-.57f},{across+span,.035f,along},
+         {across-span,.035f,along+.57f},{across-span,.035f,along-.57f},0xffdf89,1.f,inlay_material);
+   }
   }
  }
+ if(elbow)box(0,.015f,turnz+2.84f,5.8f,.17f,.12f,0xb4a77c,10);
  mesh_layer=5;
  for(int side=-1;side<=1;side+=2){
   int first_tree=std::max(0,int(std::ceil((travel-7.f-10.f)/12.f)));
@@ -1372,6 +1412,8 @@ void Renderer::road_segment(const State& s,float begin,float end,int exit_direct
     if(!quality||z<17.f){
      const float height=biome==0?4.3f:3.1f;
      wayside_card(x+side*2.9f,-2.1f,z+3.95f,-side*4.1f,height+.24f*cluster,foliage_material+biome);
+     if(tree_textures&&biome==0&&cluster!=2)
+      wayside_card(x+side*5.5f,-1.8f,z-3.3f,side*(3.1f+.32f*cluster),3.45f+.47f*cluster,17);
     }
     if(!quality&&biome==0&&z<23.f&&i%4!=1){
      const float lip=side*(std::abs(x)-1.82f);
@@ -1408,7 +1450,8 @@ void Renderer::road_segment(const State& s,float begin,float end,int exit_direct
     const float radius=1.83f+.17f*flame;
     const V3 source{side*3.4f,1.98f+.065f*flame,z-.23f};
     effect(Effect::Glow,source,radius,radius,theme==2?0x46dcff:0xff8c23,5);
-    effect(Effect::Flare,source,.52f,.87f+.14f*flame,theme==2?0xd2ffff:0xfff6a4,5);
+    effect(Effect::Flame,source,.70f,1.04f+.14f*flame,theme==2?0x56eeff:0xff9a24,5);
+    effect(Effect::Flame,add(source,{.025f,-.11f,-.04f}),.39f,.64f+.08f*flame,theme==2?0xd2ffff:0xfff6a4,5);
     if(!quality&&z<12.f){
      const float age=s.elapsed*1.58f-std::floor(s.elapsed*1.58f);
      effect(Effect::Spark,add(source,{side*.17f*age,.28f+.46f*age,0}),.16f,.24f,theme==2?0x8effff:0xffd171,5);
@@ -1416,8 +1459,8 @@ void Renderer::road_segment(const State& s,float begin,float end,int exit_direct
    }
    if(!visible_box({side*3.4f,1.3f,z},{.5f,1.5f,.6f})){culled_objects++;continue;}
    if(tree_textures&&z>(pursuit?5.f:quality?9.f:24.f)){wayside_card(side*3.4f,.05f,z,.64f,2.38f,theme==2?21:20);continue;}
-   // Braziers are geometric flames with a flickering amber core.
-   box(side*3.4f,.05f,z,.35f,1.55f,.35f,0x545e47);box(side*3.4f,1.5f,z,.65f,.18f,.6f,0x8b7142);
+   box(side*3.4f,.05f,z,.35f,1.55f,.35f,0x545e47,10);box(side*3.4f,1.5f,z,.65f,.18f,.6f,0x8b7142,11);
+   if(effects_loaded&&z<23.f)continue;
    float flicker=sinf(s.elapsed*14+i*2.7f+side)*.12f;limb({side*3.4f,1.65f,z},{side*3.4f+.08f,2.3f+flicker,z},.17f,theme==2?0x61cfe2:0xf3a748,5);
    if(z<20)limb({side*3.4f,1.65f,z-.05f},{side*3.4f-.04f,2.08f+flicker,z-.05f},.09f,0xffedaa,5);
   }
@@ -1659,7 +1702,7 @@ void Renderer::render(pxa::game::Frame& f,const State& s,const Save& save){
  focal=std::min(width,height)*(.96f+.22f*portrait);screen_y=height*(.34f+.17f*portrait);
  bob=.14f*s.jump-.09f*s.pose_slide;
  culled_objects=0;update_view_planes();
- fog_color=valley_mist[theme];
+ fog_color=materials::mist[theme];
  travel=s.distance;
  uint32_t sky=theme==1?0xd5a47f:theme==2?0x1b3545:0xa8bda0;
  uint32_t river=materials::river[theme];
@@ -1700,7 +1743,7 @@ void Renderer::render(pxa::game::Frame& f,const State& s,const Save& save){
   runner_x=runner_z=bob=roll=0;focal=std::min(.74f*height,1.28f*width);screen_y=height*.512f;
   runner(s);
  }else{
- if(scenery_palette&&paving_loaded[theme])skybox(f,s.heading*motion::pi*.5f+s.road_yaw);
+ if(scenery_palette&&paving_loaded[theme])skybox(f,s.heading*motion::pi*.5f+s.road_yaw+orbit);
  else {
  for(int i=0;i<8;i++){uint32_t c=lit(sky,.78f+i*.025f,0);rect(f,0,i*height*.07f,width,height*.072f,c);}
  if(theme!=2){float sx=width*.77f,sy=height*.17f,r=height*.055f;
@@ -1833,9 +1876,9 @@ void Renderer::render(pxa::game::Frame& f,const State& s,const Save& save){
   const bool deck=face.material>=24&&face.material<30;
   std::array<pxa::game::Vertex,4> v{};for(int j=0;j<4;j++){v[j].x_q4=face.xy[j*2];v[j].y_q4=face.xy[j*2+1];v[j].u_q4=face.uv[j*2];v[j].v_q4=face.uv[j*2+1];v[j].light=deck?face.shades[j]:face.light;v[j].depth_q8=0;}
   pxa::game::PolygonOptions opts;opts.painter=true;opts.affine_uv=true;
-  opts.transparent_index0=face.material==8||face.material==16||face.material==17||(face.material>=20&&face.material<24)||(face.material>=30&&face.material<river_material);
+  opts.transparent_index0=face.material==8||face.material==16||face.material==17||(face.material>=20&&face.material<24)||(face.material>=30&&face.material<river_material)||face.material==sign_material||face.material==inlay_material;
   const int slot=face.material==guardian_material?12:face.material>=actor_material?skin_slots[runner_skin]:
-                 face.material>=river_material?5+face.material-river_material:face.material>=30?8:
+                 face.material>=sign_material?2:face.material==river_material?5+theme:face.material>=30?8:
                  deck?5+(face.material-24)/2:face.material>=16?9:face.material>=12?8:2;
   f.textured_quad({uint8_t(slot)},v,opts);
  }

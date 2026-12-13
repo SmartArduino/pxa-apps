@@ -45,7 +45,7 @@ struct TempleRunner {
  pxa::ui::State<bool> hud_overlay{false};
  bool hd_supported=false,hd_attempted=false,hd_failed=false;
  uint64_t hd_interval=100000;
- int hd_warning=-1;
+ HudPriority hd_priority{};
  pxa::ui::CanvasCommands<4000> ui_commands,ui_previous;
  uint64_t ui_last_us=0;Mode ui_mode=Mode::Help;bool ui_has_previous=false;
  auto view(){
@@ -76,10 +76,15 @@ struct TempleRunner {
   if(auto features=pxa::ui::decode_start_ui_capabilities(config))
    hd_supported=features->supports(pxa::ui::UiFeature::sized_text);
   auto fullscreen=c.window().fullscreen(pxa::WindowBarMode::hidden,pxa::WindowBarMode::hidden);if(!fullscreen)return fullscreen;
-  audio.start(c,-3*256,{1200,0,256});
+  if(display.shape==2)hud_only.set(true);
+  else audio.start(c,-3*256,{1200,0,256});
   return c.tasks().start(start_render());
  }
  pxa::Task<void> start_render(){
+  if(display.shape==2){
+   audio.context=ctx;
+   (void)co_await audio.open(-3*256,{1200,0,256});
+  }
   auto saved=co_await load();if(!saved)co_return std::unexpected(saved.error());
   auto renderer=co_await initialize();if(!renderer)co_return std::unexpected(renderer.error());
   auto art=co_await load_art();if(!art)co_return std::unexpected(art.error());
@@ -87,7 +92,7 @@ struct TempleRunner {
   co_return pxa::Result<void>{};
  }
  int desired_art()const{
-  if(state.mode==Mode::Running||death_sequence(state))return -4;
+  if(state.mode==Mode::Running||death_sequence(state)||scene.compact_dialog(state.mode))return -4;
   if(state.mode==Mode::Journal||(state.mode==Mode::Roster&&scene.paged))return -1;
   if(state.mode==Mode::Title||state.mode==Mode::Roster)return -2;
   return state.mode==Mode::Paused?0:state.mode==Mode::Help?1:state.record?3:2;
@@ -378,7 +383,7 @@ struct TempleRunner {
  void draw(bool release_previous=false){if(!interface_ready||!ready||initializing||!target||!ctx->foreground())return;
   const bool playing=state.mode==Mode::Running||death_sequence(state);
   scene.pressed=!playing&&gesture&&!press.dragged&&press.mode==state.mode?press.button:UiTarget::None;
-  scene.native_menu=base_art_ready&&!playing;
+  scene.native_menu=base_art_ready&&!playing&&!scene.compact_dialog(state.mode);
   const bool use_hd=hd_play();
   scene.hd_running=use_hd;
   const bool direct=use_hd||(scene.direct_hud&&(playing||(display.shape==2&&!scene.native_menu)));
@@ -393,10 +398,10 @@ struct TempleRunner {
   if(!lighting)(void)ctx->log().write(pxa::LogLevel::warning,"RELIC lighting update unavailable");
   if(!lighting||*lighting)log_resources();
   ++frame_id;pxa::game::Frame f(*target,commands.bytes());
-  const int warning=state.hunt==Hunt::Approach||state.hunt==Hunt::Leap?1:state.next_turn-state.distance<30?2+(state.queued_turn==state.turn_direction):0;
+  const auto priority=use_hd?hud_priority(state):HudPriority{};
   const uint64_t ui_period=use_hd?hd_interval:125000;
   bool native_due=(use_hd||!direct)&&active_ui.mounted()&&(!ui_has_previous||state.mode!=ui_mode||
-    (use_hd&&warning!=hd_warning)||(state.mode!=Mode::Roster&&last_us-ui_last_us>=ui_period));
+    (use_hd&&priority!=hd_priority)||(state.mode!=Mode::Roster&&last_us-ui_last_us>=ui_period));
   ui_commands.reset();scene.overlay=native_due?&ui_commands:nullptr;
   const bool sample=playing&&(frame_id%16==0);
   uint64_t started=sample?clock_us():0;
@@ -423,14 +428,14 @@ struct TempleRunner {
       char timing[96];snprintf(timing,sizeof(timing),"RELIC HD HUD active first_present_us=%llu",(unsigned long long)(clock_us()-started));
       (void)ctx->log().write(pxa::LogLevel::info,timing);
      }
-     ui_previous=ui_commands;ui_has_previous=true;
+     ui_previous=ui_commands;ui_has_previous=true;hd_priority=priority;
     }else if(use_hd&&(!ui_has_previous||ui_mode!=Mode::Running)&&(shown.error()==pxa::Error::resource_limit||shown.error()==pxa::Error::unsupported)){
      hd_failed=true;
      (void)ctx->log().write(pxa::LogLevel::warning,"RELIC HD HUD allocation unavailable");
     }
     else (void)ctx->log().write(pxa::LogLevel::warning,"RELIC native UI present deferred");
-   }
-   ui_last_us=last_us;ui_mode=state.mode;hd_warning=warning;
+   }else hd_priority=priority;
+   ui_last_us=last_us;ui_mode=state.mode;
   }
   if(!submitted&&!playing)ui_has_previous=false;
  }

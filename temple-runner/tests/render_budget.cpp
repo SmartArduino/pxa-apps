@@ -8,7 +8,7 @@
 #include <cmath>
 namespace {
 unsigned palette_patches=0,release_sets=0;
-bool deny_patch=false,deny_release=false,deny_gallery=false;
+bool deny_patch=false,block_patch=false,deny_release=false,deny_gallery=false;
 std::array<std::byte,2560> last_cast{},neutral_cast{};
 }
 namespace pxa {
@@ -21,6 +21,7 @@ Result<uint32_t> Transport::io(uint64_t,uint32_t operation,std::span<std::byte> 
   assert(bytes.size()==2580&&bytes[9]==std::byte{}&&bytes[10]==std::byte{}&&bytes[11]==std::byte{123});
   assert(wire::get16(bytes.data()+12)==256&&wire::get16(bytes.data()+14)==5);
   if(deny_patch)return std::unexpected(Error::resource_limit);
+  if(block_patch)return std::unexpected(Error::would_block);
   std::copy_n(bytes.begin()+20,last_cast.size(),last_cast.begin());
  }
  if(operation==0x103){
@@ -55,6 +56,20 @@ int main(){
  assert(!scene.sync_lighting(target,lighting)&&scene.cast_theme==-1);
  assert(!*scene.sync_lighting(target,lighting)&&palette_patches==5);
  deny_patch=false;
+ lighting.distance=0;block_patch=true;
+ assert(!scene.sync_lighting(target,lighting)&&palette_patches==6);
+ for(int delay=0;delay<2;++delay)assert(!*scene.sync_lighting(target,lighting)&&palette_patches==6);
+ block_patch=false;
+ assert(*scene.sync_lighting(target,lighting)&&last_cast==daylight&&palette_patches==7);
+ lighting.distance=400;block_patch=true;
+ assert(!scene.sync_lighting(target,lighting));
+ lighting.distance=0;
+ for(int delay=0;delay<5;++delay)assert(!*scene.sync_lighting(target,lighting)&&palette_patches==8);
+ lighting.distance=800;
+ assert(!scene.sync_lighting(target,lighting));
+ for(int delay=0;delay<6;++delay)(void)scene.sync_lighting(target,lighting);
+ assert(palette_patches==10&&last_cast==daylight);
+ block_patch=false;
  deny_gallery=true;
  assert(scene.upload(target,true)&&!scene.gallery_loaded);
  {
@@ -79,6 +94,46 @@ int main(){
  assert(scene.hud_icons_loaded&&scene.hud_skin_loaded&&scene.paving_loaded[0]&&scene.paving_loaded[1]&&scene.paving_loaded[2]);
  assert(!scene.skin_resident[1]&&scene.skin_resident[0]&&scene.skin_resident[2]);
  assert(!scene.sync_page(target,true)&&release_sets==2);
+ {
+  pxa::ui::DisplayMetrics screen{};screen.shape=2;screen.width=screen.height=412;
+  screen.font_scale_q16=65536;
+  scene.display=&screen;scene.width=scene.height=206;scene.configure_layout();
+  scene.direct_hud=true;
+  assert(!scene.compact_dialog(Mode::Title)&&!scene.compact_dialog(Mode::Roster));
+  const auto assert_native=[&](const char* value){
+   assert(scene.hud_label_index<=std::size(scene.hud_labels));
+   for(unsigned slot=0;slot<scene.hud_label_index;++slot){
+    const auto& label=scene.hud_labels[slot];
+    if(std::strcmp(label.text,value))continue;
+    assert(label.counts[0]+label.counts[1]>0);
+    for(int page=0;page<2;++page)for(unsigned index=0;index<label.counts[page];++index){
+     const auto& sprite=label.glyphs[page][index];
+     assert(sprite.width==sprite.source_width&&sprite.height==sprite.source_height);
+    }
+    return;
+   }
+   assert(false);
+  };
+  for(bool danger:{false,true}){
+   State run;start(run,42);Save fresh{};
+   if(danger){run.hunt=Hunt::Approach;run.magnet=4;run.shield=2;}
+   pxa::game::Frame packet(target,commands.bytes());scene.render(packet,run,fresh);
+   assert(packet.submit());
+   assert_native(danger?"快躲开":"轻点跳跃");
+   assert_native("0/25");
+  }
+  for(auto mode:{Mode::Paused,Mode::Dead}){
+   State dialog;start(dialog,42);dialog.mode=mode;dialog.death_t=3;dialog.failure=Failure::Caught;
+   assert(scene.compact_dialog(mode));
+   pxa::game::Frame packet(target,commands.bytes());scene.render(packet,dialog,save);
+   assert(packet.submit()&&scene.hud_label_index>=5&&!scene.drawing_ui);
+   if(mode==Mode::Dead)assert_native("被守陵豹抓住");
+   else assert_native("返回主菜单");
+  }
+  screen.shape=0;assert(!scene.compact_dialog(Mode::Paused));
+  screen.shape=2;scene.direct_hud=false;assert(!scene.compact_dialog(Mode::Dead));
+  scene.display=nullptr;scene.width=296;scene.height=240;scene.safe_x=scene.safe_y=scene.hud_margin=0;
+ }
  assert(scene.sync_page(target,false)&&scene.gallery_loaded&&!scene.tree_textures&&!scene.hud_skin_loaded&&!scene.hud_icons_loaded);
  scene.upload_details(target,true);assert(scene.sanctum_loaded&&scene.gallery_loaded);
  assert(!scene.paving_loaded[0]&&!scene.paving_loaded[1]&&!scene.paving_loaded[2]);

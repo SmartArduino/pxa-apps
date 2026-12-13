@@ -1,25 +1,26 @@
-"""Bake the photographic sky faces and UI art with dedicated RGB565 palettes."""
+"""Bake continuous horizon strips and UI art with dedicated RGB565 palettes."""
 from pathlib import Path
 import math
 import numpy as np
 from PIL import Image, ImageOps, ImageFilter, ImageDraw
 from pack_texture import pack, write_array
 from paving_art import normal_response, paving
+from sky_art import MIST, RIVER
 
 root = Path(__file__).resolve().parents[1]
 resources = root / 'resources'
 resize = Image.Resampling.LANCZOS
 
 
-def indexed(image):
+def indexed(image, limit=255, dither=Image.Dither.FLOYDSTEINBERG):
     rgb = image.convert('RGB')
-    swatch = rgb.quantize(colors=255, method=Image.Quantize.MEDIANCUT)
+    swatch = rgb.quantize(colors=limit, method=Image.Quantize.MEDIANCUT)
     pal = np.array(swatch.getpalette(), dtype=np.uint16).reshape(-1, 3)
     colors = ((pal[:, 0] >> 3) << 11) | ((pal[:, 1] >> 2) << 5) | (pal[:, 2] >> 3)
     # Diffuse against the final display colours, including RGB565 rounding.
     display = np.column_stack(((colors >> 11)*255//31, ((colors >> 5)&63)*255//63, (colors&31)*255//31))
     swatch.putpalette(display.astype('uint8').tobytes())
-    data = np.array(rgb.quantize(palette=swatch, dither=Image.Dither.FLOYDSTEINBERG), dtype=np.uint16)
+    data = np.array(rgb.quantize(palette=swatch, dither=dither), dtype=np.uint16)
     # Mask extra entries PIL pads with black. Zero is reserved for cutouts.
     data = np.minimum(data, len(colors)-1) + 1
     if image.mode == 'RGBA':
@@ -27,59 +28,41 @@ def indexed(image):
     return data.astype('uint8'), np.pad(colors, (1,255-len(colors)))
 
 
-def panorama(name, theme):
-    source = np.asarray(Image.open(resources/'sky'/f'{name}.webp').convert('RGB').resize((1024,128),resize),float)
-    if theme==0:
-        # Cool the upper atmosphere while keeping the sunrise and foothills warm.
-        tint=np.linspace(1,0,128)[:,None,None]*np.array([-11,2,17])
-        source=np.clip(source+tint,0,255)
-    # Crossfade the last eighth over the first before projecting onto the cube.
-    overlap=128
-    t=np.linspace(0,1,overlap)[None,:,None]
-    t=t*t*(3-2*t)
-    source[:,:overlap]=source[:,-overlap:]*(1-t)+source[:,:overlap]*t
-    source=source[:,:-overlap]
-    bearing=np.arange(source.shape[1])*math.tau/source.shape[1]
-    depth=np.arange(source.shape[0])[:,None]
-    distant=((99,132,116),(176,110,84),(68,96,124))[theme]
-    near=((46,88,78),(111,76,61),(27,58,77))[theme]
-    for layer,tint in enumerate((distant,near)):
-        angle=bearing+.37*layer+.65*theme
-        ridge=72+17*layer+9*np.sin(angle*9)+6*np.sin(angle*19)+3*np.sin(angle*44)+1.6*np.sin(angle*95)
-        haze=np.clip((depth-ridge)*.44,0,1)*(.58+.23*layer)
-        source[:]=source*(1-haze[:,:,None])+np.array(tint)*haze[:,:,None]
-    if theme==0:
-        # The shrine occupies one hillside at a fixed compass bearing. Fade
-        # the lateral edges in panorama space, before cutting the cube faces.
-        width=source.shape[1]; patch_width=round(width*.27)
-        start=round(width*.48)-patch_width//2
-        shrine=Image.open(resources/'valley/shrine.webp').convert('RGB').resize((patch_width,76),resize)
-        w=np.clip((1-np.abs(np.linspace(-1,1,patch_width)))*4,0,1)
-        w=(w*w*(3-2*w))[None,:,None]
-        # Keep the original upper sky and place the masonry behind a veil of
-        # valley haze. The top and sides fade continuously into the foothills.
-        height_mix=np.clip(np.arange(76)/17,0,1)
-        w=w*(height_mix**2*(3-2*height_mix))[:,None,None]
-        hillside=np.asarray(shrine)*.69+np.array([153,174,151])*.31
-        window=source[47:123,start:start+patch_width]
-        window[:]=hillside*w+window*(1-w)
-    # Project the panorama into the four ninety-degree side faces.
-    faces=[]
-    for side in range(4):
-        angle=side*math.pi/2+np.arctan(np.linspace(-1,1,128))
-        col=(angle/(2*math.pi)+(.48,.68,.53)[theme])%1*source.shape[1]
-        lo=col.astype(int);frac=(col-lo)[None,:,None]
-        faces.append(source[:,lo]*(1-frac)+source[:,(lo+1)%source.shape[1]]*frac)
-    mist=[(145,170,154),(197,165,132),(82,110,124)][theme]
-    t=np.clip((np.arange(128)-106)/21,0,1)[:,None,None];t=t*t*(3-2*t)
-    sheet=Image.new('RGB',(256,160))
-    for side,face in enumerate(faces):
-        frame=Image.fromarray(np.uint8(face*(1-t)+np.array(mist)*t))
-        sheet.paste(frame.resize((128,80),resize),(side%2*128,side//2*80))
-    data,palette=indexed(sheet)
-    for side in range(4):
-        nxt=(side+1)%4
-        data[side//2*80:side//2*80+80,side%2*128+127]=data[nxt//2*80:nxt//2*80+80,nxt%2*128]
+def smooth(value):
+    amount = np.clip(value, 0, 1)
+    return amount * amount * (3 - 2 * amount)
+
+
+def horizon(theme):
+    atlas = Image.open(resources/'sky/valleys-source.png').convert('RGB')
+    height = atlas.height // 3
+    strip = atlas.crop((0, theme*height+4, atlas.width, (theme+1)*height-4))
+    overlap = 20
+    sky = np.array(strip.resize((255+overlap, 136), resize), float)
+    blend = smooth(np.linspace(0, 1, overlap))[None, :, None]
+    sky[:, :overlap] = sky[:, -overlap:]*(1-blend) + sky[:, :overlap]*blend
+    sky = np.pad(sky[:, :255], ((0, 24), (0, 0), (0, 0)), mode='edge')
+    elevation, column = np.mgrid[:160, :255]
+    angle = column * math.tau / 255
+    mist = np.array([(MIST[theme] >> shift) & 255 for shift in (16, 8, 0)])
+    water = np.array([(RIVER[theme] >> shift) & 255 for shift in (16, 8, 0)])
+    haze = smooth((elevation-83+4*np.cos(3*angle)+2*np.sin(9*angle))/53)[:, :, None]
+    sky += (mist-sky)*haze
+    depth = smooth((elevation-131)/26)
+    ripples = np.sin(2.5*elevation + 2*np.cos(5*angle)) + .6*np.sin(19*angle-elevation)
+    sky += (water-sky)*depth[:, :, None] + (32*ripples*depth*(1-depth))[:, :, None]
+    data, palette = indexed(Image.fromarray(np.uint8(np.clip(sky, 0, 255))), 238, Image.Dither.NONE)
+    glint = ((255,247,190), (255,211,134), (147,227,252))[theme]
+    stops = np.array([water*.51, water, mist, glint, water])
+    ramp = np.array([np.interp(np.arange(17), [0,5,11,15,16], channel) for channel in stops.T], dtype=np.uint16)
+    palette[239:] = (ramp[0] >> 3) << 11 | (ramp[1] >> 2) << 5 | (ramp[2] >> 3)
+    data[-3:] = 255
+    data[:, -1] = data[:, 0]
+    return np.pad(data, ((0, 0), (0, 1)), mode='wrap'), palette
+
+
+def panorama(theme):
+    data,palette=horizon(theme)
     # The sky and the road sample different palette rows of the same atlas.
     tiles=paving(theme)
     combined=np.zeros((256,256),dtype=np.uint8)
@@ -87,12 +70,17 @@ def panorama(name, theme):
     combined[160:224]=tiles[:64]
     combined[224:256,:128]=tiles[64:96,:128]
     combined[224:240,128:192]=tiles[96:112,:64]
+    combined[240:248,128:160]=tiles[112:120,:32]
     along,across=np.mgrid[:32,:64]
     wave=along*(math.tau/31)
-    wake=np.sin(4*wave+.12*across)+.55*np.cos(9*wave-.24*across)+.4*np.sin(15*wave+.71*across)
-    gleam=np.exp(-((across-32-9*np.cos(wave))/13)**2)*np.maximum(wake,0)**2
-    shade=np.clip(np.rint(6.6-.55*wake-1.56*gleam),0,7).astype(np.uint8)
-    combined[224:,192:]=161+16*theme+2*shade
+    current=np.sin(3*wave+.19*across)+.45*np.sin(7*wave-.37*across)
+    slope=np.cos(6*wave+.27*across+current)+.6*np.sin(13*wave-.42*across)
+    reflection=np.exp(-((across-34-6*current)/14)**2)
+    specular=np.maximum(0,slope/1.6)**5
+    bank=np.clip(np.minimum(across,63-across)/10,0,1)
+    shade=5+bank*(-.5+current+1.4*slope+reflection*(2.5+10*specular))
+    combined[224:,192:]=239+np.clip(np.rint(shade),0,15).astype(np.uint8)
+    combined[-2:,192:]=combined[224,192:]
     return combined,palette
 
 
@@ -122,8 +110,8 @@ with (root/'sky_data.hpp').open('w') as out:
     mask=Image.new('L',gallery.size)
     ImageDraw.Draw(mask).ellipse((81,109,113,117),fill=118)
     gallery.paste((48,36,26),(0,0,*gallery.size),mask.filter(ImageFilter.GaussianBlur(2.8)))
-    write_array(out,'normal_gain',list(normal_response()))
+    write_array(out,'normal_gain',np.concatenate(list(normal_response())).clip(0,255).tolist())
     write_texture(out,'gallery',*indexed(gallery))
     for i,name in enumerate(('day','dusk','night')):
-        write_texture(out,name,*panorama(name,i))
+        write_texture(out,name,*panorama(i))
     out.write('}\n')

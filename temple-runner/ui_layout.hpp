@@ -2,8 +2,19 @@
 #pragma once
 #include "core.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 namespace relic {
+inline bool hud_threat(const State& state){return state.hunt==Hunt::Approach||state.hunt==Hunt::Leap;}
+inline bool hud_turn(const State& state){return state.next_turn-state.distance<30;}
+using HudPriority=std::array<int,4>;
+inline HudPriority hud_priority(const State& state){
+ const int powers=state.rush>0?4:(state.shield>0?1:0)|(state.magnet>0?2:0);
+ if(hud_threat(state))return {powers,1,0,0};
+ if(hud_turn(state))return {powers,2,state.turn_direction,state.queued_turn==state.turn_direction};
+ if(state.medal_time>0&&state.medal>=0)return {powers,3,state.medal,0};
+ return {powers,0,state.feedback_t>0?int(state.feedback):0,0};
+}
 struct UiRect {
  float x=0,y=0,w=0,h=0;
  UiRect inset(float dx,float dy)const{
@@ -111,11 +122,13 @@ struct UiLayout {
    quality={left+col+gap,help.y,col,help.h};
   }
   const float hud_right=w-hud_left;
-  hud_stats={hud_left,hud_top,69*u,58*u};
+  hud_stats={hud_left,hud_top,(round?74:69)*u,58*u};
   pause={hud_right-28*u,hud_top,28*u,28*u};
-  hud_quest={hud_right-86*u,hud_top,55*u,27*u};
+  const float quest_width=(round?64:55)*u;
+  hud_quest={hud_right-31*u-quest_width,hud_top,quest_width,27*u};
   hud_status={hud_right-76*u,hud_top+31*u,76*u,20*u};
-  hud_notice={hud_right-79*u,hud_top+54*u,79*u,24*u};
+  hud_notice=round?UiRect{hud_right-96*u,hud_top+55*u,112*u,30*u}:
+                   UiRect{hud_right-79*u,hud_top+54*u,79*u,24*u};
   const float pw=round?w-2*inset_at((h-220*u)*.5f):std::min(264*u,w-2*std::max(10*u,sx));
   const float x=cx-pw*.5f;
   paused={x,(h-200*u)*.5f,pw,200*u};
@@ -127,9 +140,9 @@ struct UiLayout {
   result_heading={x+36*u,result.y+10*u,pw-72*u,36*u};
   result_home={x+pw-38*u,result.y+14*u,27*u,27*u};
   score={x+20*u,result.y+52*u,pw-40*u,40*u};
-  stats={x+22*u,result.y+98*u,pw-44*u,20*u};
-  reason={x+22*u,result.y+122*u,pw-44*u,18*u};
-  achievements={x+22*u,result.y+144*u,pw-44*u,16*u};
+  stats={x+22*u,result.y+(round?94:98)*u,pw-44*u,20*u};
+  reason={x+22*u,result.y+(round?114:122)*u,pw-44*u,(round?25:18)*u};
+  achievements={x+22*u,result.y+(round?139:144)*u,pw-44*u,(round?23:16)*u};
   const float action_width=(pw-48*u)*.5f;
   rescue={x+18*u,result.y+164*u,action_width,32*u};retry={rescue.x+action_width+12*u,rescue.y,action_width,32*u};
   guide={x,(h-220*u)*.5f,pw,220*u};guide_heading={x+20*u,guide.y+10*u,pw-40*u,36*u};

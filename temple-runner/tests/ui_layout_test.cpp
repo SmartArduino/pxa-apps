@@ -7,6 +7,29 @@
 using namespace relic;
 int main(){
  {
+  State state;
+  const auto base=hud_priority(state);
+  state.score=200;state.distance=45;
+  assert(hud_priority(state)==base);
+  state.shield=2;
+  const auto shield=hud_priority(state);
+  assert(shield!=base);
+  state.shield=1;assert(shield==hud_priority(state));
+  state.magnet=4;assert(shield!=hud_priority(state));
+  state.distance=state.next_turn-25;
+  const auto turn=hud_priority(state);
+  state.queued_turn=state.turn_direction;assert(turn!=hud_priority(state));
+  state.hunt=Hunt::Approach;
+  const auto threat=hud_priority(state);
+  state.hunt=Hunt::Leap;state.queued_turn=0;state.medal=0;state.medal_time=1;
+  assert(threat!=turn&&threat==hud_priority(state));
+  state.hunt=Hunt::Away;assert(turn==hud_priority(state));
+  state.next_turn+=180;
+  const auto medal=hud_priority(state);
+  state.medal_time=0;state.feedback=Feedback::Dodge;state.feedback_t=1;
+  assert(medal!=hud_priority(state));
+ }
+ {
   UiPress start{Mode::Title,UiTarget::Start};
   assert(start.release(Mode::Title,UiTarget::Start,0,0,1)==UiTarget::Start);
   assert(start.release(Mode::Title,UiTarget::Help,0,2,1)==UiTarget::None);

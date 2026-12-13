@@ -8,11 +8,18 @@ words='遗迹疾奔开始探险操作指南继续重来返回主菜单暂停旅�
 words+=''.join(c for pattern in ('*.cpp','*.inc') for path in root.glob(pattern) for c in path.read_text() if ord(c)>127)
 chars=''.join(chr(i) for i in range(32,127))+''.join(sorted(set(words)-set(chr(i) for i in range(128))))
 assert len(chars)<=512
-font=ImageFont.truetype('/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc',14)
+def draw_cell(draw, origin, char, face, cell, baseline):
+    left,top,right,bottom=face.getbbox(char,anchor='ls')
+    assert right-left<=cell and bottom-top<=cell, char
+    offset_x=min(max(0,-left),cell-right)
+    offset_y=min(max(baseline,-top),cell-bottom)
+    draw.text((origin[0]+offset_x,origin[1]+offset_y),char,font=face,anchor='ls',fill=255)
+
+font=ImageFont.truetype('/usr/share/fonts/noto-cjk/NotoSansCJK-Medium.ttc',14,index=2)
 im=Image.new('L',(256,512));d=ImageDraw.Draw(im);adv=[]
 for i,c in enumerate(chars):
     x=(i%16)*16;y=(i//16)*16
-    d.text((x,y-3),c,font=font,fill=255,stroke_width=0)
+    draw_cell(d,(x,y),c,font,16,13)
     adv.append(round(font.getlength(c)))
 data=list(im.get_flattened_data());extra_height=max(0,((len(chars)-256+15)//16)*16)
 def write_bounds(out,name,image,positions,cell):
@@ -33,10 +40,10 @@ with (root/'font_data.hpp').open('w') as f:
     large=Image.new('L',(128,36+10*12));ld=ImageDraw.Draw(large)
     titlefont=ImageFont.truetype('/usr/share/fonts/noto-cjk/NotoSerifCJK-Bold.ttc',28)
     for i,c in enumerate('遗迹疾奔'):ld.text((i*32, -5),c,font=titlefont,fill=255)
-    small=ImageFont.truetype('/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc',10)
+    small=ImageFont.truetype('/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc',10,index=2)
     small_adv=[]
     for i,c in enumerate(chars[:95]):
-        ld.text((12*(i%10),36+12*(i//10)-3),c,font=small,fill=255)
+        draw_cell(ld,(12*(i%10),36+12*(i//10)),c,small,12,9)
         small_adv.append(round(small.getlength(c)))
     f.write('inline constexpr uint8_t small_advance[] = {'+','.join(map(str,small_adv))+'};\n')
     write_bounds(f,'small_bounds',large,[(i%10*12,36+i//10*12) for i in range(95)],12)
