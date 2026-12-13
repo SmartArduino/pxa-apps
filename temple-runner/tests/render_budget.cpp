@@ -34,7 +34,7 @@ int main(){
  }
  display.shape=0;
  unsigned peak_bytes=0,peak_faces=0,frames=0;
- for(auto dimensions: {std::pair{296,240},std::pair{320,240},std::pair{240,240},std::pair{240,427},std::pair{480,854},std::pair{854,480}}){
+ for(auto dimensions: {std::pair{206,206},std::pair{296,240},std::pair{320,240},std::pair{240,240},std::pair{240,427},std::pair{480,854},std::pair{854,480}}){
   scene.width=dimensions.first;scene.height=dimensions.second;
   display.width=scene.width==240?480:scene.width;display.height=scene.height==427?854:scene.height;scene.display=&display;scene.overlay=&ui;
   for(int depth=0;depth<2;depth++)for(int quality=0;quality<2;quality++)for(unsigned seed=1;seed<=4;seed++){
@@ -46,6 +46,12 @@ int main(){
    for(int frame=0;frame<45;++frame){
     scene.time=caught.elapsed+caught.death_t;ui.reset();
     pxa::game::Frame packet(target,commands.bytes());scene.render(packet,caught,save);
+    for(int index=0;index<scene.count;++index){
+     const auto& face=scene.faces[index];
+     if(face.layer!=2||face.material==Renderer::effect_material)continue;
+     const auto& coords=face.xy;
+     assert(int64_t(coords[4]-coords[0])*(coords[7]-coords[3])!=int64_t(coords[5]-coords[1])*(coords[6]-coords[2]));
+    }
     if(scene.skipped||!packet.submit()){
      fprintf(stderr,"Tackle overflow: viewport=%dx%d depth=%d quality=%d seed=%u time=%g faces=%d bytes=%zu\n",scene.width,scene.height,depth,quality,seed,caught.death_t,scene.count,packet.bytes_used());
      return 1;
@@ -63,12 +69,21 @@ int main(){
     }
     update(s,1.f/60);assert(s.mode==Mode::Running);
     if(frame%16)continue;
-    scene.time=s.elapsed;ui.reset();pxa::game::Frame packet(target,commands.bytes());scene.render(packet,s,save);
+    State snapshot=s;
+    if(seed==4&&frame&&frame%64==0){
+     snapshot.shield=11.9f;snapshot.magnet=11.8f;snapshot.rush=6;
+     snapshot.feedback=Feedback::SealSet;snapshot.feedback_t=1.88f;
+    }
+    scene.time=s.elapsed;ui.reset();pxa::game::Frame packet(target,commands.bytes());scene.render(packet,snapshot,save);
     // Before the first power-up, layer one contains only the runner mesh.
     if(frame==0){
      unsigned surfaces=0;
      for(int i=0;i<scene.count;i++){
       const auto& face=scene.faces[i];if(face.layer!=1)continue;
+      if(face.material==Renderer::stride_material){
+       assert(scene.quality&&scene.compact_view()&&scene.stride_skin==scene.runner_skin);
+       surfaces++;continue;
+      }
       assert(face.material>=40&&face.material<56);surfaces++;
       const int tile=face.material-40;
       for(int v=0;v<4;v++){
@@ -85,5 +100,5 @@ int main(){
    }
   }
  }
- printf("Render budget passed: %u sampled frames, 6 viewports, 2 qualities, depth/fallback, 4 seeds; peak %u/%zu faces, %u/49152 packet bytes\n",frames,peak_faces,std::size(scene.faces),peak_bytes);
+ printf("Render budget passed: %u sampled frames, 7 viewports, 2 qualities, depth/fallback, 4 seeds; peak %u/%zu faces, %u/49152 packet bytes\n",frames,peak_faces,std::size(scene.faces),peak_bytes);
 }

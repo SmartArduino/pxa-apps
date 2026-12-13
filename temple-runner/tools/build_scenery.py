@@ -4,7 +4,7 @@ import math
 import numpy as np
 from PIL import Image, ImageOps, ImageFilter, ImageDraw
 from pack_texture import pack, write_array
-from paving_art import paving
+from paving_art import normal_response, paving
 
 root = Path(__file__).resolve().parents[1]
 resources = root / 'resources'
@@ -27,7 +27,7 @@ def indexed(image):
     return data.astype('uint8'), np.pad(colors, (1,255-len(colors)))
 
 
-def panorama(name, theme, stone_palette):
+def panorama(name, theme):
     source = np.asarray(Image.open(resources/'sky'/f'{name}.webp').convert('RGB').resize((1024,128),resize),float)
     if theme==0:
         # Cool the upper atmosphere while keeping the sunrise and foothills warm.
@@ -39,6 +39,15 @@ def panorama(name, theme, stone_palette):
     t=t*t*(3-2*t)
     source[:,:overlap]=source[:,-overlap:]*(1-t)+source[:,:overlap]*t
     source=source[:,:-overlap]
+    bearing=np.arange(source.shape[1])*math.tau/source.shape[1]
+    depth=np.arange(source.shape[0])[:,None]
+    distant=((99,132,116),(176,110,84),(68,96,124))[theme]
+    near=((46,88,78),(111,76,61),(27,58,77))[theme]
+    for layer,tint in enumerate((distant,near)):
+        angle=bearing+.37*layer+.65*theme
+        ridge=72+17*layer+9*np.sin(angle*9)+6*np.sin(angle*19)+3*np.sin(angle*44)+1.6*np.sin(angle*95)
+        haze=np.clip((depth-ridge)*.44,0,1)*(.58+.23*layer)
+        source[:]=source*(1-haze[:,:,None])+np.array(tint)*haze[:,:,None]
     if theme==0:
         # The shrine occupies one hillside at a fixed compass bearing. Fade
         # the lateral edges in panorama space, before cutting the cube faces.
@@ -72,12 +81,18 @@ def panorama(name, theme, stone_palette):
         nxt=(side+1)%4
         data[side//2*80:side//2*80+80,side%2*128+127]=data[nxt//2*80:nxt//2*80+80,nxt%2*128]
     # The sky and the road sample different palette rows of the same atlas.
-    tiles=np.frombuffer(paving(theme,stone_palette),dtype=np.uint8).reshape(112,256)
+    tiles=paving(theme)
     combined=np.zeros((256,256),dtype=np.uint8)
     combined[:160]=data
     combined[160:224]=tiles[:64]
     combined[224:256,:128]=tiles[64:96,:128]
     combined[224:240,128:192]=tiles[96:112,:64]
+    along,across=np.mgrid[:32,:64]
+    wave=along*(math.tau/31)
+    wake=np.sin(4*wave+.12*across)+.55*np.cos(9*wave-.24*across)+.4*np.sin(15*wave+.71*across)
+    gleam=np.exp(-((across-32-9*np.cos(wave))/13)**2)*np.maximum(wake,0)**2
+    shade=np.clip(np.rint(6.6-.55*wake-1.56*gleam),0,7).astype(np.uint8)
+    combined[224:,192:]=161+16*theme+2*shade
     return combined,palette
 
 
@@ -96,9 +111,10 @@ with (root/'sky_data.hpp').open('w') as out:
     # Keep the engraving at the edge. Darken and soften the stone behind text.
     inside=plaque.crop((15,7,177,33)).filter(ImageFilter.GaussianBlur(1.6))
     plaque.paste(Image.blend(inside,Image.new('RGB',inside.size,(22,40,32)),.67),(15,7))
-    icons=Image.open(resources/'ui/controls.png').convert('RGBA')
-    for i in range(6):
-        sheet.paste(icons.crop((i*32,0,(i+1)*32,32)),(192+(i%2)*32,160+(i//2)*32))
+    icons=Image.open(resources/'ui/controls-glyphs.png').convert('RGBA').resize((96,64),resize)
+    for i in range(24):
+        x,y=(i%6)*16,(i//6)*16
+        sheet.paste(icons.crop((x,y,x+16,y+16)),(192+(i%4)*16,160+(i//4)*16))
     # The right-hand column stores the plaque on its side, above the icons.
     sheet.paste(plaque.rotate(90,expand=True).resize((40,158),resize),(192,0))
     write_texture(out,'interface_art',*indexed(sheet))
@@ -106,9 +122,8 @@ with (root/'sky_data.hpp').open('w') as out:
     mask=Image.new('L',gallery.size)
     ImageDraw.Draw(mask).ellipse((81,109,113,117),fill=118)
     gallery.paste((48,36,26),(0,0,*gallery.size),mask.filter(ImageFilter.GaussianBlur(2.8)))
-    palette_text=(root/'material_data.hpp').read_text().split('palette[256]={',1)[1].split('};',1)[0]
-    stone_palette=list(map(int,palette_text.split(',')))
+    write_array(out,'normal_gain',list(normal_response()))
     write_texture(out,'gallery',*indexed(gallery))
     for i,name in enumerate(('day','dusk','night')):
-        write_texture(out,name,*panorama(name,i,stone_palette))
+        write_texture(out,name,*panorama(name,i))
     out.write('}\n')

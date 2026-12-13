@@ -65,17 +65,19 @@ def export(output):
             evaluated.vertices.foreach_get('normal',normals)
             # Blender Z-up to the game's Y-up frame. Face winding was reversed above.
             xyz = np.rint(xyz.reshape(-1,3)[:,[0,2,1]]*POSITION_SCALE).astype(int)
-            if np.abs(xyz).max()>32767:
+            if xyz.min() < -4096 or xyz.max() > 4095:
                 raise ValueError(f'{name} exceeds fixed-point position limits')
             index = (normals.reshape(-1,3)[:,[0,2,1]]@directions.T).argmax(axis=1)
             poses.append([array(v) for v in np.column_stack((xyz,index))])
         if name in CLIPS and len(poses)-first<2:
             raise ValueError(f'{name} needs at least two samples')
         clips.append(f'inline constexpr Clip {name}={array([first,len(poses)-first])};')
-    lines=['// Generated from resources/runner/explorer.blend by tools/export_runner.py.',
+    source = Path(bpy.data.filepath).name
+    lines=[f'// Generated from resources/runner/{source} by tools/export_runner.py.',
            '#pragma once','#include <cstdint>','namespace relic::explorer {',
            'struct Face { uint16_t ids[4], uv[8]; uint8_t tile, two_sided; };',
-           'struct Point { int16_t x,y,z; uint8_t normal; };',
+           'struct [[gnu::packed]] Point { int16_t x:13,y:13,z:13; uint8_t normal; };',
+           'static_assert(sizeof(Point)==6);',
            'struct Clip { unsigned first,count; };',*clips,
            f'inline constexpr unsigned vertex_count={vertices}, units={POSITION_SCALE};',
            'inline constexpr int8_t normals[][3]={',','.join(array(row) for row in np.rint(directions*127).astype(int)),'};',

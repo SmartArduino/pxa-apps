@@ -1,13 +1,29 @@
 #!/usr/bin/env python3
 """Original indexed paving, moss, timber and carved-stone atlas with prefiltered distance levels (256x256).
-Deterministic source artwork: no imported textures or runtime dependencies.
+Generated material samples are baked into the existing texture sizes.
 """
 from pathlib import Path
 import math,random
+from PIL import Image, ImageDraw, ImageOps
+from cast_atlas import bake_cast
 from pack_texture import pack, write_array
 from sky_art import SKY_COLORS, MIST, RIVER, gradient_colors, water_colors
 root=Path(__file__).resolve().parents[1]
 if not (root/'core.hpp').exists():root=Path(__file__).resolve().parent
+
+def material_samples(path):
+ with Image.open(root/'resources'/path) as sheet:
+  w,h=sheet.width//2,sheet.height//2
+  samples=[]
+  for x,y in ((0,0),(w,0),(0,h),(w,h)):
+   patch=sheet.crop((x+3,y+3,x+w-3,y+h-3)).convert('RGB')
+   samples.append(patch.resize((64,64),Image.Resampling.LANCZOS))
+  return samples
+
+cloth,leather,basalt,jade=material_samples('brand/expedition-materials-source.png')
+masonry=dict(zip((10,4,6,11),material_samples('valley/masonry-source.png')))
+stone_relief=list(ImageOps.autocontrast(basalt.convert('L'),cutoff=2).getdata())
+jade_relief=list(ImageOps.autocontrast(jade.convert('L'),cutoff=2).getdata())
 colors=[0]*256
 ramps=[((56,72,70),(178,186,169)),((29,61,42),(124,149,77)),((55,34,25),(180,126,70)),((27,68,64),(137,175,141))]
 for tile,(low,high) in enumerate(ramps):
@@ -20,13 +36,31 @@ for offset,low,high in [(224,(94,65,27),(239,201,116)),(240,(104,85,61),(199,178
 for i, color in [*enumerate(SKY_COLORS, 2), *gradient_colors(), *water_colors()]:
  colors[i]=((color>>19)&31)<<11 | ((color>>10)&63)<<5 | ((color>>3)&31)
 colors[1]=65535;pixels=[0]*(256*256)
+
+def ramp_index(low,steps,value,stride=2):
+ return low+stride*max(0,min(steps-1,round(value*(steps-1))))
+
+def ruins_texel(tile,red,green,blue):
+ luma=.30*red+.59*green+.11*blue
+ if tile==4:return ramp_index(240,16,(luma-66)/184,1)
+ if tile==11:
+  if green>red*.53 and red>85:return ramp_index(224,16,(luma-50)/182,1)
+  return ramp_index(112,24,(luma-12)/115)
+ if tile==10 and green>blue*1.46 and green>red*.93:return ramp_index(64,24,(luma-15)/155)
+ return ramp_index(16,24,(luma-11)/179)
+
 for tile in range(12):
+ if tile in masonry:
+  for offset,color in enumerate(masonry[tile].getdata()):
+   row,column=divmod(offset,64)
+   pixels[(tile//4*64+row)*256+tile%4*64+column]=ruins_texel(tile,*color)
+  continue
  rng=random.Random(0x52454c49+tile*277)
  for y in range(64):
   for x in range(64):
    noise=rng.uniform(-1.25,1.25);edge=min(x,y,63-x,63-y);r=math.hypot(x-31.5,y-31.5);a=math.atan2(y-31.5,x-31.5)
    value=30+noise+math.sin(x*.17+y*.13)*.8;palette_tile=0;direct=None
-   if tile in (0,1,4,5,6,7):
+   if tile in (0,1,5,7):
     # Broad bevel, a thin recessed joint and quiet honed stone grain.
     if edge<1:value=7
     elif edge<3:value=39 if x+y<64 else 20
@@ -37,25 +71,14 @@ for tile in range(12):
      seam=(x+course*19)%41
      chipped=math.sin(x*.38+math.sin(y*.41))*math.cos(y*.74)
      value+=2.4*math.sin(x*.12+y*.18)+1.6*chipped
-     if tile in (0,1,4,6) and (y%22==0 or seam==0):value-=13
-     elif tile in (0,1,4,6) and (y%22==1 or seam==1):value+=5
+     if tile in (0,1) and (y%22==0 or seam==0):value-=13
+     elif tile in (0,1) and (y%22==1 or seam==1):value+=5
     if tile==1 and ((x<18 and y<15+3*math.sin(x*.4)) or (x>51 and y>50)):
      palette_tile=1;value=20+6*math.sin(x*.3)*math.cos(y*.27)+noise
-    if tile==4:
-     direct=240+max(0,min(15,round((value-5)*.36)))
-     # Sandstone chisel marks and a restrained inset diamond.
-     diamond=abs(x-31.5)*.78+abs(y-31.5)
-     if 20<diamond<22 and edge>5:direct=243
-     if (x+2*y)%29==0 and edge>8:direct=max(240,direct-1)
     if tile==5:
      value-=6
      if edge>8 and (abs(x-31.5)<1 or abs(y-31.5)<1):value-=5
      if (8<x<15 or 49<x<56) and (8<y<15 or 49<y<56):palette_tile=3;value=30+noise
-    if tile==6:
-     crack=25+.30*y+2*math.sin(y*.22)
-     if edge>3 and abs(x-crack)<.85:value=12
-     elif edge>3 and abs(x-crack)<1.7:value=39
-     if 12<y<30 and abs(x-(45-.55*y))<.7:value=17
     if tile==7:
      palette_tile=3;value=24+noise
      if 19<r<21 or 25<r<27:direct=231+round(noise)
@@ -87,23 +110,6 @@ for tile in range(12):
     palette_tile=2
     ring_y=(y+2.1*math.sin(x*.085))%16
     value=14+17*math.sin((x+.5)/64*math.pi)+3*math.sin(x*.42)+noise+4*(ring_y<3)-6*(ring_y<1.3)
-   elif tile==10:
-    palette_tile=0;value=24+4*math.sin(x*.15+y*.13)+noise
-    joint=(x+27*(y//23))%53
-    if y%23<2 or joint<2:value-=11
-    if math.sin(x*.16)+math.cos(y*.19)+math.sin((x+y)*.28)>1.7:
-     palette_tile=1;value=21+noise
-   elif tile==11:
-    # Full-length timber. Grain follows the beam and two bronze straps
-    # wrap around it. The square inset is a separate, proportioned tile.
-    palette_tile=2
-    grain=y+.9*math.sin(x*.18+y*.15)+.6*math.sin(x*.44)
-    value=24+2*math.sin(grain*.69)+2*math.sin(grain*.27)+noise*.6
-    if 31<grain<32.5:value-=5
-    edge_y=min(y,63-y)
-    if edge_y<3:value+=5
-    strap=min(abs(x-7),abs(x-56))
-    if strap<=1:direct=229 if strap else 234
    else:
     palette_tile=3;value=26+noise
     if 22<r<25 or 26<r<28:direct=231+round(2*math.cos(a+.6))
@@ -112,6 +118,9 @@ for tile in range(12):
     if 10<diamond<14:direct=237 if x+y<63 else 228
     if diamond<8:direct=188 if y>30 else 198
     if r>28:value-=6
+   if direct is None:
+    if tile in (0,1,5):value+=(stone_relief[y*64+x]-128)/12
+    if tile in (3,7):value+=(jade_relief[y*64+x]-128)/9
    value=max(0,min(47,round(value)));px=x+(tile%4)*64;py=y+(tile//4)*64
    pixels[py*256+px]=direct if direct is not None else 16+48*palette_tile+(value & ~1)
 # Box-filter in RGB space. Quantize back to colors used by the source tile,
@@ -186,7 +195,6 @@ for tile in range(4):
     avg=[sum(rgb565[c][k] for c in block)/len(block) for k in range(3)]
     prop_pixels[(64+y)*256+(128 if size==16 else 0)+tile*size+x]=min(sorted(set(block)),key=lambda c:sum((a-b)**2 for a,b in zip(rgb565[c],avg)))
 # Hanging ornaments share the unused band below the item mipmaps.
-from PIL import Image, ImageDraw
 for biome in range(3):
  ornament=Image.new('L',(32,32),0)
  brush=ImageDraw.Draw(ornament)
@@ -223,36 +231,40 @@ for name,tx,width in [('jade-seal',96,32),('hud-plaque',128,96)]:
    idx=0 if name=='jade-seal' and max(pixel)<32 else min(ink,key=lambda i:sum((v-u)**2 for v,u in zip(rgb565[i],pixel)))
    prop_pixels[(96+y)*256+tx+x]=idx
 
+def undergrowth(sheet,biome):
+ size=sheet.height
+ assert sheet.width==3*size
+ patch=sheet.crop((biome*size,0,(biome+1)*size,size))
+ card=bytearray(32*32)
+ for offset,(red,green,blue,alpha) in enumerate(patch.resize((32,32),Image.Resampling.LANCZOS).getdata()):
+  if alpha<104:continue
+  luma=.30*red+.59*green+.11*blue
+  if (biome==0 and red>green*1.15) or (biome==1 and luma>109):
+   card[offset]=ramp_index(224,16,luma/200,1)
+  elif biome==2 and green>194:
+   card[offset]=1 if red>142 else 5 if green>222 else 4
+  else:card[offset]=ramp_index(64+48*biome,24,(luma-20)/148)
+ return card
+
+understory=Image.open(root/'resources/valley/understory-source.png').convert('RGBA')
+for biome,(origin_x,origin_y) in enumerate(((192,64),(224,64),(224,96))):
+ foliage=undergrowth(understory,biome)
+ for row in range(32):
+  offset=(origin_y+row)*256+origin_x
+  prop_pixels[offset:offset+32]=foliage[row*32:row*32+32]
+
 # Reserve the first 16 texels for single-color mesh clients in the shared slot.
 # Sample each swatch independently to avoid filtering across garment boundaries.
-actor_colors=[0x315f78,0xd6a57d,0x686a50,0xb77e5b,0x466f85,0x6a4832,0x9c6743,0x70503b,
-              0x2b342f,0x4d3328,0xc9493b,0xe8c378,0x23465a,0x762d29,0xaf7b4c,0x915e45]
+actor_colors=[0x364967,0xd6a57d,0xa2885a,0xb77e5b,0x4d6783,0x6a4832,0x9c6743,0x795238,
+              0x2b342f,0x4d3328,0xc8a36c,0xe8c378,0x283548,0x762d29,0xaf7b4c,0x915e45]
 actor_palette=list(rgb565)
 for i,color in enumerate(actor_colors):actor_palette[208+i]=((color>>16)&255,(color>>8)&255,color&255)
-def actor_atlas(filename):
- swatches=Image.open(root/'resources/runner'/filename).convert('RGB')
- actor_pixels=bytearray(128*128)
- # Keep exposed skin on the same hue ramp after RGB565 quantization.
- skin_ramp=(209,211,223,214,213,217)
- skin_dither=((-6,2), (5,-2))
- for tile in range(16):
-  x,y=(tile%4)*96,(tile//4)*96
-  patch=swatches.crop((x,y,x+96,y+96)).resize((32,32),Image.Resampling.LANCZOS)
-  for j in range(32):
-   for i in range(32):
-    pixel=patch.getpixel((i,j))
-    skin=tile in (1,3) or (tile==15 and pixel[0]>100 and pixel[0]-pixel[2]>36)
-    indices=skin_ramp if skin else range(2,256)
-    if skin:pixel=tuple(channel+skin_dither[j%2][i%2] for channel in pixel)
-    actor_pixels[(tile//4*32+j)*128+tile%4*32+i]=min(indices,key=lambda k:sum((a-b)**2 for a,b in zip(actor_palette[k],pixel)))
- actor_pixels[:16]=bytes(range(208,224))
- return pack(actor_pixels)
+
 with p.open('a') as f:
  f.write('namespace relic::materials {\n')
  write_array(f,'props',pack(prop_pixels))
  # Square title art for direct-render menus. The lower quarter holds the
  # transparent wordmark so it keeps its proportions at every screen size.
- from PIL import ImageOps
  scene=ImageOps.fit(Image.open(root/'resources/brand/title-background-source.png').convert('RGB'),(192,192))
  logo=Image.open(root/'resources/ui/title-logo.png').convert('RGBA')
  logo=logo.crop(logo.getchannel('A').getbbox())
@@ -267,8 +279,7 @@ with p.open('a') as f:
   elif indexed[i] not in ink:indexed[i]=16
  write_array(f,'sanctum',pack(indexed))
  f.write('inline constexpr uint32_t actor_colors[16]={'+','.join(map(hex,actor_colors))+'};\n')
- for name in ('scout','ranger','diver'):
-  write_array(f,'actor_'+name,actor_atlas(name+'-atlas.png'))
+ bake_cast(f,actor_palette,leather)
  f.write('}\n')
 print(p)
 
@@ -285,7 +296,7 @@ for xoff,name in ((0,'palm'),(64,'crown')):
   for x in range(64):
    r,g,b,a=crown.getpixel((x,y))
    if a<102:continue
-   light=max(0,min(23,round((.30*r+.59*g+.11*b-16)/8.0)))
+   light=max(0,min(23,round((.30*r+.59*g+.11*b-16)/7.4+3.1-5.2*y/95)))
    index=64+2*light
    if r>g*1.16 and r>b*1.4:index=112+2*light
    tile.putpixel((x,y),index)
@@ -298,16 +309,18 @@ for y in range(64):
   fold=y+2.7*math.sin(x*.09)+1.8*math.sin(.15*x+.04*y)
   seam=fold%15.4
   fissure=(x+.15*y+2.2*math.sin(y*.10))%26.7
-  shade=22+4.2*math.sin(fold*.21)+grain
+  detail=(stone_relief[y*64+x]-128)/16
+  shade=22+4.2*math.sin(fold*.21)+grain+detail
   if seam<1.3:shade-=9
   elif seam<2.8:shade+=5
   if fissure<1 and seam>7:shade-=6
   color=16+2*max(1,min(22,round(shade/2)))
   moss=math.sin(.11*x+.085*y)+math.cos(.145*y-.07*x)
-  if y<4+2.6*moss:color=82+2*round(2*moss)
+  tendril=math.sin(x*.48+.7*math.sin(y*.32))
+  if y<5+2.6*moss+14*max(tendril,0)**9+grain:color=82+2*round(2*moss+grain+.48*detail)
   trees.putpixel((128+x,y),color)
-  top=80+2*round(2.2*moss+grain)
-  if moss < -.78:top=26+2*round(2.4*grain+2*moss)
+  top=80+2*round(2.2*moss+grain+.52*detail)
+  if moss+.12*detail < -.78:top=34+2*round(1.4*grain+2*moss+.54*detail)
   trees.putpixel((192+x,y),top)
 # Small distant wayside props share the unused strip below the rock textures.
 for prop in range(4):

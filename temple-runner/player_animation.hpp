@@ -5,6 +5,11 @@
 #include <iterator>
 
 namespace relic::animation {
+inline constexpr float cadence[]={1.f,.94f,1.09f};
+inline constexpr float stride_focal=158.f,stride_top=2.f;
+inline float stride_phase(const State& state,unsigned skin){
+ return (state.elapsed*7.2f+state.distance*.42f)/(2*motion::pi)*cadence[skin];
+}
 struct Sample {
  const explorer::Point *first,*second;
  float fraction;
@@ -33,12 +38,10 @@ inline Playback playback(const State& s,float time,unsigned runner=0){
   return {pose,pose,pose,pose};
  }
  const bool idle=s.mode==Mode::Title||s.mode==Mode::Help;
- const float phase=(s.elapsed*7.2f+s.distance*.42f)/(2*motion::pi);
  constexpr explorer::Clip runs[]={explorer::Run,explorer::RangerRun,explorer::DiverRun};
- constexpr float cadence[]={1.f,.94f,1.09f};
  static_assert(std::size(runs)==runner_count && std::size(cadence)==runner_count);
  runner=runner<runner_count?runner:0;
- auto base=idle?sample(explorer::Idle,time/motion::pi,true):sample(runs[runner],phase*cadence[runner],true);
+ auto base=idle?sample(explorer::Idle,time/motion::pi,true):sample(runs[runner],stride_phase(s,runner),true);
  Playback p{base,base,base,base};
  float steer=std::clamp((s.lane*1.65f-s.lane_x)*.4f+s.turn_lean,-1.f,1.f);
  p.yaw=s.road_yaw+steer*.23f;

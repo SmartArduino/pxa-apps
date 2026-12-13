@@ -2,8 +2,8 @@
   "assets": [
     {
       "kind": "image",
-      "source": "resources/ui/title-logo.png",
-      "path": "assets/ui/title-logo.pxr",
+      "source": "resources/ui/hud-hd.png",
+      "path": "assets/ui/hud-hd.pxr",
       "encoding": "bgra8888"
     },
     {
@@ -23,6 +23,60 @@
       "source": "resources/ui/title-background.png",
       "path": "assets/ui/title-background.pxr",
       "encoding": "rgb565"
+    },
+    {
+      "kind": "image",
+      "source": "resources/ui/title-square.png",
+      "path": "assets/ui/title-square.pxr",
+      "encoding": "rgb565"
+    },
+    {
+      "kind": "image",
+      "source": "resources/ui/title-landscape.png",
+      "path": "assets/ui/title-landscape.pxr",
+      "encoding": "rgb565"
+    },
+    {
+      "kind": "image",
+      "source": "resources/ui/title-landscape-medium.png",
+      "path": "assets/ui/title-landscape-medium.pxr",
+      "encoding": "rgb565"
+    },
+    {
+      "kind": "image",
+      "source": "resources/ui/title-landscape-large.png",
+      "path": "assets/ui/title-landscape-large.pxr",
+      "encoding": "rgb565"
+    },
+    {
+      "kind": "image",
+      "source": "resources/ui/title-background-medium.png",
+      "path": "assets/ui/title-background-medium.pxr",
+      "encoding": "rgb565"
+    },
+    {
+      "kind": "image",
+      "source": "resources/ui/title-background-large.png",
+      "path": "assets/ui/title-background-large.pxr",
+      "encoding": "rgb565"
+    },
+    {
+      "kind": "image",
+      "source": "resources/ui/action-0.png",
+      "path": "assets/ui/action-0.pxr",
+      "encoding": "bgra8888"
+    },
+    {
+      "kind": "image",
+      "source": "resources/ui/action-1.png",
+      "path": "assets/ui/action-1.pxr",
+      "encoding": "bgra8888"
+    },
+    {
+      "kind": "image",
+      "source": "resources/ui/action-2.png",
+      "path": "assets/ui/action-2.pxr",
+      "encoding": "bgra8888"
     },
     {
       "kind": "image",
@@ -146,8 +200,14 @@
     },
     {
       "kind": "image",
-      "source": "resources/ui/controls.png",
+      "source": "resources/ui/controls-glyphs.png",
       "path": "assets/ui/controls.pxr",
+      "encoding": "bgra8888"
+    },
+    {
+      "kind": "image",
+      "source": "resources/ui/hud-type.png",
+      "path": "assets/ui/hud-type.pxr",
       "encoding": "bgra8888"
     },
     {

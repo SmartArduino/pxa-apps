@@ -9,4 +9,4 @@ set_source_files_properties(renderer.cpp PROPERTIES COMPILE_OPTIONS "-O3;-fbuilt
 set_source_files_properties(core.cpp PROPERTIES COMPILE_OPTIONS "-Os;-fbuiltin;-fno-math-errno")
 target_compile_options(pxa_guest_cpp PRIVATE -Oz)
 target_link_libraries(pxa_main PRIVATE c-printscan-no-floating-point)
-target_link_options(pxa_main PRIVATE -Wl,-z,stack-size=65536)
+target_link_options(pxa_main PRIVATE -Wl,-z,stack-size=65536 -Wl,--no-merge-data-segments)

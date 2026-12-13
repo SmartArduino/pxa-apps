@@ -2,14 +2,130 @@
 // Compare actual public SDK draw packets with/without conservative object
 // rejection. Any visible prop incorrectly culled changes the encoded image.
 #include "../renderer.hpp"
+#include <pxa/game_upload.hpp>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
 namespace pxa {
+static bool limit_art=false;
+static unsigned palette_limit=128;
+static unsigned prop_limit=32768;
 Result<void> Transport::close(uint64_t) noexcept{return {};}
-Result<uint32_t> Transport::io(uint64_t,uint32_t,std::span<std::byte>b)noexcept{return uint32_t(b.size());}
+Result<uint32_t> Transport::io(uint64_t,uint32_t command,std::span<std::byte> bytes)noexcept{
+ if(command==0x100&&bytes.size()>palette_limit*512+game::Upload::header_bytes&&bytes[8]==std::byte{3})
+  return std::unexpected(Error::resource_limit);
+ if(command==0x100&&bytes[8]==std::byte{2}&&bytes[9]==std::byte{4}){
+  for(unsigned index=0;index<16;++index)assert(bytes[game::Upload::header_bytes+index]==std::byte(208+index));
+ }
+ if(limit_art&&command==0x100&&bytes[8]==std::byte{2}){
+  const unsigned slot=std::to_integer<unsigned>(bytes[9]);
+  if(prop_limit<32768&&(slot==9||slot==10||slot==15||(slot==8&&bytes.size()>prop_limit+game::Upload::header_bytes)))
+   return std::unexpected(Error::resource_limit);
+  if((slot>=5&&slot<=7&&bytes.size()>32768+game::Upload::header_bytes)||slot==17)
+   return std::unexpected(Error::resource_limit);
+ }
+ return uint32_t(bytes.size());
+}
 }
 using namespace relic;
+static void check_baked_scene(pxa::game::Renderer& target){
+ Renderer scene;pxa::game::DrawBuffer<49152> buffer;Save save;
+ scene.width=scene.height=206;scene.quality=1;scene.direct_hud=true;
+ assert(scene.upload(target)&&scene.effects_loaded&&scene.cast_palette);
+ State state;start(state,42);state.distance=52;state.elapsed=6;state.count=0;
+ auto render=[&]{
+  pxa::game::Frame packet(target,buffer.bytes());scene.render(packet,state,save);
+  assert(!scene.skipped&&packet.submit());
+  for(int index=0;index<scene.count;++index){
+   const auto& face=scene.faces[index];
+   if(face.material<40)continue;
+   auto valid=[&](unsigned level){return scene.cast_palette?level>=Renderer::cast_start&&level<Renderer::cast_start+Renderer::cast_rows:level<8;};
+   assert(valid(face.light));
+   if(face.material!=Renderer::stride_material)for(auto shade:face.shades)assert(valid(shade));
+  }
+ };
+ auto count=[&](int material,int effect=-1){
+  return std::count_if(scene.faces,scene.faces+scene.count,[&](const Face& face){
+   return face.material==material&&(effect<0||face.palette==effect);
+  });
+ };
+ for(unsigned skin=0;skin<runner_count;++skin){
+  assert(scene.set_runner_skin(target,skin)&&scene.stride_skin==skin);
+  for(bool depth:{false,true}){
+   scene.depth=depth;render();assert(count(Renderer::stride_material)==1);
+   assert(count(Renderer::effect_material,int(Renderer::Effect::Shadow))==1);
+   state.jump_t=.44f;state.jump=1.6f;render();assert(!count(Renderer::stride_material));
+   state.jump_t=state.jump=0;
+  }
+ }
+ state.shield=2;state.count=1;state.objects[0]={52,2,Kind::Gap,false};render();
+ assert(!count(Renderer::effect_material,int(Renderer::Effect::Shadow)));
+ assert(count(Renderer::effect_material,int(Renderer::Effect::Shell))==1);
+ state.shield=0;state.count=0;scene.quality=0;render();
+ assert(!count(Renderer::effect_material,int(Renderer::Effect::Shell))&&!count(Renderer::stride_material));
+ pxa::limit_art=true;scene.quality=1;assert(scene.upload(target));
+ assert(scene.stride_skin==runner_count);render();assert(!count(Renderer::stride_material));
+ for(unsigned budget:{8192u,0u}){
+  pxa::prop_limit=budget;
+  assert(scene.upload(target)&&!scene.hud_skin_loaded&&!scene.rich_art);
+  assert(!scene.tree_textures&&!scene.effects_loaded);
+  assert(scene.prop_textures==bool(budget)&&scene.half_props==bool(budget));
+  for(bool depth:{false,true}){
+   scene.depth=depth;
+   pxa::game::Frame packet(target,buffer.bytes());scene.render(packet,state,save);
+   assert(packet.submit());
+   bool used_props=false;
+   for(size_t offset=32;offset<packet.bytes_used();){
+    const auto* record=buffer.bytes().data()+offset;
+    const auto size=pxa::wire::get16(record+2);
+    assert(size>=8&&offset+size<=packet.bytes_used());
+    if(record[0]==std::byte{3}&&record[4]==std::byte{8}){
+     used_props=true;
+     for(int corner=0;corner<4;++corner){
+      assert(pxa::wire::get16(record+12+corner*12)<128*16);
+      assert(pxa::wire::get16(record+14+corner*12)<64*16);
+     }
+    }
+    offset+=size;
+   }
+   assert(used_props==bool(budget));
+  }
+ }
+ pxa::prop_limit=32768;
+ scene.upload_details(target);
+ assert(scene.tree_textures&&scene.effects_loaded&&scene.prop_textures&&!scene.half_props);
+ scene.width=512;scene.height=300;scene.quality=0;assert(scene.upload(target));
+ pxa::limit_art=false;
+ for(int theme=0;theme<3;++theme){
+  state.distance=52+400*theme;state.next_turn=state.distance+120;render();
+  assert(scene.paving_loaded[theme]&&scene.half_scenery[theme]);
+  assert(count(34+theme)>0);
+  bool gradient=false;
+  for(int index=0;index<scene.count;++index){
+   const auto& face=scene.faces[index];if(face.material<24||face.material>=30)continue;
+   for(auto coord:face.uv)assert(coord>=0&&coord<=127*16);
+   const int bank=80+12*((face.material-24)/2);
+   for(auto shade:face.shades){
+    assert(shade>=bank&&shade<bank+12);
+    if(shade!=face.shades[0])gradient=true;
+   }
+  }
+  assert(gradient);
+ }
+ pxa::palette_limit=123;
+ state.hunt=Hunt::Leap;state.hunt_time=.12f;
+ assert(scene.upload(target)&&scene.scenery_palette&&!scene.cast_palette&&scene.guardian_texture&&scene.actor_textures);
+ render();
+ assert(count(56)>0);
+ pxa::palette_limit=117;
+ assert(scene.upload(target)&&scene.mist_palette&&!scene.scenery_palette&&!scene.cast_palette);
+ render();
+ pxa::palette_limit=8;
+ assert(scene.upload(target)&&!scene.mist_palette&&!scene.cast_palette);
+ render();
+ for(int theme=0;theme<3;++theme)assert(!scene.paving_loaded[theme]&&!count(24+theme*2)&&!count(25+theme*2));
+ pxa::palette_limit=128;
+}
 // Follow the same tree through the former sprite and frond-count cutoffs.
 // Vertices use 1/16-pixel units. At these distances a 2 mm advance is
 // subpixel even in the larger viewport.
@@ -41,6 +157,8 @@ int main(){
  pxa::Transport transport;pxa::game::RenderInfo info{};
  info.capabilities=0xffffffff;info.max_draw_bytes=49152;info.max_textures=48;info.max_texture_dimension=256;
  pxa::game::Renderer target_a(transport,1,info),target_b(transport,1,info);
+ pxa::game::Renderer probe(transport,2,info);
+ check_baked_scene(probe);
  pxa::game::DrawBuffer<49152> a,b;Renderer reference,culled;
  assert(reference.upload(target_a)&&culled.upload(target_b));reference.object_culling=false;
  pxa::ui::CanvasCommands<4000> ui_a,ui_b;pxa::ui::DisplayMetrics display;Save save;
@@ -58,10 +176,14 @@ int main(){
    if(sample%4==3){s.next_turn=s.distance+9;s.queued_turn=s.turn_direction=sample&4?-1:1;s.turn_lean=s.turn_direction*.12f;s.road_yaw=s.turn_direction*.7f;}
    s.count=4;s.objects[0]={s.distance+4,-1,Kind::Rock,false};s.objects[1]={s.distance+20,2,Kind::Root,false};s.objects[2]={s.distance+37,2,Kind::Gate,false};s.objects[3]={s.distance+55,2,Kind::Gap,false};
    if(sample==0){s.count=0;s.elapsed=.5f;}
+   if(sample%5==3){s.objects[0].kind=Kind::Shield;s.objects[1].kind=Kind::Magnet;}
    reference.quality=culled.quality=quality;reference.depth=culled.depth=depth;reference.time=culled.time=s.elapsed;
    ui_a.reset();ui_b.reset();pxa::game::Frame fa(target_a,a.bytes()),fb(target_b,b.bytes());
    reference.render(fa,s,save);culled.render(fb,s,save);assert(fa.submit()&&fb.submit());
    if(fa.bytes_used()!=fb.bytes_used()||std::memcmp(a.bytes().data(),b.bytes().data(),fa.bytes_used())){
+    for(size_t byte=0;byte<std::min(fa.bytes_used(),fb.bytes_used());++byte)if(a.bytes()[byte]!=b.bytes()[byte]){
+     fprintf(stderr,"First differing byte %zu: %u vs %u\n",byte,unsigned(a.bytes()[byte]),unsigned(b.bytes()[byte]));break;
+    }
     fprintf(stderr,"Visibility mismatch: %dx%d depth=%d quality=%d distance=%.2f sizes=%u/%u faces=%d/%d rejected=%u\n",size.first,size.second,depth,quality,s.distance,unsigned(fa.bytes_used()),unsigned(fb.bytes_used()),reference.count,culled.count,culled.culled_objects);return 1;
    }
    assert(!reference.skipped&&!culled.skipped);rejected+=culled.culled_objects;samples++;
@@ -146,6 +268,25 @@ int main(){
    assert(std::any_of(culled.faces,culled.faces+culled.count,same));
   }
   assert(before==after&&before>10);
+ }
+ // The repeating portal lands at 359 m, one metre before the second
+ // junction. The inside pillar would be in a lane of the outgoing arm.
+ reference.width=480;reference.height=854;reference.quality=0;reference.depth=true;
+ auto draws_portal=[&](const State& s){
+  ui_a.reset();pxa::game::Frame packet(target_a,a.bytes());
+  reference.render(packet,s,save);assert(packet.submit());
+  const int center=reference.width*8;
+  return std::any_of(reference.faces,reference.faces+reference.count,[&](const Face& f){
+   // Only the portal's high jade keystone spans the middle of the viewport.
+   return f.layer==0&&f.material==7&&f.xy[0]<center&&f.xy[2]>center&&f.xy[5]<reference.height*6;
+  });
+ };
+ for(int direction:{-1,1}){
+  State s;start(s,42);s.distance=346;s.elapsed=40;s.turn_direction=direction;
+  s.next_turn=380;assert(draws_portal(s));
+  s.next_turn=360;assert(!draws_portal(s));
+  s.distance=361;s.next_turn=540;s.previous_turn=direction;s.road_yaw=-direction*motion::pi*.5f;
+  assert(!draws_portal(s));
  }
  check_tree_approach(reference);
  assert(rejected>0);printf("Visibility passed: %u identical draw packets; %u whole props rejected before mesh construction; tree approach continuous\n",samples,rejected);

@@ -7,6 +7,13 @@ namespace relic::track {
 inline constexpr float edges[]={-2.9f,-1.82f,-.54f,.64f,1.79f,2.9f};
 inline constexpr float near_lip[]={.30f,1.21f,.24f,1.57f,.59f,1.33f};
 inline constexpr float far_lip[]={1.47f,.31f,1.08f,.29f,1.72f,.54f};
+inline constexpr float junction_half_width=2.9f;
+// Each arm crosses the other's full deck width at the junction. Include
+// the prop's front/back extent when reserving that space.
+inline bool clear_of_junction(float at,float begin,float end,float half_depth){
+ const float clearance=junction_half_width+half_depth;
+ return at-begin>=clearance&&end-at>=clearance;
+}
 inline float gap_joint(float distance){
  return paving_origin+(std::floor((distance-paving_origin)/paving_length)+.5f)*paving_length;
 }
