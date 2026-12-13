@@ -13,6 +13,7 @@
 #endif
 #include <pxa/game_upload.hpp>
 #include <pxa/canvas_geometry.hpp>
+#include <pxa/ui_geometry.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -175,7 +176,7 @@ bool Renderer::set_runner_skin(pxa::game::Renderer& target,unsigned id){
   skin_resident[id]=true;
  }
 #ifndef RELIC_BAKE_STRIDE
- if(compact_view()&&id!=stride_skin){
+ if(compact_view()&&(!paged||run_assets)&&id!=stride_skin){
   constexpr std::span<const uint8_t> loops[]={stride::scout,stride::ranger,stride::diver};
   static_assert(std::size(loops)==runner_count);
   pxa::game::Upload upload(target,upload_buffer());
@@ -184,7 +185,35 @@ bool Renderer::set_runner_skin(pxa::game::Renderer& target,unsigned id){
 #endif
  runner_skin=id;actor_textures=true;return true;
 }
-bool Renderer::upload(pxa::game::Renderer& target){
+static void cast_colors(std::span<uint16_t> colors,int biome){
+ constexpr unsigned gains[Renderer::cast_rows][3]={{117,132,165},{163,174,200},{211,215,231},{256,256,256},{308,294,270}};
+ constexpr unsigned tint[][3]={{256,256,256},{267,261,244},{289,237,213},{210,251,289}};
+ for(unsigned row=0;row<Renderer::cast_rows;++row){
+  auto gain=[&](unsigned channel){return (gains[row][channel]*tint[biome+1][channel]+128)>>8;};
+  const unsigned red=gain(0),green=gain(1),blue=gain(2);
+  for(unsigned index=0;index<256;++index){
+   const unsigned color=materials::cast_colors[index];
+   auto channel=[&](unsigned shift,unsigned mask,unsigned scale){return std::min(mask,(((color>>shift)&mask)*scale+128)>>8);};
+   colors[row*256+index]=uint16_t(channel(11,31,red)<<11|channel(5,63,green)<<5|channel(0,31,blue));
+  }
+ }
+}
+pxa::Result<bool> Renderer::sync_lighting(pxa::game::Renderer& target,const State& state){
+ const int next=state.mode==Mode::Running||state.mode==Mode::Paused||state.mode==Mode::Dead?biome_at(state.distance):-1;
+ if(!cast_palette||next==requested_theme||!target.supports(pxa::game::RenderCapability::region_upload))return false;
+ requested_theme=next;
+ if(next==cast_theme)return false;
+ auto colors=std::span{staging}.subspan(pxa::game::Upload::header_bytes/2,cast_rows*256);
+ cast_colors(colors,next);
+ pxa::game::Upload upload(target,upload_buffer());
+ auto result=upload.update_palette(cast_start,colors);
+ if(!result)return std::unexpected(result.error());
+ cast_theme=next;
+ return true;
+}
+bool Renderer::upload(pxa::game::Renderer& target,bool page_assets){
+ paged=page_assets&&compact_view();run_assets=!paged;
+ cast_theme=requested_theme=-1;
  auto scratch=upload_buffer();
  constexpr unsigned levels=deck_start+3*deck_rows+1;
  constexpr unsigned art_rows=6;
@@ -226,12 +255,7 @@ bool Renderer::upload(pxa::game::Renderer& target){
  textures=target.supports(pxa::game::RenderCapability::painter_polygon)&&target.supports(pxa::game::RenderCapability::textured_quad);
  const uint16_t* palettes[]={scenery::interface_art_palette,scenery::day_palette,scenery::dusk_palette,scenery::night_palette,scenery::gallery_palette,hud_skin::palette};
  for(unsigned i=0;i<art_rows;++i)std::copy_n(palettes[i],256,colors.begin()+(levels+i)*256);
- constexpr unsigned gains[cast_rows][3]={{117,132,165},{163,174,200},{211,215,231},{256,256,256},{308,294,270}};
- for(unsigned row=0;row<cast_rows;++row)for(unsigned index=0;index<256;++index){
-  const unsigned color=materials::cast_colors[index];
-  auto channel=[&](unsigned shift,unsigned mask,unsigned gain){return std::min(mask,(((color>>shift)&mask)*gain+128)>>8);};
-  colors[(cast_start+row)*256+index]=uint16_t(channel(11,31,gains[row][0])<<11|channel(5,63,gains[row][1])<<5|channel(0,31,gains[row][2]));
- }
+ cast_colors(colors.subspan(cast_start*256),-1);
  cast_palette=bool(u.palette(colors,cast_start+cast_rows));
  scenery_palette=cast_palette||bool(u.palette(colors.first(cast_start*256),cast_start));
  mist_palette=scenery_palette||bool(u.palette(colors.first(levels*256),levels));
@@ -245,12 +269,7 @@ bool Renderer::upload(pxa::game::Renderer& target){
  guardian_texture=hud_skin_loaded=hud_icons_loaded=rich_art=sanctum_loaded=gallery_loaded=false;
  actor_textures=false;
  if(textures&&compact_view())set_runner_skin(target,selected);
- constexpr std::span<const uint8_t> themes[]={scenery::day,scenery::dusk,scenery::night};
- for(unsigned i=0;i<3;++i){
-  paving_loaded[i]=textures&&mist_palette&&!compact_view()&&upload_packed(u,5+i,256,256,themes[i]);
-  half_scenery[i]=textures&&mist_palette&&!paving_loaded[i]&&upload_packed(u,5+i,256,256,themes[i],nullptr,true);
-  paving_loaded[i]|=half_scenery[i];
- }
+ for(unsigned index=0;index<3;++index)paving_loaded[index]=half_scenery[index]=false;
  tree_textures=effects_loaded=false;
  prop_textures=half_props=false;
  depth=depth&&target.supports(pxa::game::RenderCapability::painter_depth)&&target.supports(pxa::game::RenderCapability::lit_palette_depth);
@@ -258,24 +277,31 @@ bool Renderer::upload(pxa::game::Renderer& target){
  if(depth&&!actor_textures&&!u.texture({4},16,1,std::as_bytes(std::span{actor_texels})))depth=false;
  return true;
 }
-void Renderer::upload_details(pxa::game::Renderer& target){
+bool Renderer::sync_page(pxa::game::Renderer& target,bool running){
+ if(!paged||!textures||running==run_assets)return false;
+ auto release=[](uint8_t slot){return pxa::game::BindingUpdate{pxa::AssetKind::texture,slot,0};};
+ if(running){
+  if((sanctum_loaded||gallery_loaded)&&target.replace_set(std::array{release(10),release(11)}))rich_art=sanctum_loaded=gallery_loaded=false;
+ }else if(target.replace_set(std::array{release(5),release(6),release(7),release(8),release(9),release(12),release(15),release(16),release(stride_slot)})){
+  prop_textures=half_props=tree_textures=effects_loaded=guardian_texture=false;stride_skin=runner_count;
+  hud_skin_loaded=hud_icons_loaded=false;
+  for(unsigned index=0;index<3;++index)paving_loaded[index]=half_scenery[index]=false;
+ }
+ run_assets=running;
+ upload_details(target);
+ return true;
+}
+void Renderer::upload_details(pxa::game::Renderer& target,bool title_fallback){
  if(!textures)return;
  pxa::game::Upload upload(target,upload_buffer());
  const unsigned selected=runner_skin;
+ if(paged){
+  for(unsigned index=0;index<runner_count;++index){
+   if(index==selected||!skin_resident[index]||skin_slots[index]==4)continue;
+   if(target.replace_set(std::array{pxa::game::BindingUpdate{pxa::AssetKind::texture,skin_slots[index],0}}))skin_resident[index]=false;
+  }
+ }
  set_runner_skin(target,selected);
- if(!guardian_texture)guardian_texture=upload_packed(upload,12,64,64,materials::eclipse,nullptr,false,cast_palette?nullptr:materials::cast_fallback);
- if(!tree_textures){
-  tree_textures=upload_packed(upload,9,256,96,materials::treetops,&effects_loaded);
-  effects_loaded=effects_loaded&&text_alpha&&target.supports(pxa::game::RenderCapability::sprite_batch);
- }
- if(!prop_textures){
-  prop_textures=upload_packed(upload,8,256,128,materials::props);
-  if(!prop_textures)prop_textures=half_props=upload_packed(upload,8,256,128,materials::props,nullptr,true);
- }
- if(actor_textures&&!compact_view()){
-  for(unsigned i=0;i<runner_count;++i)if(i!=selected)set_runner_skin(target,i);
-  runner_skin=selected;
- }
  auto artwork_atlas=[&](uint8_t slot,int width,int height,std::span<const uint8_t> data,float& scale){
   if(!scenery_palette)return false;
   scale=1;
@@ -283,13 +309,38 @@ void Renderer::upload_details(pxa::game::Renderer& target){
   scale=.5f;
   return upload_packed(upload,slot,width,height,data,nullptr,true);
  };
- if(!hud_skin_loaded)hud_skin_loaded=artwork_atlas(15,256,256,hud_skin::atlas,hud_skin_scale);
- if(hud_skin_loaded&&!hud_icons_loaded)hud_icons_loaded=upload_packed(upload,16,144,96,hud_skin::icons);
- if(!sanctum_loaded){
-  rich_art=artwork_atlas(10,256,256,scenery::interface_art,art_scale);
-  sanctum_loaded=rich_art||upload_packed(upload,10,192,256,materials::sanctum);
+ if(!paged||run_assets){
+  if(!hud_skin_loaded)hud_skin_loaded=artwork_atlas(15,256,256,hud_skin::atlas,hud_skin_scale);
+  if(hud_skin_loaded&&!hud_icons_loaded)hud_icons_loaded=upload_packed(upload,16,144,96,hud_skin::icons);
+  constexpr std::span<const uint8_t> themes[]={scenery::day,scenery::dusk,scenery::night};
+  for(unsigned index=0;index<3;++index){
+   if(!mist_palette||paving_loaded[index])continue;
+   paving_loaded[index]=!compact_view()&&upload_packed(upload,5+index,256,256,themes[index]);
+   half_scenery[index]=!paving_loaded[index]&&upload_packed(upload,5+index,256,256,themes[index],nullptr,true);
+   paving_loaded[index]|=half_scenery[index];
+  }
  }
- if(!gallery_loaded)gallery_loaded=artwork_atlas(11,192,160,scenery::gallery,gallery_scale);
+ if(!paged||!run_assets){
+  if(!sanctum_loaded&&(!paged||(title_fallback&&!title_background))){
+   rich_art=artwork_atlas(10,256,256,scenery::interface_art,art_scale);
+   sanctum_loaded=rich_art||upload_packed(upload,10,192,256,materials::sanctum);
+  }
+  if(!gallery_loaded)gallery_loaded=artwork_atlas(11,192,160,scenery::gallery,gallery_scale);
+  if(paged)return;
+ }
+ if(!guardian_texture)guardian_texture=upload_packed(upload,12,64,64,materials::eclipse,nullptr,false,cast_palette?nullptr:materials::cast_fallback);
+ if(!tree_textures){
+  tree_textures=upload_packed(upload,9,256,96,materials::treetops,&effects_loaded);
+  effects_loaded=effects_loaded&&text_alpha&&target.supports(pxa::game::RenderCapability::sprite_batch);
+ }
+ if(!prop_textures){
+  prop_textures=!paged&&upload_packed(upload,8,256,128,materials::props);
+  if(!prop_textures)prop_textures=half_props=upload_packed(upload,8,256,128,materials::props,nullptr,true);
+ }
+ if(actor_textures&&!compact_view()){
+  for(unsigned i=0;i<runner_count;++i)if(i!=selected)set_runner_skin(target,i);
+  runner_skin=selected;
+ }
 }
 void Renderer::artwork(pxa::game::Frame& f,uint8_t slot,UiRect b,UiRect src,bool cutout){
  const float scale=slot==15?hud_skin_scale:slot==10&&rich_art?art_scale:slot==11?gallery_scale:slot==8&&half_props?.5f:1.f;
@@ -501,8 +552,8 @@ bool Renderer::inscription(pxa::game::Frame& f,const char* value,UiRect box,floa
  for(int i=0;i<count;++i){
   const int x=int(std::lround(start+positions[i]*scale)),glyph=glyphs[i];
   if(hd)hud_image({x,y,w,h},{float(glyph%6*32),float(146+glyph/6*48),32,48});
-  else if(canvas)overlay->clip({x,y,w,h}).image({x-(glyph%columns)*w,y-(glyph/columns)*h,columns*w,rows*h},
-                                *hud_lettering,pxa::ui::ImageFit::stretch).pop_clip();
+  else if(canvas)overlay->image_region({x,y,w,h},*hud_lettering,
+   {glyph%columns*cell_width,glyph/columns*cell_height,cell_width,cell_height},pxa::ui::ImageFit::stretch);
   else sprites[i]={int16_t(x),int16_t(y),uint16_t(w),uint16_t(h),uint16_t(glyph%columns*cell_width*hud_skin_scale),
                    uint16_t(glyph/columns*cell_height*hud_skin_scale),uint16_t(cell_width*hud_skin_scale),
                    uint16_t(cell_height*hud_skin_scale)};
@@ -784,21 +835,25 @@ void Renderer::plaque(pxa::game::Frame& f,UiRect b){
   f.textured_quad({10},v,opt);
  }
 }
+void Renderer::configure_layout(){
+ if(!display||!display->width||!display->height)return;
+ const float rx=float(display->width)/width,ry=float(display->height)/height;
+ safe_x=std::max(float(display->safe.left),float(std::max(display->corners[0],display->corners[1]))*.45f)/rx;
+ safe_y=ui_hud_top(display->width,safe_x*rx,display->safe.top)/ry;
+ hud_margin=0;
+ const auto boxes=layout();
+ const auto band=pxa::ui::safe_span(*display,int(std::floor(boxes.hud_top*ry)),int(std::ceil(boxes.hud_bottom()*ry)),pxa::ui::GestureAvoidance::all);
+ if(band.width>0)hud_margin=std::max(band.x,int(display->width)-band.x-band.width)/rx;
+}
 pxa::ui::CanvasRegion Renderer::canvas_box(UiRect box)const{
  const float rx=float(display->width)/width,ry=float(display->height)/height;
  return pxa::ui::surface_to_canvas_region({int(std::lround(box.x*rx)),int(std::lround(box.y*ry)),
             int(std::lround(box.w*rx)),int(std::lround(box.h*ry))},*display);
 }
-void Renderer::hud_image(pxa::ui::CanvasRegion box,UiRect src,float visible){
+static pxa::ui::CanvasRegion source_box(UiRect src){return {int(src.x),int(src.y),int(src.w),int(src.h)};}
+void Renderer::hud_image(pxa::ui::CanvasRegion box,UiRect src){
  if(box.width<=0||box.height<=0)return;
- const float sx=box.width/src.w,sy=box.height/src.h;
- const int span=int(std::lround(box.width*std::clamp(visible,0.f,1.f)));
- if(span<=0)return;
- const auto& image=hd_hud->descriptor();
- overlay->clip({box.x,box.y,span,box.height})
-        .image({box.x-int(std::lround(src.x*sx)),box.y-int(std::lround(src.y*sy)),
-                int(std::lround(image.width*sx)),int(std::lround(image.height*sy))},
-               *hd_hud,pxa::ui::ImageFit::stretch).pop_clip();
+ overlay->image_region(box,*hd_hud,source_box(src),pxa::ui::ImageFit::stretch);
 }
 static UiRect hud_region(Renderer::HudPlate skin,bool hd){
  const auto& region=(hd?hud_skin::hd:hud_skin::compact)[int(skin)];
@@ -816,8 +871,8 @@ void Renderer::hud_plate(pxa::game::Frame& f,UiRect b,HudPlate skin){
 void Renderer::hud_meter(pxa::game::Frame& f,UiRect b,float progress){
  if(drawing_ui&&hd_running&&hd_hud){
   const auto box=canvas_box(b);
-  hud_image(box,hud_region(HudPlate::Empty,true));
-  hud_image(box,hud_region(HudPlate::Filled,true),progress);
+  if(box.width>0&&box.height>0)overlay->meter(box,*hd_hud,source_box(hud_region(HudPlate::Empty,true)),
+    source_box(hud_region(HudPlate::Filled,true)),uint32_t(std::lround(std::clamp(progress,0.f,1.f)*65536)));
   return;
  }
  if(drawing_ui||!hud_skin_loaded)return;
@@ -847,7 +902,8 @@ void Renderer::icon(pxa::game::Frame& f,UiIcon value,UiRect b){
  if(drawing_ui&&controls&&overlay&&display){
   const float rx=float(display->width)/width,ry=float(display->height)/height;
   auto dest=pxa::ui::surface_to_canvas_region({int(std::lround(b.x*rx)),int(std::lround(b.y*ry)),std::max(1,int(std::lround(b.w*rx))),std::max(1,int(std::lround(b.h*ry)))},*display);
-  overlay->clip(dest).image({dest.x-(i%6)*dest.width,dest.y-(i/6)*dest.height,6*dest.width,4*dest.height},*controls,pxa::ui::ImageFit::stretch).pop_clip();
+  const int cell_w=controls->descriptor().width/6,cell_h=controls->descriptor().height/4;
+  if(dest.width>0&&dest.height>0)overlay->image_region(dest,*controls,{i%6*cell_w,i/6*cell_h,cell_w,cell_h});
  }else if(drawing_ui&&overlay&&display&&(value==UiIcon::Left||value==UiIcon::Right||value==UiIcon::Back)){
   const float rx=float(display->width)/width,ry=float(display->height)/height;
   auto box=pxa::ui::surface_to_canvas_region({int(b.x*rx),int(b.y*ry),int(b.w*rx),int(b.h*ry)},*display);
@@ -1573,7 +1629,7 @@ void Renderer::runner_effects(const State& state){
 }
 
 void Renderer::render(pxa::game::Frame& f,const State& s,const Save& save){
- hud_label_index=0;drawing_ui=false;count=0;mesh_layer=0;theme=int(s.distance/400)%3;roll=s.turn_lean*.038f;
+ hud_label_index=0;drawing_ui=false;count=0;mesh_layer=0;theme=biome_at(s.distance);roll=s.turn_lean*.038f;
  const bool captured=s.mode==Mode::Dead&&s.failure==Failure::Caught;
  const float orbit=captured?.84f*motion::smooth(0,.65f,s.death_t):0;
  view_cos=cosf(s.road_yaw+orbit);view_sin=sinf(s.road_yaw+orbit);
@@ -1613,7 +1669,7 @@ void Renderer::render(pxa::game::Frame& f,const State& s,const Save& save){
   const float scale=192.f/std::max(width,height),sw=width*scale,sh=height*scale;
   artwork(f,10,{0,0,float(width),float(height)},{(192-sw)/2,(192-sh)/2,sw,sh});
   if(!title_logo){
-   UiLayout layout(width,height,ui_scale(),safe_x,safe_y,display&&display->shape==2);
+   const auto layout=this->layout();
    if(!layout.wide_title){
     const auto b=layout.title_logo;
     const float h=std::min(b.h,63*layout.u),w=3*h;
@@ -1625,6 +1681,20 @@ void Renderer::render(pxa::game::Frame& f,const State& s,const Save& save){
   if(gallery_loaded){
    // Keep the dais centered under the model in both portrait and landscape.
    artwork(f,11,{0,0,float(width),float(height)},gallery_crop(width,height));
+  }else{
+   const float stage=std::min(float(width),1.35f*height);
+   auto disc=[&](float level,float radius,uint32_t color){
+    for(unsigned band=0;band<4;++band){
+     const auto point=[&](unsigned vertex,unsigned axis){
+      const float center=axis?height*level:width*.5f;
+      return int16_t(16*(center+stage*radius*ring[8][vertex%8][axis]*(axis?.115f:1.f)));
+     };
+     const unsigned start=band*2;
+     f.quad({int16_t(width*8),int16_t(height*level*16),point(start,0),point(start,1),point(start+1,0),point(start+1,1),point(start+2,0),point(start+2,1)},{rgb(color)});
+    }
+   };
+   rect(f,0,height*.68f,width,height*.32f,0x112621);
+   disc(.744f,.41f,0x433e2a);disc(.717f,.41f,0xbd9654);disc(.717f,.38f,0x706440);disc(.705f,.17f,0x373724);
   }
   view_cos=1;view_sin=0;camera_x=0;camera_z=-2.85f;camera_height=1.48f;
   runner_x=runner_z=bob=roll=0;focal=std::min(.74f*height,1.28f*width);screen_y=height*.512f;

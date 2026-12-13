@@ -6,9 +6,31 @@
 #include <cassert>
 #include <cstdio>
 #include <cmath>
+namespace {
+unsigned palette_patches=0,release_sets=0;
+bool deny_patch=false,deny_release=false,deny_gallery=false;
+std::array<std::byte,2560> last_cast{},neutral_cast{};
+}
 namespace pxa {
 Result<void> Transport::close(uint64_t) noexcept {return {};}
-Result<uint32_t> Transport::io(uint64_t,uint32_t,std::span<std::byte> bytes) noexcept {return uint32_t(bytes.size());}
+Result<uint32_t> Transport::io(uint64_t,uint32_t operation,std::span<std::byte> bytes) noexcept {
+ if(operation==0x100&&deny_gallery&&bytes[9]==std::byte{11})return std::unexpected(Error::resource_limit);
+ if(operation==0x100&&bytes.size()==65556&&bytes[8]==std::byte{3})std::copy_n(bytes.end()-neutral_cast.size(),neutral_cast.size(),neutral_cast.begin());
+ if(operation==0x100&&bytes[8]==std::byte{5}){
+  ++palette_patches;
+  assert(bytes.size()==2580&&bytes[9]==std::byte{}&&bytes[10]==std::byte{}&&bytes[11]==std::byte{123});
+  assert(wire::get16(bytes.data()+12)==256&&wire::get16(bytes.data()+14)==5);
+  if(deny_patch)return std::unexpected(Error::resource_limit);
+  std::copy_n(bytes.begin()+20,last_cast.size(),last_cast.begin());
+ }
+ if(operation==0x103){
+  ++release_sets;
+  assert(bytes.size()==4+12u*wire::get16(bytes.data()));
+  for(size_t offset=4;offset<bytes.size();offset+=12)assert(!wire::get64(bytes.data()+offset+4));
+  if(deny_release)return std::unexpected(Error::unsupported);
+ }
+ return uint32_t(bytes.size());
+}
 }
 using namespace relic;
 int main(){
@@ -16,7 +38,57 @@ int main(){
  info.capabilities=0xffffffff;info.max_draw_bytes=49152;info.max_textures=48;info.max_texture_dimension=256;
  pxa::game::Renderer target(transport,1,info);pxa::game::DrawBuffer<49152> commands;
  Renderer scene;assert(scene.upload(target)&&scene.actor_textures);Save save;
+ State lighting;assert(!*scene.sync_lighting(target,lighting));
+ start(lighting,1);
+ auto legacy_info=info;legacy_info.capabilities&=~pxa::game::capability_bit(pxa::game::RenderCapability::region_upload);
+ pxa::game::Renderer legacy(transport,2,legacy_info);
+ assert(!*scene.sync_lighting(legacy,lighting)&&!palette_patches);
+ assert(*scene.sync_lighting(target,lighting)&&last_cast!=neutral_cast);
+ const auto daylight=last_cast;
+ lighting.distance=399.99f;assert(!*scene.sync_lighting(target,lighting)&&palette_patches==1);
+ lighting.distance=400;assert(*scene.sync_lighting(target,lighting)&&daylight!=last_cast);
+ const auto dusk=last_cast;
+ lighting.distance=800;assert(*scene.sync_lighting(target,lighting)&&dusk!=last_cast&&daylight!=last_cast);
+ lighting.mode=Mode::Paused;assert(!*scene.sync_lighting(target,lighting)&&palette_patches==3);
+ lighting.mode=Mode::Title;assert(*scene.sync_lighting(target,lighting)&&last_cast==neutral_cast);
+ lighting.mode=Mode::Running;deny_patch=true;
+ assert(!scene.sync_lighting(target,lighting)&&scene.cast_theme==-1);
+ assert(!*scene.sync_lighting(target,lighting)&&palette_patches==5);
+ deny_patch=false;
+ deny_gallery=true;
+ assert(scene.upload(target,true)&&!scene.gallery_loaded);
+ {
+  State roster;roster.mode=Mode::Roster;
+  pxa::game::Frame packet(target,commands.bytes());scene.render(packet,roster,save);
+  assert(packet.submit());
+  unsigned flats=0;
+  for(size_t offset=32;offset<packet.bytes_used();){
+   const auto* record=commands.bytes().data()+offset;
+   const auto size=pxa::wire::get16(record+2);
+   assert(size>=8&&offset+size<=packet.bytes_used());
+   assert(record[0]!=std::byte{3}||record[4]!=std::byte{11});
+   if(record[0]==std::byte{2})++flats;
+   offset+=size;
+  }
+  assert(flats>=17);
+ }
+ deny_gallery=false;
+ assert(scene.upload(target,true)&&!scene.sanctum_loaded&&scene.gallery_loaded&&!scene.hud_icons_loaded&&!scene.tree_textures&&!scene.paving_loaded[0]);
+ assert(scene.set_runner_skin(target,1)&&scene.set_runner_skin(target,2));
+ assert(scene.sync_page(target,true)&&!scene.gallery_loaded&&scene.stride_skin==2&&scene.effects_loaded&&scene.prop_textures);
+ assert(scene.hud_icons_loaded&&scene.hud_skin_loaded&&scene.paving_loaded[0]&&scene.paving_loaded[1]&&scene.paving_loaded[2]);
+ assert(!scene.skin_resident[1]&&scene.skin_resident[0]&&scene.skin_resident[2]);
+ assert(!scene.sync_page(target,true)&&release_sets==2);
+ assert(scene.sync_page(target,false)&&scene.gallery_loaded&&!scene.tree_textures&&!scene.hud_skin_loaded&&!scene.hud_icons_loaded);
+ scene.upload_details(target,true);assert(scene.sanctum_loaded&&scene.gallery_loaded);
+ assert(!scene.paving_loaded[0]&&!scene.paving_loaded[1]&&!scene.paving_loaded[2]);
+ deny_release=true;assert(scene.sync_page(target,true)&&scene.gallery_loaded&&scene.effects_loaded);
+ deny_release=false;scene.runner_skin=0;assert(scene.upload(target));
  pxa::ui::CanvasCommands<4000> ui;pxa::ui::DisplayMetrics display;
+ display.width=592;display.height=480;display.system_gestures.right=90;
+ scene.display=&display;scene.configure_layout();const auto safe=scene.layout();
+ assert(safe.pause.x+safe.pause.w<=scene.width-45&&safe.target(Mode::Running,safe.pause.cx(),safe.pause.cy(),0)==UiTarget::Pause);
+ display={};scene.safe_x=scene.safe_y=scene.hud_margin=0;
  // Fit to the ink on all four edges, even after snapping small round-screen digits.
  scene.display=&display;display.shape=2;
  for(const char* text:{"4294967295","操作指南","4/55","返回主菜单"}){
