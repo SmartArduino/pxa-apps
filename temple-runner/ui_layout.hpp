@@ -69,7 +69,7 @@ struct UiLayout {
  UiRect paused,paused_heading,resume,sound,home;
  UiRect result,result_heading,score,stats,reason,achievements,rescue,retry,result_home;
  UiRect guide,guide_heading;
- UiLayout(float w,float h,float unit,float sx=0,float sy=0,bool round=false):width(w),height(h),u(unit),wide_title(ui_wide_title(w,h,round)){
+ UiLayout(float w,float h,float unit,float sx=0,float sy=0,bool round=false,float hud_margin=0):width(w),height(h),u(unit),wide_title(ui_wide_title(w,h,round)){
   const float cx=w*.5f;
   // Circular displays need the bottom row above the narrowing screen edge.
   auto inset_at=[&](float y){
@@ -79,6 +79,7 @@ struct UiLayout {
   const float lift=round?std::max(h*.06f,sy-10*u):(sx>w*.18f?sx*.55f:0);
   hud_top=round?h*.175f:8*u+sy;
   hud_left=round?inset_at(hud_top):std::max(8*u,sx);
+  hud_left=std::max(hud_left,std::min(hud_margin,(w-158*u)*.5f));
   const float bottom=round?h*.904f:h-10*u-lift;
   const float footer=round?std::min(168*u,w-2*inset_at(bottom)):std::min(210*u,w-2*std::max(10*u,sx));
   const float gap=6*u,tile_height=(round?29:27)*u;

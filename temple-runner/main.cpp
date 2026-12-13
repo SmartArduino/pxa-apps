@@ -66,6 +66,7 @@ struct TempleRunner {
  uint64_t last_us=0,perf_us=0,frame_id=0,next_present_us=0;float accumulator=0;
  bool initializing=false,loaded=false,save_pending=false,dirty=false,gesture=false,moved=false,ready=false,music_requested=false;
  unsigned detail_retry_frames=0;
+ unsigned pending_runner=runner_count,preview_retries=0;
  bool reported_submit_error=false;
  float drag_start_yaw=0;bool rotating_runner=false,roster_view_dirty=false;
  UiPress press;
@@ -85,9 +86,14 @@ struct TempleRunner {
   interface_ready=true;ui_has_previous=false;draw();
   co_return pxa::Result<void>{};
  }
- int desired_art()const{if(state.mode==Mode::Running||death_sequence(state))return -4;return (state.mode==Mode::Title||state.mode==Mode::Roster)?-2:state.mode==Mode::Journal?-1:state.mode==Mode::Paused?0:state.mode==Mode::Help?1:state.record?3:2;}
+ int desired_art()const{
+  if(state.mode==Mode::Running||death_sequence(state))return -4;
+  if(state.mode==Mode::Journal||(state.mode==Mode::Roster&&scene.paged))return -1;
+  if(state.mode==Mode::Title||state.mode==Mode::Roster)return -2;
+  return state.mode==Mode::Paused?0:state.mode==Mode::Help?1:state.record?3:2;
+ }
  bool wants_hd()const{return hd_supported&&!hd_failed&&display.shape!=2&&std::min(display.width,display.height)>=450;}
- UiLayout hd_layout()const{return {float(scene.width),float(scene.height),scene.ui_scale(),scene.safe_x,scene.safe_y};}
+ UiLayout hd_layout()const{return scene.layout();}
  bool hd_play()const{return state.mode==Mode::Running&&wants_hd()&&hd_art.has_value();}
  TitleBackdrop desired_backdrop()const{
   if(ui_wide_title(scene.width,scene.height,display.shape==2))
@@ -111,6 +117,7 @@ struct TempleRunner {
    const int lettering=requested==-2?0:requested==0?1:requested>=2?2:-1;
    const bool retire_backdrop=requested!=-2||title_backdrop!=backdrop;
    const bool retire_lettering=lettering!=action_variant;
+   if((requested==-2||requested==-1)&&ready&&target)sync_page(false);
    scene.heading_skins.fill(nullptr);heading_art.reset();
    if(retire_backdrop){
     scene.title_background=nullptr;background_art.reset();
@@ -128,6 +135,7 @@ struct TempleRunner {
     }
    }
    if(requested!=desired_art())continue;
+   if(requested==-4&&ready&&target)sync_page(true);
    if(requested==-4&&wants_hd()&&!hd_art){
     auto art=co_await ctx->assets().load(pxa::AssetKind::image,"assets/ui/hud-hd.pxr");
     if(art){
@@ -139,7 +147,7 @@ struct TempleRunner {
     hd_attempted=true;
    }
    if(requested!=desired_art())continue;
-   if(requested>=2){
+   if(requested>=2&&!scene.paged){
     if(!inscription_art){
      auto art=co_await ctx->assets().load(pxa::AssetKind::image,"assets/ui/hud-type.pxr");
      if(art){inscription_art.emplace(std::move(*art));scene.hud_lettering=&*inscription_art;}
@@ -166,7 +174,7 @@ struct TempleRunner {
      for(int tier=backdrop.tier;tier>=0&&backdrop==desired_backdrop()&&requested==desired_art();--tier){
       char path[64];snprintf(path,sizeof(path),"assets/ui/title-%s%s.pxr",name,suffixes[tier]);
       auto art=co_await ctx->assets().load(pxa::AssetKind::image,path);
-      if(!art&&tier==1&&art.error()==pxa::Error::quota_exceeded&&requested==desired_art()){
+      if(!art&&(tier==1||scene.paged)&&(art.error()==pxa::Error::quota_exceeded||art.error()==pxa::Error::resource_limit)&&requested==desired_art()){
        draw(true);
        art=co_await ctx->assets().load(pxa::AssetKind::image,path);
       }
@@ -177,14 +185,16 @@ struct TempleRunner {
       (void)ctx->log().write(pxa::LogLevel::info,message);
       break;
      }
-     if(!background_art&&backdrop==desired_backdrop()&&requested==desired_art())
+     if(!background_art&&backdrop==desired_backdrop()&&requested==desired_art()){
+      if(scene.paged&&ready&&target)scene.upload_details(*target,true);
       (void)ctx->log().write(pxa::LogLevel::warning,"RELIC title background fallback");
+     }
     }
    }else if(requested>=0){
     heading_variant=desired_heading();
     char path[64];snprintf(path,sizeof(path),"assets/ui/heading-%d-%d.pxr",heading_variant,requested);
     auto art=co_await ctx->assets().load(pxa::AssetKind::image,path);
-    if(!art&&art.error()==pxa::Error::quota_exceeded&&requested==desired_art()){
+    if(!art&&(art.error()==pxa::Error::quota_exceeded||art.error()==pxa::Error::resource_limit)&&requested==desired_art()){
      draw(true);
      art=co_await ctx->assets().load(pxa::AssetKind::image,path);
     }
@@ -236,6 +246,7 @@ struct TempleRunner {
   }
   const int max_reduction=preferred==1?2:preferred==2?1:0;
   for(int attempt=0;attempt<(tall?num_scales+2:round?3:2*(max_reduction+1));attempt++){
+   if(round&&scene.quality&&attempt==0)continue;
    // Keep explicit landscape targets at 1x, 2x or 4x the display fit.
    const int divisor=preferred<<(attempt%(max_reduction+1));
    pxa::game::RenderOptions o;
@@ -272,10 +283,11 @@ struct TempleRunner {
    scene.width=o.width?o.width:target->info().render_width;
    scene.height=o.height?o.height:target->info().render_height;
    scene.depth=o.scratch==pxa::game::Scratch::depth16;
-   if(!scene.upload(*target)||(round&&attempt==0&&(!scene.paving_loaded[0]||!scene.paving_loaded[1]||!scene.paving_loaded[2]))){target.reset();continue;}
+   scene.configure_layout();
+   if(!scene.upload(*target,round)||(round&&attempt==0&&(!scene.textures||!scene.cast_palette||!scene.actor_textures))){target.reset();continue;}
    scene.direct_hud=target->supports(pxa::game::RenderCapability::sprite_batch);
-   detail_retry_frames=round&&scene.compact_view()&&scene.textures&&
-    (scene.stride_skin!=scene.runner_skin||!scene.guardian_texture||!scene.tree_textures||!scene.prop_textures||!scene.hud_icons_loaded||!scene.sanctum_loaded||!scene.gallery_loaded)?3:0;
+   detail_retry_frames=0;
+   if(state.mode==Mode::Running||state.mode==Mode::Paused||state.mode==Mode::Dead)sync_page(true);
    ready=true;ui_has_previous=false;break;
   }
   initializing=false;
@@ -283,7 +295,7 @@ struct TempleRunner {
    (void)ctx->log().write(pxa::LogLevel::error,"RELIC cannot allocate renderer or base atlases");
    co_return std::unexpected(pxa::Error::resource_limit);
   }
-  last_us=0;draw();
+  log_resources();last_us=0;draw();
   char b[160];snprintf(b,sizeof(b),"RELIC ready display=%ux%u render=%dx%d quality=%d depth=%d art=%d gallery=%d hud=%d skies=%d%d%d fx=%d stride=%d cast=%d guardian=%d",display.width,display.height,scene.width,scene.height,scene.quality,scene.depth,scene.rich_art,scene.gallery_loaded,scene.hud_skin_loaded,scene.scenery_palette&&scene.paving_loaded[0],scene.scenery_palette&&scene.paving_loaded[1],scene.scenery_palette&&scene.paving_loaded[2],scene.effects_loaded,scene.stride_skin==scene.runner_skin,scene.cast_palette,scene.guardian_texture);(void)ctx->log().write(pxa::LogLevel::info,b);
   co_return pxa::Result<void>{};
  }
@@ -342,7 +354,28 @@ struct TempleRunner {
   return uint64_t(instant.tv_sec)*1000000+instant.tv_nsec/1000;
  }
  uint32_t timed_frames=0;uint64_t mesh_us=0,submit_us=0;
- void draw(bool release_previous=false){if(!interface_ready||!ready||initializing||!target||!ctx->foreground())return;scene.safe_x=std::max(float(display.safe.left),float(std::max(display.corners[0],display.corners[1]))*.45f)*scene.width/display.width;scene.safe_y=ui_hud_top(display.width,scene.safe_x*display.width/scene.width,display.safe.top)*scene.height/display.height;
+ void log_resources(uint64_t failed_frame=0){
+  if(!target->supports(pxa::game::RenderCapability::region_upload))return;
+  auto stats=target->diagnostics();if(!stats)return;
+  char message[192];
+  snprintf(message,sizeof(message),"RELIC gpu mask=%llx revision=%u uploaded=%llu failures=%u blocked=%u lighting=%d hud=%d icons=%d fx=%d props=%d stride=%d guardian=%d",
+   (unsigned long long)stats->resident_textures,stats->binding_revision,(unsigned long long)stats->uploaded_bytes,stats->upload_failures,stats->would_block,
+   scene.cast_theme,scene.hud_skin_loaded,scene.hud_icons_loaded,scene.effects_loaded,scene.prop_textures,scene.stride_skin==scene.runner_skin,scene.guardian_texture);
+  (void)ctx->log().write(pxa::LogLevel::info,message);
+  const auto& fault=stats->last_rejection;
+  if(failed_frame&&failed_frame==stats->last_submit_id&&failed_frame==fault.frame_id){
+   snprintf(message,sizeof(message),"RELIC rejected frame=%llu command=%u offset=%u opcode=%u slot=%u reason=%u",
+    (unsigned long long)failed_frame,fault.command_index,fault.byte_offset,unsigned(fault.opcode),unsigned(fault.slot),unsigned(fault.reason));
+   (void)ctx->log().write(pxa::LogLevel::warning,message);
+  }
+ }
+ void sync_page(bool running){
+  if(!scene.sync_page(*target,running))return;
+  const bool scenery_missing=!scene.paving_loaded[0]||!scene.paving_loaded[1]||!scene.paving_loaded[2];
+  detail_retry_frames=running&&(scenery_missing||!scene.hud_icons_loaded||!scene.guardian_texture||!scene.tree_textures||!scene.prop_textures||scene.stride_skin!=scene.runner_skin)?3:0;
+  last_us=0;ui_has_previous=false;
+ }
+ void draw(bool release_previous=false){if(!interface_ready||!ready||initializing||!target||!ctx->foreground())return;
   const bool playing=state.mode==Mode::Running||death_sequence(state);
   scene.pressed=!playing&&gesture&&!press.dragged&&press.mode==state.mode?press.button:UiTarget::None;
   scene.native_menu=base_art_ready&&!playing;
@@ -351,10 +384,14 @@ struct TempleRunner {
   const bool direct=use_hd||(scene.direct_hud&&(playing||(display.shape==2&&!scene.native_menu)));
   hud_only.set(direct);
   hud_overlay.set(use_hd);
+  if(scene.paged&&scene.textures&&playing&&!scene.run_assets)return;
   if(state.mode==Mode::Running&&wants_hd()&&(!hd_attempted||(use_hd&&!hd_ui.mounted())))return;
   auto& active_ui=use_hd?hd_ui:native_ui;
   const int menu_art=desired_art();
   if(!direct&&!playing&&(!active_ui.mounted()||(!release_previous&&menu_art!=-1&&(art_needs_sync()||art_loading))))return;
+  auto lighting=scene.sync_lighting(*target,state);
+  if(!lighting)(void)ctx->log().write(pxa::LogLevel::warning,"RELIC lighting update unavailable");
+  if(!lighting||*lighting)log_resources();
   ++frame_id;pxa::game::Frame f(*target,commands.bytes());
   const int warning=state.hunt==Hunt::Approach||state.hunt==Hunt::Leap?1:state.next_turn-state.distance<30?2+(state.queued_turn==state.turn_direction):0;
   const uint64_t ui_period=use_hd?hd_interval:125000;
@@ -366,9 +403,10 @@ struct TempleRunner {
   scene.render(f,state,progress);
   uint64_t encoded=sample?clock_us():0;
   const auto submission=f.submit();const bool submitted=bool(submission);
-  if(!submitted)++rejected;
+  if(!submitted&&submission.error()!=pxa::Error::would_block)++rejected;
   if(!submitted&&submission.error()!=pxa::Error::would_block&&!reported_submit_error){
    reported_submit_error=true;
+   log_resources(f.pending_id());
    char message[108];snprintf(message,sizeof(message),"RELIC submit error=%d bytes=%u actor=%d props=%d hud=%d",int(submission.error()),unsigned(f.bytes_used()),scene.actor_textures,scene.prop_textures,scene.hud_skin_loaded);
    (void)ctx->log().write(pxa::LogLevel::warning,message);
   }
@@ -423,15 +461,29 @@ struct TempleRunner {
  }
  void browse_runner(int dir){
   scene.confirm_unlock=false;gesture=false;
-  const unsigned id=(int(scene.runner_skin)+dir+int(runner_count))%runner_count;
-  if(target&&scene.set_runner_skin(*target,id)){sounds.request(Cue::Confirm,audio_us);ui_has_previous=false;roster_view_dirty=true;}
+  const unsigned current=pending_runner<runner_count?pending_runner:scene.runner_skin;
+  pending_runner=(int(current)+dir+int(runner_count))%runner_count;
+  preview_retries=2;
+ }
+ void preview_runner(){
+  if(pending_runner>=runner_count||!ready||!target||art_loading||!ctx->foreground())return;
+  if(scene.set_runner_skin(*target,pending_runner)){
+   sounds.request(Cue::Confirm,audio_us);ui_has_previous=false;roster_view_dirty=true;
+  }else{
+   if(preview_retries){--preview_retries;return;}
+   log_resources();
+   (void)ctx->log().write(pxa::LogLevel::warning,"RELIC preview unavailable");
+  }
+  pending_runner=runner_count;
  }
  void roster(){
   scene.confirm_unlock=false;
   scene.roster_yaw=Renderer::roster_front;state.mode=Mode::Roster;ui_has_previous=false;draw();
  }
  void close_roster(){
+  pending_runner=runner_count;
   if(scene.runner_skin!=progress.selected&&(!target||!scene.set_runner_skin(*target,progress.selected)))return;
+  if(scene.paged&&target)scene.upload_details(*target);
   home();
  }
  void collect_medals(){
@@ -450,7 +502,7 @@ struct TempleRunner {
   ui_has_previous=false;draw();
  }
  void equip_runner(){
-  if(!loaded)return;
+  if(!loaded||pending_runner<runner_count)return;
   const unsigned id=scene.runner_skin;bool purchased=!(progress.unlocked&(1u<<id));
   if(purchased&&progress.coins<runners[id].price)return;
   if(purchased&&!scene.confirm_unlock){
@@ -491,7 +543,7 @@ struct TempleRunner {
    :UiRect{0,0,float(display.width),float(display.height)};
   const int x=int((px-viewport.x)*scene.width/viewport.w),y=int((py-viewport.y)*scene.height/viewport.h);
   using P=pxa::input::PointerPhase;
-  const auto layout=[&]{return UiLayout(scene.width,scene.height,scene.ui_scale(),scene.safe_x,scene.safe_y,display.shape==2);};
+  const auto layout=[&]{return scene.layout();};
   if(p.action()==P::down){
    if(gesture)return;
    const auto ui=layout();
@@ -562,13 +614,13 @@ struct TempleRunner {
    else {music_requested=false;music_instance=0;music_retry_us=audio_us+2000000;if(playback->state==pxa::PlaybackState::error)(void)ctx->log().write(pxa::LogLevel::warning,"RELIC music playback error");}
    return true;
   }
-  if(e.is<pxa::ui::DisplayMetrics>()){if(auto m=pxa::ui::decode_display_metrics(e)){bool resize=m->width!=display.width||m->height!=display.height;display=*m;gesture=false;ui_has_previous=false;if(resize&&interface_ready&&!initializing)(void)ctx->tasks().start(initialize());else draw();}return true;}
+  if(e.is<pxa::ui::DisplayMetrics>()){if(auto m=pxa::ui::decode_display_metrics(e)){bool resize=m->width!=display.width||m->height!=display.height;display=*m;scene.configure_layout();gesture=false;ui_has_previous=false;if(resize&&interface_ready&&!initializing)(void)ctx->tasks().start(initialize());else draw();}return true;}
   return false;
  }
  void on_frame(pxa::Context&,const pxa::game::FrameTick& tick){
   if(!interface_ready)return;
   if(detail_retry_frames&&ready&&target&&ctx->foreground()&&!--detail_retry_frames){
-   scene.upload_details(*target);ui_has_previous=false;
+   scene.upload_details(*target);ui_has_previous=false;log_resources();
    char message[96];snprintf(message,sizeof(message),"RELIC warm art=%d hud=%d guardian=%d stride=%d trees=%d fx=%d props=%d",scene.rich_art,scene.hud_skin_loaded,scene.guardian_texture,scene.stride_skin==scene.runner_skin,scene.tree_textures,scene.effects_loaded,scene.prop_textures);
    (void)ctx->log().write(pxa::LogLevel::info,message);
   }
@@ -578,7 +630,8 @@ struct TempleRunner {
    if(base_art_ready&&!art_loading&&art_needs_sync())(void)ctx->tasks().start(sync_art());
    draw();return;
   }
-  if(audio.session&&progress.sound&&state.mode==Mode::Running&&!music_requested&&now>=music_retry_us){
+  const bool music_ready=!scene.paged||((scene.run_assets||!scene.textures)&&!detail_retry_frames&&state.elapsed>=.45f);
+  if(audio.session&&progress.sound&&state.mode==Mode::Running&&music_ready&&!music_requested&&now>=music_retry_us){
    auto music=audio.session->music("assets/temple.ogg",true,-9*256);
    if(music){music_instance=*music;music_requested=true;}else music_retry_us=now+2000000;
   }
@@ -606,6 +659,7 @@ struct TempleRunner {
     draw();
    }
   }else if(state.mode==Mode::Roster){
+   preview_runner();
    // A busy display may reject a borrowed frame. Keep the latest angle and
    // give touch events time to arrive before projecting the model again.
    if(!ui_has_previous||state.mode!=ui_mode||(roster_view_dirty&&now>=next_present_us)){
@@ -615,7 +669,7 @@ struct TempleRunner {
    next_present_us=0;
    if((state.mode==Mode::Dead&&state.death_t<1.4f)||!ui_has_previous||state.mode!=ui_mode)draw();
   }
-  if(now-perf_us>=5000000&&target){perf_us=now;if(timed_frames){
+  if(now-perf_us>=5000000&&target){perf_us=now;log_resources();if(timed_frames){
    char timing[120];snprintf(timing,sizeof(timing),"RELIC frame samples=%u build_us=%llu submit_us=%llu",timed_frames,(unsigned long long)(mesh_us/timed_frames),(unsigned long long)(submit_us/timed_frames));
    (void)ctx->log().write(pxa::LogLevel::info,timing);timed_frames=0;mesh_us=submit_us=0;
   }if(dirty&&loaded&&!save_pending)(void)ctx->tasks().start(save());if(auto t=target->telemetry()){char b[300];snprintf(b,sizeof(b),"RELIC perf submitted=%llu rendered=%llu visible=%llu raster_us=%llu queue_us=%llu present_us=%llu dropped=%llu rejected=%llu bytes=%u faces=%d peak=%d mode=%d distance=%u clipped=%u",(unsigned long long)t->submitted_frames,(unsigned long long)t->rendered_frames,(unsigned long long)t->visible_frames,(unsigned long long)t->host_raster_us,(unsigned long long)t->queue_wait_us,(unsigned long long)t->present_us,(unsigned long long)t->dropped_frames,(unsigned long long)rejected,t->last_draw_list_bytes,scene.count,scene.peak_faces,int(state.mode),unsigned(state.distance),scene.skipped);(void)ctx->log().write(pxa::LogLevel::info,b);}}

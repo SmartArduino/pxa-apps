@@ -7,7 +7,7 @@ const bool surface_ui=surface_hud||(direct_hud&&display&&display->shape==2&&!nat
 drawing_ui=!surface_ui&&overlay&&display;
 if(!drawing_ui&&!surface_ui)return;
 const float ui=ui_scale(),cx=width*.5f;
-const UiLayout layout(width,height,ui,safe_x,safe_y,display&&display->shape==2);
+const auto layout=this->layout();
 auto card=[&](UiRect b,uint32_t fill=INK){
  panel(f,b.x,b.y,b.w,b.h,fill,0x9f885b);
  if(pressed==UiTarget::None||b.h>60*ui||layout.target(s.mode,b.cx(),b.cy(),s.rescues)!=pressed)return;

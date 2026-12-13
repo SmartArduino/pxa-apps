@@ -40,6 +40,9 @@ struct Renderer {
     bool compact_view() const { return width>=height&&height<=240; }
     static constexpr unsigned cast_start=123, cast_rows=5;
     bool cast_palette=false;
+    int cast_theme=-1,requested_theme=-1;
+    static int biome_at(float distance){return int(distance/400.f)%3;}
+    pxa::Result<bool> sync_lighting(pxa::game::Renderer&,const State&);
     uint8_t cast_light(int level) const {
         return uint8_t(cast_palette?cast_start+std::clamp(level-3,0,int(cast_rows)-1):level);
     }
@@ -78,7 +81,10 @@ struct Renderer {
     bool drawing_ui=false,native_menu=false,running_ui=false;
     bool hd_running=false;
     pxa::ui::CanvasRegion canvas_box(UiRect) const;
-    void hud_image(pxa::ui::CanvasRegion,UiRect,float visible=1);
+    void hud_image(pxa::ui::CanvasRegion,UiRect);
+    float hud_margin=0;
+    void configure_layout();
+    UiLayout layout()const{return {float(width),float(height),ui_scale(),safe_x,safe_y,display&&display->shape==2,hud_margin};}
     float ui_scale() const {
         if(display)return ui_pixel_scale(display->width,display->height)*height/display->height;
         return ui_pixel_scale(width,height);
@@ -90,8 +96,10 @@ struct Renderer {
     uint8_t skin_slots[runner_count]{4,13,14};
     bool skin_resident[runner_count]{};
     bool set_runner_skin(pxa::game::Renderer&,unsigned id);
-    bool upload(pxa::game::Renderer& target);
-    void upload_details(pxa::game::Renderer& target);
+    bool paged=false,run_assets=false;
+    bool upload(pxa::game::Renderer& target,bool page_assets=false);
+    bool sync_page(pxa::game::Renderer&,bool running);
+    void upload_details(pxa::game::Renderer& target,bool title_fallback=false);
     bool visible_box(V3 center,V3 half_extent) const;
     void render(pxa::game::Frame& f,const State& s,const Save& save);
     void face(V3 a,V3 b,V3 c,V3 d,uint32_t color,float light=1,int material=-1,const float (*mapped_uv)[2]=nullptr);
