@@ -91,14 +91,25 @@ static void check_baked_scene(pxa::game::Renderer& target){
  }
  state.shield=2;state.count=1;state.objects[0]={52,2,Kind::Gap,false};render();
  assert(!count(Renderer::effect_material,int(Renderer::Effect::Shadow)));
- assert(count(Renderer::effect_material,int(Renderer::Effect::Shell))==1);
- state.shield=0;state.count=0;scene.quality=0;render();
- assert(!count(Renderer::effect_material,int(Renderer::Effect::Shell))&&!count(Renderer::stride_material));
+ auto effects=[&](Renderer::Effect kind){return count(Renderer::effect_material,int(kind));};
+ using enum Renderer::Effect;
+ assert(effects(Ward)==1&&!effects(Shell));
+ state.magnet=4;render();assert(effects(Ward)==1&&effects(Flux)==1&&!effects(Wake));
+ state.rush=7;render();assert(effects(Ward)==1&&!effects(Flux)&&effects(Wake)==1&&effects(Ripple));
+ scene.hud_skin_loaded=false;render();assert(effects(Shell)==1&&!effects(Ward)&&!effects(Wake));
+ scene.effects_loaded=false;render();assert(!count(Renderer::effect_material));
+ scene.hud_skin_loaded=scene.effects_loaded=true;
+ state.shield=state.magnet=state.rush=0;state.count=0;scene.quality=0;render();
+ assert(!effects(Ward)&&!effects(Flux)&&!effects(Wake)&&!count(Renderer::stride_material));
  pxa::limit_art=true;scene.quality=1;assert(scene.upload(target));
  assert(scene.stride_skin==runner_count);render();assert(!count(Renderer::stride_material));
  for(unsigned budget:{8192u,0u}){
   pxa::prop_limit=budget;
   assert(scene.upload(target)&&!scene.hud_skin_loaded&&!scene.rich_art);
+  assert(!scene.sanctum_loaded);
+  auto title=target.frame(buffer);
+  scene.render(title,State{},save);
+  assert(title.submit()&&title.bytes_used()>32+8&&scene.count>0);
   assert(!scene.tree_textures&&!scene.effects_loaded);
   assert(scene.prop_textures==bool(budget)&&scene.half_props==bool(budget));
   for(bool depth:{false,true}){

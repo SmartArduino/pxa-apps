@@ -2,6 +2,7 @@
 // Native packet/geometry audit with the real public SDK encoder. The transport
 // accepts packets locally; this does not replace the simulator raster checks.
 #include "../renderer.hpp"
+#include "../hud_skin.hpp"
 #include <pxa/game_upload.hpp>
 #include <cassert>
 #include <cstdio>
@@ -10,10 +11,15 @@ namespace {
 unsigned palette_patches=0,release_sets=0;
 bool deny_patch=false,block_patch=false,deny_release=false,deny_gallery=false;
 std::array<std::byte,2560> last_cast{},neutral_cast{};
+std::array<std::byte,128*128> compact_hud{};
 }
 namespace pxa {
 Result<void> Transport::close(uint64_t) noexcept {return {};}
 Result<uint32_t> Transport::io(uint64_t,uint32_t operation,std::span<std::byte> bytes) noexcept {
+ if(operation==0x100&&bytes[8]==std::byte{2}&&bytes[9]==std::byte{15}&&
+    bytes.size()==game::Upload::header_bytes+compact_hud.size()){
+  std::copy_n(bytes.begin()+game::Upload::header_bytes,compact_hud.size(),compact_hud.begin());
+ }
  if(operation==0x100&&deny_gallery&&bytes[9]==std::byte{11})return std::unexpected(Error::resource_limit);
  if(operation==0x100&&bytes.size()==65556&&bytes[8]==std::byte{3})std::copy_n(bytes.end()-neutral_cast.size(),neutral_cast.size(),neutral_cast.begin());
  if(operation==0x100&&bytes[8]==std::byte{5}){
@@ -88,7 +94,7 @@ int main(){
   assert(flats>=17);
  }
  deny_gallery=false;
- assert(scene.upload(target,true)&&!scene.sanctum_loaded&&scene.gallery_loaded&&!scene.hud_icons_loaded&&!scene.tree_textures&&!scene.paving_loaded[0]);
+ assert(scene.upload(target,true)&&scene.sanctum_loaded&&scene.gallery_loaded&&!scene.hud_icons_loaded&&!scene.tree_textures&&!scene.paving_loaded[0]);
  assert(scene.set_runner_skin(target,1)&&scene.set_runner_skin(target,2));
  assert(scene.sync_page(target,true)&&!scene.gallery_loaded&&scene.stride_skin==2&&scene.effects_loaded&&scene.prop_textures);
  assert(scene.hud_icons_loaded&&scene.hud_skin_loaded&&scene.paving_loaded[0]&&scene.paving_loaded[1]&&scene.paving_loaded[2]);
@@ -99,6 +105,39 @@ int main(){
   screen.font_scale_q16=65536;
   scene.display=&screen;scene.width=scene.height=206;scene.configure_layout();
   scene.direct_hud=true;
+  assert(scene.hud_skin_scale==.5f);
+  for(const auto& [left,top,wide,high]:hud_skin::skills){
+   unsigned bright=0;
+   for(int row=0;row<high;row+=2)for(int col=0;col<wide;col+=2){
+    const auto alpha=std::to_integer<unsigned>(compact_hud[(top+row)/2*128+(left+col)/2]);
+    if(row==0||col==0||row==high-2||col==wide-2)assert(alpha<16);
+    if(std::abs(col-wide/2)<=2&&std::abs(row-high/2)<=2)assert(!alpha);
+    bright+=alpha>=128;
+   }
+   assert(bright>24);
+  }
+  const auto layout=scene.layout();
+  const UiRect plates[]={layout.hud_stats,layout.hud_quest,layout.pause.inset(2*scene.ui_scale(),2*scene.ui_scale()),
+                         layout.hud_notice,layout.hud_notice,layout.hud_status};
+  for(unsigned index=0;index<std::size(plates);++index){
+   const auto box=plates[index];
+   pxa::game::Frame packet(target,commands.bytes());
+   scene.hud_plate(packet,box,Renderer::HudPlate(index));
+   assert(packet.submit()&&packet.bytes_used()==32+56);
+   const auto* first=commands.bytes().data()+32+8;
+   const auto* opposite=first+2*12;
+   const auto [left,top,wide,high]=hud_skin::compact[index];
+   assert(pxa::wire::get16(first)==16*std::round(box.x)&&pxa::wire::get16(first+2)==16*std::round(box.y));
+   assert(pxa::wire::get16(opposite)==16*std::round(box.x+box.w)&&pxa::wire::get16(opposite+2)==16*std::round(box.y+box.h));
+   assert(pxa::wire::get16(first+4)==left*8&&pxa::wire::get16(first+6)==top*8);
+   assert(pxa::wire::get16(opposite+4)==(left+wide)*8&&pxa::wire::get16(opposite+6)==(top+high)*8);
+   const auto bronze=[&](int col,int row){
+    const auto texel=std::to_integer<uint8_t>(compact_hud[(top/2+row)*128+left/2+col]);
+    return texel&&(hud_skin::palette[texel]>>11)>=12;
+   };
+   for(int col=wide/8;col<wide*3/8;++col)assert(bronze(col,0)&&bronze(col,high/2-1));
+   for(int row=high/8;row<high*3/8;++row)assert(bronze(0,row)&&bronze(wide/2-1,row));
+  }
   assert(!scene.compact_dialog(Mode::Title)&&!scene.compact_dialog(Mode::Roster));
   const auto assert_native=[&](const char* value){
    assert(scene.hud_label_index<=std::size(scene.hud_labels));
@@ -135,11 +174,50 @@ int main(){
   scene.display=nullptr;scene.width=296;scene.height=240;scene.safe_x=scene.safe_y=scene.hud_margin=0;
  }
  assert(scene.sync_page(target,false)&&scene.gallery_loaded&&!scene.tree_textures&&!scene.hud_skin_loaded&&!scene.hud_icons_loaded);
- scene.upload_details(target,true);assert(scene.sanctum_loaded&&scene.gallery_loaded);
+ assert(scene.sanctum_loaded&&scene.gallery_loaded);
  assert(!scene.paving_loaded[0]&&!scene.paving_loaded[1]&&!scene.paving_loaded[2]);
  deny_release=true;assert(scene.sync_page(target,true)&&scene.gallery_loaded&&scene.effects_loaded);
  deny_release=false;scene.runner_skin=0;assert(scene.upload(target));
  pxa::ui::CanvasCommands<4000> ui;pxa::ui::DisplayMetrics display;
+ {
+  pxa::Asset background(transport,3,{.kind=pxa::AssetKind::image,.width=256,.height=256});
+  for(const auto [wide,high]:{std::pair{206,206},std::pair{480,854},std::pair{854,480}}){
+   scene.width=wide;scene.height=high;display.width=wide;display.height=high;scene.display=&display;
+   scene.configure_layout();scene.native_menu=true;scene.title_background=&background;
+   assert(scene.upload(target,wide==206)&&scene.rich_art);
+   scene.direct_hud=true;
+   std::array<std::byte,1024> loading_commands{};
+   size_t loading_size=0;
+   for(int stage=0;stage<3;++stage){
+    ui.reset();scene.overlay=stage==2?&ui:nullptr;
+    auto packet=target.frame(commands);
+    if(stage==0)scene.loading_logo(packet);else scene.render(packet,State{},save);
+    assert(packet.submit()&&packet.bytes_used()>40&&packet.bytes_used()<1024);
+    const auto body=commands.bytes().subspan(32,packet.bytes_used()-32);
+    if(stage==0){
+     loading_size=body.size();
+     std::copy(body.begin(),body.end(),loading_commands.begin());
+    }else assert(body.size()==loading_size&&std::equal(body.begin(),body.end(),loading_commands.begin()));
+    const auto* mark=commands.bytes().data()+40;
+    if(wide==206){
+     assert(mark[0]==std::byte{5}&&mark[4]==std::byte{1}&&pxa::wire::get16(mark+8)==4);
+    }else{
+     assert(mark[0]==std::byte{3}&&mark[4]==std::byte{10});
+     assert(pxa::wire::get16(mark+14)==192*16);
+     assert(pxa::wire::get16(mark+8)==(wide/2-96)*16&&pxa::wire::get16(mark+10)==(high/2-32)*16);
+     assert(pxa::wire::get16(mark+32)==(wide/2+96)*16&&pxa::wire::get16(mark+34)==(high/2+32)*16);
+    }
+    assert(stage!=2||ui.bytes_used()>0);
+   }
+   scene.sanctum_loaded=scene.rich_art=false;
+   auto fallback=target.frame(commands);
+   scene.loading_logo(fallback);
+   assert(fallback.submit()&&commands.bytes()[40]==std::byte{5}&&commands.bytes()[44]==std::byte{1});
+  }
+  scene.overlay=nullptr;scene.title_background=nullptr;scene.native_menu=false;scene.direct_hud=false;
+  scene.width=296;scene.height=240;display={};
+  assert(scene.upload(target));
+ }
  display.width=592;display.height=480;display.system_gestures.right=90;
  scene.display=&display;scene.configure_layout();const auto safe=scene.layout();
  assert(safe.pause.x+safe.pause.w<=scene.width-45&&safe.target(Mode::Running,safe.pause.cx(),safe.pause.cy(),0)==UiTarget::Pause);
