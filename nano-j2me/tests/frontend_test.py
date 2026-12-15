@@ -24,7 +24,8 @@ base=['cc','-std=gnu11','-g','-O1','-Wall','-Wextra',
 for name,units,args in [
     ('frontend-model',['layout.c','settings.c','input.c','controls.c','tests/frontend_model_test.c'],['.']),
     ('font-cache',['tests/font_cache_test.c'],[]),
-    ('jar-read',['tests/jar_read_test.c'],[])]:
+    ('jar-read',['tests/jar_read_test.c'],[]),
+    ('video-scale',['tests/video_scale_test.c'],[])]:
     subprocess.run(base+[str(app/u) for u in units]+['-Wl,--gc-sections','-o',str(out/name)],check=True)
     subprocess.run([str(out/name)]+args,check=True,cwd=out)
-print('PASS: ASAN/UBSAN frontend, font cache and JAR read regression')
+print('PASS: ASAN/UBSAN frontend, font cache, JAR read and video-scale regression')

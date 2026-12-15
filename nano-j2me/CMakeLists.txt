@@ -10,6 +10,7 @@ set(NJ_ENABLE_JIT 0 CACHE STRING "Wasm cannot execute emitted native code" FORCE
 set(NJ_THREADED_DISPATCH 0 CACHE STRING "Portable Wasm dispatch" FORCE)
 set(NJ_INTERP_OPT_LEVEL 3 CACHE STRING "Optimize the portable bytecode interpreter" FORCE)
 set(NJ_ENABLE_MEDIA 1 CACHE STRING "MIDP audio" FORCE)
+set(NJ_ENABLE_SYSTEM_AMR 0 CACHE STRING "Use the portable AMR backend on WASI" FORCE)
 set(NJ_ENABLE_FONT_CJK_AA 0 CACHE STRING "Embedded monochrome CJK" FORCE)
 set(NJ_ENABLE_FONT_CJK 0 CACHE STRING "PXA system glyph provider" FORCE)
 set(NJ_ENABLE_TTF 0 CACHE STRING "System owns font rasterization" FORCE)
@@ -17,7 +18,7 @@ add_subdirectory(upstream EXCLUDE_FROM_ALL)
 # Upstream always adds its POSIX headless port. PXA provides a different port
 # and does not have mmap/desktop directories; select only portable sources.
 get_target_property(engine_sources nj2me SOURCES)
-list(FILTER engine_sources EXCLUDE REGEX "^src/(port|client)/")
+list(FILTER engine_sources EXCLUDE REGEX "^src/(port/(posix|android|esp32)/|client/)")
 set_property(TARGET nj2me PROPERTY SOURCES "${engine_sources}")
 # These sources directly use POSIX UDP and file metadata/truncation. Select
 # their existing freestanding branches on WASI. Datagram and FileConnection
@@ -41,7 +42,7 @@ set(PXA_RECROF_ENGINE_STACK_BYTES 262144)
 set(PXA_RECROF_CALLBACK_STACK_BYTES 32768)
 include(../common/recrof/Engine.cmake)
 pxa_recrof_component(TITLE "nano J2ME" SOURCES main.c system_font.c frontend.c layout.c settings.c input.c controls.c
-  DEFINITIONS PORT_SDL_CONTROLLER=1 PORT_ENGINE_CONTROLLER=1 PORT_PACED_BY_MAIN=1 PORT_CUSTOM_FRONTEND=1)
+  DEFINITIONS PORT_SDL_CONTROLLER=1 PORT_ENGINE_CONTROLLER=1 PORT_PACED_BY_MAIN=1 PORT_CUSTOM_FRONTEND=1 PORT_CUSTOM_EVENT_HANDLER=1)
 get_target_property(bridge_sources pxa_main SOURCES)
 list(REMOVE_ITEM bridge_sources "${PXA_RECROF_DIR}/controller.c")
 set_property(TARGET pxa_main PROPERTY SOURCES "${bridge_sources}")

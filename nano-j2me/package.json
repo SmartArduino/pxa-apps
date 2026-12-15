@@ -16,7 +16,7 @@
   "version": "0.3.4",
   "release_sequence": 8,
   "name": "nano J2ME",
-  "description": "J2ME MIDlet runner with adaptive layout, JAR file picker, floating keypad and configurable gamepad controls",
+  "description": "J2ME MIDlet runner with adaptive layout, JAR folder picker, floating keypad and configurable gamepad controls",
   "publisher": {
     "handle": "lucinhu",
     "display_name": "lucinhu"
@@ -52,6 +52,7 @@
         },
         "log",
         "permission",
+        "storage",
         "assets",
         {
           "name": "clock",
@@ -96,6 +97,11 @@
       "name": "audio.playback",
       "required": false,
       "scope": "media"
+    },
+    {
+      "name": "fs.user-directory",
+      "required": false,
+      "scope": "read"
     }
   ],
   "icon": "assets/icon.png"
