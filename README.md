@@ -2,6 +2,8 @@
 
 [English](README.en.md) · [安装 DevKit](https://pxa.doit.am/docs/setup/) · [商城发布指南](https://pxa.doit.am/docs/store-publishing/)
 
+> **PXA Apps** holds the apps and games for PXA devices: store, browser, readers, utilities, emulators and game ports. **[Read this page in English →](README.en.md)**
+
 PXA 的应用与游戏源码集合。这里提供可直接运行的工具、阅读应用、小游戏和移植作品，也提供字体、资源与共享运行层，便于从现有应用开始学习和开发。
 
 应用使用 [pxa-system](https://github.com/SmartArduino/pxa-system) 的 SDK 与服务；设备固件和板级驱动在 [pxa-workspace](https://github.com/SmartArduino/pxa-workspace) 维护。
@@ -13,6 +15,10 @@ PXA 的应用与游戏源码集合。这里提供可直接运行的工具、阅�
 | <img src="starsoil/store/screenshots/forest.png" width="300" alt="星壤物语的森林探索、角色和触摸控制"> | <img src="compass/store/screenshots/heading.png" width="300" alt="北辰指南针的方位表盘与操作按钮"> |
 
 真实 PXA 模拟器运行截图。指南针的实时方位需要设备提供相应传感器服务。
+
+真机上的商城与天气应用（ESPP4-A 开发板，已加速）：
+
+<p align="center"><img src="https://raw.githubusercontent.com/SmartArduino/pxa-workspace/master/docs/images/pxa-store-install-espp4-a.gif" width="240" alt="ESPP4-A 开发板真机：从桌面打开商城，安装天气应用，首次联网时确认权限"></p>
 
 ## 从这些应用开始
 

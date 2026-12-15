@@ -14,6 +14,10 @@ Apps use the SDK and services from [pxa-system](https://github.com/SmartArduino/
 
 Captured from real PXA simulator runs, showing Chinese-language app interfaces. Live compass readings require the corresponding device sensor services.
 
+The Store and Weather apps on a real device (ESPP4-A dev board, sped up; Chinese UI shown):
+
+<p align="center"><img src="https://raw.githubusercontent.com/SmartArduino/pxa-workspace/master/docs/images/pxa-store-install-espp4-a.gif" width="240" alt="ESPP4-A dev board: opening the Store from the desktop, installing the Weather app and confirming its network permission"></p>
+
 ## Apps to explore
 
 | Category | Apps | What to try |
