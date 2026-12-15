@@ -11,6 +11,7 @@
 #include "vendor/picodrive/pico/memory.h"
 #include "rom_pager.h"
 #elif defined(EMU_PAGING_SNES)
+#include "rom_pager.h"
 #include "vendor/snes9x/snes9x.h"
 #include "vendor/snes9x/src/dma.h"
 #elif defined(EMU_PAGING_PCE)
@@ -32,6 +33,54 @@ static uint32_t run(void){
     return crc;
 }
 
+#ifdef EMU_PAGING_MD
+static void assert_svp_mapping(void) {
+    assert((PicoIn.AHW & PAHW_SVP) && svp && PicoDmaHook);
+    assert(svp->iram_rom[0x900] == 0x12);
+    unsigned short *base = NULL;
+    u32 mask = 0;
+    assert(PicoDmaHook(0x20000, 2, &base, &mask) == 0x1fffe);
+    assert(base && mask == 0x1ffff);
+    assert(base[mask >> 1] == 0x3c4d && base[0] == 0x5e6f);
+}
+
+static void test_md_svp(const uint8_t *header) {
+    const size_t cartridge_size = 2u * 1024 * 1024;
+    uint8_t *data = calloc(1, EMU_ROM_CAPACITY(cartridge_size));
+    uint8_t *resident = malloc(EMU_ROM_CAPACITY(cartridge_size));
+    assert(data && resident);
+    memcpy(data, header, 0x200);
+    memcpy(data + 0x150, "Virtua Racing", 13);
+    memcpy(resident, data, EMU_ROM_CAPACITY(cartridge_size));
+    assert(!emu_core_load(resident, cartridge_size));
+    assert(!(PicoIn.AHW & PAHW_SVP) && !svp);
+    emu_core_close();
+
+    memcpy(data + 0x810, "OHMP", 4);
+    data[0x901] = 0x12;
+    data[0x3fffe] = 0x3c;
+    data[0x3ffff] = 0x4d;
+    data[0x20000] = 0x5e;
+    data[0x20001] = 0x6f;
+    memcpy(resident, data, EMU_ROM_CAPACITY(cartridge_size));
+    assert(!emu_core_load(resident, cartridge_size));
+    assert_svp_mapping();
+    emu_core_close();
+    assert(!svp);
+
+    memcpy(data + 0x150, "VIRTUA RACING", 13);
+    image_t image = {data, cartridge_size, 0, 0};
+    rom_source_t source = {&image, read_image, cartridge_size, rom_crc32(0, data, cartridge_size)};
+    assert(!emu_core_load_source(&source, 128 * 1024));
+    assert_svp_mapping();
+    assert(!emu_core_rom_cache()->error);
+    emu_core_close();
+    assert(!svp);
+    free(resident);
+    free(data);
+}
+#endif
+
 #ifdef EMU_PAGING_SNES
 static uint32_t hdma_trace(void){
     extern uint8_t *HDMAMemPointers[8],*HDMABasePointers[8];
@@ -47,6 +96,57 @@ static uint32_t hdma_trace(void){
         assert(S9xDoHDMA(1u<<i)==(1u<<i));crc=rom_crc32(crc,Memory.FillRAM+0x2130,4);
     }
     return crc;
+}
+
+static void hdma_mapping_boundaries(const unsigned *addresses, unsigned count) {
+    uint8_t output[4];
+    for (unsigned i = 0; i < count; ++i) {
+        const uint32_t address = (addresses[i] & ~0xfffu) | 0xffeu;
+        unsigned copied = 0;
+        uint8_t expected[4];
+        for (; copied < sizeof(expected); ++copied) {
+            const uint32_t next = (address & 0xff0000u) | ((address + copied) & 0xffffu);
+            const uint8_t *byte = snes_rom_pinned_pointer(next, UINT32_MAX);
+            if (!byte) break;
+            expected[copied] = *byte;
+        }
+        memset(output, 0x5a, sizeof(output));
+        assert(snes_rom_hdma_read(address, output, sizeof(output)) == (copied == sizeof(output)));
+        assert(!memcmp(output, expected, copied));
+        for (unsigned j = copied; j < sizeof(output); ++j) assert(output[j] == 0x5a);
+    }
+
+    /* The end of a bank wraps from $7E:FFFF to $7E:0000. */
+    Memory.RAM[0xfffe] = 1;
+    Memory.RAM[0xffff] = 2;
+    Memory.RAM[0] = 3;
+    Memory.RAM[1] = 4;
+    Memory.RAM[0x10000] = 9;
+    const uint8_t wrap[] = {1, 2, 3, 4};
+    assert(snes_rom_hdma_read(0x7efffe, output, sizeof(output)));
+    assert(!memcmp(output, wrap, sizeof(output)));
+
+    /* A direct page can be followed by an unmapped page. */
+    uint8_t *map = Memory.Map[0x7e1];
+    Memory.Map[0x7e1] = (uint8_t *)MAP_NONE;
+    Memory.RAM[0x0ffe] = 5;
+    Memory.RAM[0x0fff] = 6;
+    memset(output, 0x5a, sizeof(output));
+    assert(!snes_rom_hdma_read(0x7e0ffe, output, sizeof(output)));
+    assert(output[0] == 5 && output[1] == 6 && output[2] == 0x5a && output[3] == 0x5a);
+    Memory.Map[0x7e1] = map;
+
+    /* A special map can wrap earlier than its 4 KiB CPU mapping. */
+    map = Memory.Map[0x7e2];
+    const uint32_t sram_mask = Memory.SRAMMask;
+    Memory.Map[0x7e2] = (uint8_t *)MAP_SETA_DSP;
+    Memory.SRAMMask = 3;
+    memcpy(Memory.SRAM, wrap, sizeof(wrap));
+    const uint8_t mirrored[] = {4, 1, 2, 3};
+    assert(snes_rom_hdma_read(0x7e2003, output, sizeof(output)));
+    assert(!memcmp(output, mirrored, sizeof(output)));
+    Memory.SRAMMask = sram_mask;
+    Memory.Map[0x7e2] = map;
 }
 #endif
 int main(int argc,char **argv){
@@ -111,6 +211,7 @@ int main(int argc,char **argv){
     assert(!emu_core_load_source(&source,256*1024));
     for(unsigned pass=0;pass<3;++pass)for(unsigned i=0;i<count;++i)assert(S9xGetByte(addresses[i])==expected_bytes[i]);
     assert(hdma_trace()==expected_hdma);
+    hdma_mapping_boundaries(addresses, count);
     assert(emu_core_rom_cache()->evictions>64 && !emu_core_rom_cache()->error);emu_core_close();free(data);
 #endif
 
@@ -125,7 +226,9 @@ int main(int argc,char **argv){
     emu_core_close();free(data);
     size_t large_size=8u*1024*1024;data=malloc(large_size);assert(data);
     for(unsigned bank=0;bank<16;++bank)memset(data+bank*0x80000,bank,0x80000);
-    memcpy(data,plain,n);free(plain);
+    memcpy(data,plain,n);
+    test_md_svp(plain);
+    free(plain);
     image=(image_t){data,large_size,0,0};source=(rom_source_t){&image,read_image,large_size,rom_crc32(0,data,large_size)};
     assert(!emu_core_load_source(&source,512*1024));
     extern void carthw_ssf2_write8(unsigned,unsigned);

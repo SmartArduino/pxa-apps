@@ -2,19 +2,34 @@
 #pragma once
 #include "rom_cache.h"
 #include "pxa_fs_roots.h"
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 static inline uint64_t pxa_rom_micros(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000000u+t.tv_nsec/1000u;}
-enum { PXA_ROM_LEGACY_READ_BYTES = 4096 };
+enum {
+    PXA_ROM_LEGACY_READ_BYTES = 4096,
+    PXA_ROM_READ_ALIGNMENT = 128,
+    PXA_ROM_PACKET_OFFSET = PXA_ROM_READ_ALIGNMENT - PXA_FS_READ_AT_HEADER_BYTES
+};
 typedef struct {
     uint64_t handle,cookie,read_calls,read_bytes,read_us,max_read_us;
     uint8_t *large_packet;
     unsigned large_capacity;
-    uint8_t packet[PXA_FS_READ_AT_HEADER_BYTES+PXA_ROM_LEGACY_READ_BYTES];
+    _Alignas(PXA_ROM_READ_ALIGNMENT) uint8_t packet[PXA_ROM_READ_ALIGNMENT+PXA_ROM_LEGACY_READ_BYTES];
 } pxa_rom_file_t;
 
+static inline void pxa_rom_allocate_packet(pxa_rom_file_t *file, unsigned capacity) {
+    const size_t bytes = PXA_ROM_READ_ALIGNMENT +
+        ((capacity + PXA_ROM_READ_ALIGNMENT - 1u) & ~(PXA_ROM_READ_ALIGNMENT - 1u));
+    file->large_packet = aligned_alloc(PXA_ROM_READ_ALIGNMENT, bytes);
+    if (file->large_packet) file->large_capacity = capacity;
+}
+
 static inline uint8_t *pxa_rom_packet(pxa_rom_file_t *file) {
-    return file->large_packet ? file->large_packet : file->packet;
+    /* The wire header belongs immediately before the payload. Only the
+     * payload is the Host's SD DMA destination. */
+    uint8_t *storage = file->large_packet ? file->large_packet : file->packet;
+    return storage + PXA_ROM_PACKET_OFFSET;
 }
 
 static inline unsigned pxa_rom_capacity(const pxa_rom_file_t *file) {

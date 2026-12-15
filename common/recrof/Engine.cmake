@@ -115,11 +115,18 @@ function(pxa_recrof_component)
     if(PXA_RECROF_MAIN_LOOP)
         # Keep the same optimization policy as the callback build while
         # removing continuation instrumentation and its entire import surface.
+        # Without linked names, Binaryen's -g can emit an empty name section
+        # that the AOT compiler does not accept. Retain names for debug builds.
+        if(PXA_KEEP_WASM_DEBUG)
+            set(wasm_debug_flags -g)
+        else()
+            set(wasm_debug_flags --strip-debug --strip-dwarf)
+        endif()
         add_custom_command(TARGET pxa_main POST_BUILD
             COMMAND "${PXA_WASM_OPT}" "$<TARGET_FILE:pxa_main>"
                 -O2 --always-inline-max-function-size=0
                 --one-caller-inline-max-function-size=0 --flexible-inline-max-function-size=0
-                -g --enable-bulk-memory --enable-sign-ext
+                ${wasm_debug_flags} --enable-bulk-memory --enable-sign-ext
                 --enable-nontrapping-float-to-int --enable-mutable-globals
                 -o "$<TARGET_FILE:pxa_main>.native"
             COMMAND "${CMAKE_COMMAND}" -E rename

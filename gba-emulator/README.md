@@ -32,21 +32,15 @@ ARM 和 Thumb 使用各自的执行循环，切换指令集时交还调度器。
 
 ## 构建与测试
 
-在固件工作区根目录执行：
+ESP-Mosaico 和 ESPP4-A 的设备包使用固件工作区的 AOT 编译配方。将应用仓库放在 `local/pxa-apps`，或通过 `--source-root` 指定它的位置。在固件工作区根目录执行：
 
 ```sh
-tools/app.sh build gba-emulator --board doit-gamekit --target esp32s31 --aot-only \
-  --output local/artifacts/gba-build/$(date +%Y%m%d-%H%M%S)
+out="local/artifacts/gba-build/$(date +%Y%m%d-%H%M%S)"
+tools/app.sh build gba-emulator --board esp-mosaico --aot-only --output "$out/s31"
+tools/app.sh build gba-emulator --board espp4-a --aot-only --output "$out/p4"
 ```
 
-S31 的优化构建可复用固件仓库的 `fixed-memory` AOT 编译器配置。它利用固定大小的线性内存和可证明的地址对齐减少重复访问，保留运行时边界检查；编译器在独立目录构建，不改变 SDK 默认编译器：
-
-```sh
-gba_out="$PWD/local/artifacts/gba-build/$(date +%Y%m%d-%H%M%S)"
-gba_compiler=$(python3 tools/game-perf/build_compiler.py --output "$gba_out/compiler" --jobs 3)
-WAMRC="$gba_compiler" tools/app.sh build gba-emulator \
-  --board doit-gamekit --target esp32s31 --aot-only --output "$gba_out/package"
-```
+两块板的设备配方启用 Zcb 压缩指令、非对齐字访问优化和 Espressif PIE 指令选择。P4 分包要求芯片修订版 3.2。设备构建可复用 [pxa-system 的此版本](https://github.com/SmartArduino/pxa-system/tree/d88303d7960f60562cac91257382945f933199e5)及其配套 wamrc。应用仓库的 `pxa.lock` 用于公开发行的 DevKit，直接运行 `pxa build` 会选择锁定的工具链。使用源码 DevKit 单独构建时，在发行用的应用副本上加 `--update-lock` 即可选用该 DevKit 的目标配方。构建日志中的 `cpu features` 和包旁的 provenance 文件可用于核对指令集和目标芯片。
 
 原生回归使用公共前端文档中的 CMake 命令，将源目录换成 `local/pxa-apps/gba-emulator`。测试包括自行编写的 ARM 诊断卡带、RGB565、可听信号、全绘制/跳帧 PCM 一致性、精确存档回放、分页镜像和读取失败。`gba_rom_probe ROM [frames] [draw_interval] [output.ppm]` 使用真实文件读取回调及最多 2 MiB 的有界缓存，输出本机耗时与状态回放结果；本机吞吐不能代表设备 FPS。
 

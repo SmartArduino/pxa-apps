@@ -5,6 +5,19 @@
 
 typedef struct { unsigned draws, frames; } cadence_t;
 
+static void test_q16_division(void) {
+    static const uint32_t numerators[] = {0, 1, 65534, 65535, 65536, 90000, UINT32_MAX};
+    static const uint32_t denominators[] = {1, 3, 16667, 65535, 65536, 65537, UINT32_MAX};
+    for (size_t i = 0; i < sizeof(numerators) / sizeof(numerators[0]); ++i) {
+        uint64_t scaled = (uint64_t)numerators[i] << 16;
+        for (size_t j = 0; j < sizeof(denominators) / sizeof(denominators[0]); ++j) {
+            uint32_t step = denominators[j];
+            assert(emu_pacer_divide_q16(numerators[i], step, 0) == scaled / step);
+            assert(emu_pacer_divide_q16(numerators[i], step, 1) == (scaled + step - 1) / step);
+        }
+    }
+}
+
 static cadence_t simulate(unsigned draw_us,unsigned skip_us,unsigned host_us,
                          unsigned minimum,int slow) {
     emu_pacer_t p;emu_pacer_reset(&p);
@@ -35,6 +48,31 @@ static cadence_t simulate(unsigned draw_us,unsigned skip_us,unsigned host_us,
 }
 
 int main(void) {
+    emu_pacer_t resumed;
+    emu_pacer_reset(&resumed);
+    emu_pacer_tick(&resumed, 1000, 60, 1);
+    emu_pacer_observe(&resumed, 1, 12000);
+    emu_pacer_resume(&resumed);
+    emu_pacer_tick(&resumed, 5001000, 60, 1);
+    assert(!resumed.feedback && resumed.window_frames == 1 && resumed.draw_us == 12000);
+
+#ifdef EMU_PACER_IDLE_PICTURE
+    emu_pacer_t idle;
+    emu_pacer_reset(&idle);
+    idle.feedback=4;idle.minimum=1;idle.skip_us=125000;idle.draw_us=160000;
+    emu_pacer_drew(&idle,1);
+    for(unsigned n=0;n<3;++n)emu_pacer_picture(&idle,0);
+    assert(!emu_pacer_due(&idle,160001));
+    assert(emu_pacer_due(&idle,285001));
+    emu_pacer_drew(&idle,285001);
+    emu_pacer_picture(&idle,1);
+    assert(emu_pacer_due(&idle,445001));
+    for(unsigned n=0;n<3;++n)emu_pacer_picture(&idle,0);
+    emu_pacer_resume(&idle);
+    assert(!idle.unchanged_pictures);
+#endif
+
+    test_q16_division();
     /* A fast core stays at 60 Hz. Different reserves give different
      * fractional cadences for the 20 ms draw / 5 ms simulation case. */
     assert(simulate(7000,4000,1000,1,0).draws>=895);

@@ -1018,7 +1018,13 @@ PICO_INTERNAL_ASM void wram_2M_to_1M(unsigned char *m);
 PICO_INTERNAL_ASM void wram_1M_to_2M(unsigned char *m);
 
 // sound/sound.c
+#ifndef NO_SMS
 PICO_INTERNAL void PsndInit(void);
+PICO_INTERNAL void PsndDoSMSFM(int cyc_to);
+PICO_INTERNAL void PsndGetSamplesMS(int y);
+#else
+#define PsndInit() ((void)0)
+#endif
 PICO_INTERNAL void PsndExit(void);
 PICO_INTERNAL void PsndReset(void);
 PICO_INTERNAL void PsndStartFrame(void);
@@ -1026,11 +1032,9 @@ PICO_INTERNAL void PsndDoDAC(int cycle_to);
 PICO_INTERNAL void PsndDoPSG(int cyc_to);
 PICO_INTERNAL void PsndDoYM2413(int cyc_to);
 PICO_INTERNAL void PsndDoFM(int cyc_to);
-PICO_INTERNAL void PsndDoSMSFM(int cyc_to);
 PICO_INTERNAL void PsndDoPCM(int cyc_to);
 PICO_INTERNAL void PsndClear(void);
 PICO_INTERNAL void PsndGetSamples(int y);
-PICO_INTERNAL void PsndGetSamplesMS(int y);
 
 // sms.c
 #ifndef NO_SMS

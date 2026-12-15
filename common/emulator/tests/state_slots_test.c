@@ -35,7 +35,8 @@ static void menu_label(unsigned x,unsigned y,unsigned w,unsigned h,const char *s
 static void scroll_bar(uint16_t *p,unsigned a,unsigned b,unsigned c,unsigned d,unsigned e){(void)p;(void)a;(void)b;(void)c;(void)d;(void)e;}
 static void button(uint16_t *p,unsigned x,unsigned y,unsigned w,const char *s,unsigned c){(void)p;(void)x;(void)y;(void)w;(void)s;(void)c;}
 static void close_handle(uint64_t *h){if(*h)pxa_close_handle(*h);*h=0;}
-static uint64_t micros(void){static uint64_t n=100;return ++n;}
+static uint64_t test_clock=100,io_cost_us;
+static uint64_t micros(void){return ++test_clock;}
 static void release_input(void){}
 static unsigned resets,machine;
 static void app_state_reset_output(void){++resets;}
@@ -50,6 +51,9 @@ static void app_state_log(const char *s,...){(void)s;}
 #include "../state_slots.h"
 static DIR *directory;
 static unsigned queued,io_calls,fail_write,fail_rename;
+static unsigned would_block_period=5;
+static unsigned rejected_read,rejected_write;
+static int reject_large_read,reject_large_write;
 static pxa_event_t response;
 static uint8_t reply[256];
 #define FILE_HANDLE(fd) (UINT64_C(0x100000000)|(unsigned)(fd))
@@ -84,22 +88,33 @@ int32_t pxa_call(uint32_t route,uint64_t token,const uint8_t *data,uint32_t size
  return 0;
 }
 int32_t pxa_io(uint64_t handle,uint32_t op,uint8_t *data,uint32_t bytes){
+ test_clock+=io_cost_us;
+ if(bytes>4096 && op==PXA_FS_IO_WRITE && reject_large_write){++rejected_write;return PXA_STATUS_INVALID_ARGUMENT;}
+ if(bytes>4096 && op==PXA_FS_IO_READ && reject_large_read){++rejected_read;return PXA_STATUS_UNSUPPORTED;}
  if(op==PXA_FS_IO_WRITE && fail_write){fail_write=0;return PXA_STATUS_IO_ERROR;}
- if(++io_calls%5==0)return PXA_STATUS_WOULD_BLOCK;
+ ++io_calls;
+ if(would_block_period && io_calls%would_block_period==0)return PXA_STATUS_WOULD_BLOCK;
  if(bytes>997)bytes=997;
  return op==PXA_FS_IO_WRITE?write((int)(uint32_t)handle,data,bytes):read((int)(uint32_t)handle,data,bytes);
 }
-static void drain(void){unsigned guard=100000;while((queued || slot_phase) && --guard){if(queued){queued=0;pxa_event_t e=response;uint8_t copy[256];memcpy(copy,reply,response.payload_size);e.payload=copy;assert(slots_event(&e));}slots_tick();}assert(guard);}
+static void dispatch(void){assert(queued);queued=0;pxa_event_t e=response;uint8_t copy[256];memcpy(copy,reply,response.payload_size);e.payload=copy;assert(slots_event(&e));}
+static void drain(void){unsigned guard=100000;while((queued || slot_phase) && --guard){if(queued)dispatch();slots_tick();}assert(guard);}
 static unsigned files(unsigned temporary){DIR *d=opendir("states");assert(d);unsigned count=0;struct dirent *e;while((e=readdir(d)))if(e->d_name[0]!='.' && (!!strstr(e->d_name,".tmp")==temporary))++count;closedir(d);return count;}
 int main(void){
  char temp[]="/tmp/pxa-state-test-XXXXXX";assert(mkdtemp(temp));assert(!chdir(temp));
  save_pending=1;slots_open();assert(slot_open_pending && mode==PAUSED);save_pending=0;slots_tick();drain();assert(mode==STATES && !slot_total);
- machine=42;slot_new();assert(!files(0));drain();assert(slot_total==1 && files(0)==1 && !files(1));
- machine=81;slot_new();drain();assert(slot_total==2 && files(0)==2);
+ machine=42;reject_large_write=1;slot_new();assert(!files(0));drain();
+ assert(rejected_write==1 && slot_total==1 && files(0)==1 && !files(1));reject_large_write=0;
+ machine=81;slot_new();dispatch();assert(slot_phase==3);io_calls=0;io_cost_us=2500;
+ slots_tick();assert(io_calls==2 && slot_phase==3 && slot_used==1994 && files(0)==1);
+ io_cost_us=0;would_block_period=0;slots_tick();
+ assert(io_calls==18 && slot_phase==3 && slot_used==17946 && files(0)==1);
+ would_block_period=5;drain();assert(slot_total==2 && files(0)==2);
  slot_selected=1;slot_delete();assert(slot_delete_pending && files(0)==2);slot_delete();drain();assert(slot_total==1 && files(0)==1);
  machine=81;slot_new();drain();assert(slot_total==2);
  char first[128];snprintf(first,sizeof(first),"states/%s",slot_names[0]);
- slot_load(0);drain();assert(mode==PAUSED && resets==1);unsigned expected=machine;
+ reject_large_read=1;slot_load(0);drain();
+ assert(rejected_read==1 && mode==PAUSED && resets==1);reject_large_read=0;unsigned expected=machine;
  slots_open();drain();machine=199;slot_load(0);drain();assert(machine==expected && resets==2);
  slots_open();drain();fail_write=1;slot_new();drain();assert(slot_failed && files(0)==2 && !files(1));
  fail_rename=1;slot_new();drain();assert(slot_failed && files(0)==2 && !files(1));
@@ -110,5 +125,5 @@ int main(void){
  slots_open();drain();char bad[128];snprintf(bad,sizeof(bad),"states/%s",slot_names[0]);int fd=open(bad,O_WRONLY);assert(fd>=0 && lseek(fd,-1,SEEK_END)>0 && write(fd,"!",1)==1);close(fd);
  machine=233;slot_load(0);drain();assert(slot_failed && machine==233 && resets==3);
  DIR *d=opendir("states");struct dirent *e;while((e=readdir(d)))if(e->d_name[0]!='.'){char p[300];snprintf(p,sizeof(p),"states/%s",e->d_name);assert(!unlink(p));}closedir(d);assert(!rmdir("states"));assert(!chdir("/"));assert(!rmdir(temp));
- puts("PASS: 1105 slots with bounded cache, async short/WouldBlock IO, atomic commits, save failures, corrupt input and deferred battery flush");
+ puts("PASS: 1105 bounded slots, I/O deadline and legacy caps, short/WouldBlock I/O, atomic commits, corrupt input and deferred battery flush");
 }

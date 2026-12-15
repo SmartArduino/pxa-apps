@@ -12,6 +12,44 @@ static uint16_t blend(unsigned back,unsigned front,unsigned alpha) {
     unsigned b=((back&31)*(8-alpha)+(front&31)*alpha+4)/8;
     return r|g|b;
 }
+
+static bool inside_corner(int x, int y, int width, int height, int radius) {
+    if (x < 0 || y < 0 || x >= width || y >= height) return false;
+    int dx = x < radius ? radius - x - 1 : (x >= width - radius ? x - (width - radius) : 0);
+    int dy = y < radius ? radius - y - 1 : (y >= height - radius ? y - (height - radius) : 0);
+    return dx * dx + dy * dy < radius * radius;
+}
+
+static void check_mask_shape(const emu_controls_t *c) {
+    assert(c->mask_ready && c->mask_used && c->mask_used <= sizeof(c->mask));
+    for (unsigned i = 0; i < EMU_CONTROLS_COUNT; ++i) {
+        const emu_control_button_t *b = &c->buttons[i];
+        const uint8_t *runs = c->mask + b->mask_offset;
+        int radius = emu_touch_px(i >= 6 ? 11 : 6, c->scale_q16);
+        if (radius > b->w / 2) radius = b->w / 2;
+        if (radius > b->h / 2) radius = b->h / 2;
+        if (radius < 1) radius = 1;
+        for (int y = 0; y < b->h; ++y) {
+            assert(runs < c->mask + c->mask_used);
+            unsigned count = *runs++;
+            int x = 0;
+            for (unsigned run = 0; run < count; ++run) {
+                assert(runs < c->mask + c->mask_used);
+                unsigned code = *runs++;
+                int end = x + (int)(code >> 2) + 1;
+                assert(end <= b->w);
+                for (; x < end; ++x) {
+                    unsigned part = code & 3u;
+                    if (part == 3) continue; /* Glyph pixels cover the button shape. */
+                    unsigned expected = !inside_corner(x, y, b->w, b->h, radius) ? 0 :
+                        inside_corner(x - 1, y - 1, b->w - 2, b->h - 2, radius - 1) ? 1 : 2;
+                    assert(part == expected);
+                }
+            }
+            assert(x == b->w);
+        }
+    }
+}
 int main(void) {
     const unsigned sizes[][2]={{200,160},{296,240},{320,240},{240,320},{480,480},{800,480},
                                {480,854},{854,480},{854,854}};
@@ -19,7 +57,7 @@ int main(void) {
     for(unsigned n=0;n<sizeof(sizes)/sizeof(*sizes);++n) {
         unsigned w=sizes[n][0],h=sizes[n][1],stride=w+7;
         emu_controls_init(c,w,h,(emu_display_rect_t){8,4,w-16,h-8});c->stride=stride;
-        assert(c->mask_used && c->mask_used<=EMU_CONTROLS_MASK_BYTES);
+        assert(!c->mask_ready && !c->mask_used);
         emu_touch_rect_t expected[EMU_TOUCH_COUNT];
         emu_touch_layout(expected,c->safe.width,c->safe.height,EMU_CONTROLLER_STYLE,c->safe.x,c->safe.y);
         for(unsigned i=0;i<EMU_CONTROLS_COUNT;++i) {
@@ -57,7 +95,9 @@ int main(void) {
             }
             if(!frame)for(size_t i=0;i<pixels;++i)b[i]=a[i];
             emu_controls_clear_bars(c,b,&view);
-            emu_controls_draw(c,a,pressed);emu_controls_draw(c,b,pressed);
+            emu_controls_draw(c,a,pressed);
+            if (!frame) check_mask_shape(c);
+            emu_controls_draw(c,b,pressed);
             assert(!memcmp(a,b,pixels*2));
         }
         if(!n)for(unsigned i=0;i<EMU_CONTROLS_COUNT;++i)for(unsigned part=1;part<=3;++part) {
@@ -78,6 +118,11 @@ int main(void) {
         assert(c->buttons[0].x==button_x+1);
         assert(c->cached_alpha!=alpha && c->alpha==alpha && c->stride==stride);
         assert(c->controller_hidden && !emu_controls_hit(c,w/2,h/2));
+        emu_controls_draw(c,a,0);
+        assert(!c->mask_ready && !c->mask_used);
+        c->controller_hidden=0;
+        emu_controls_draw(c,a,0);
+        check_mask_shape(c);
         free(a);free(b);
     }
     free(c);

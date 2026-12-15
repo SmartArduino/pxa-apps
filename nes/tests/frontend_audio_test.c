@@ -1,7 +1,8 @@
 /* GPL-2.0-or-later: exercise the frontend through real PXA event codecs. */
 #include "../main.c"
 #include <assert.h>
-#include "../../common/emulator/tests/library_contract.h"
+#define EMU_LIBRARY_TEST_NO_MEDIA_TIMEOUT /* NES only displays the optional reply. */
+
 static unsigned calls[20][8],closed,io_calls;
 static uint32_t rejected_route;
 static int io_result=PXA_STATUS_WOULD_BLOCK;
@@ -28,6 +29,9 @@ static void reset(void) {
     memset(calls,0,sizeof(calls));closed=io_calls=rejected_route=0;
     io_result=PXA_STATUS_WOULD_BLOCK;audio_dropped=0;nes_audio_fifo_clear(&audio_fifo);
 }
+#define EMU_TEST_LEGACY_RETURN 1
+#include "../../common/emulator/tests/library_contract.h"
+#undef EMU_TEST_LEGACY_RETURN
 static void send_event(unsigned service,unsigned op,uint64_t token,const uint8_t *p,unsigned n) {
     uint8_t packet[160];uint32_t bytes;
     assert(pxa_build_message(packet,sizeof(packet),service,op,token,p,n,&bytes));
@@ -78,10 +82,10 @@ static void test_i18n(void) {
     assert(!strcmp(UI_TITLE,"NES Emulator") && !strcmp(controls.buttons[6].label,"MENU"));
     char formatted[112];format_number(PXA_MSG_UI_DISPLAY,"frames",2,formatted,sizeof(formatted));
     assert(!strcmp(formatted,"Frame interval: 2"));
-    mode=PLAYING;controls.alpha=5;controls.controller_hidden=1;pad[0]=64;
+    mode=PLAYING;controls.alpha=5;controls.controller_hidden=1;game_input.pad[0]=64;
     locale_event("zh-CN");
     assert(!strcmp(UI_TITLE,"NES模拟器") && !strcmp(controls.buttons[6].label,"MENU"));
-    assert(mode==PLAYING && controls.alpha==5 && controls.controller_hidden && pad[0]==64);
+    assert(mode==PLAYING && controls.alpha==5 && controls.controller_hidden && game_input.pad[0]==64);
     format_number(PXA_MSG_UI_KEYS_ALPHA,"opacity",63,formatted,sizeof(formatted));
     assert(!strcmp(formatted,"按键：不透明度 63%"));
     video_renderer.valid[0]=video_renderer.valid[1]=1;locale_event("zh-CN");
@@ -111,13 +115,16 @@ static void test_controller_menus(void) {
     reset();mode=MENU;count=2;selected=1;page=0;scan_pending=0;
     press(PXA_CONTROLLER_DOWN);assert(menu_focus==1 && selected==1);
     press(PXA_CONTROLLER_RIGHT);assert(menu_focus==MENU_FOCUS_IMPORT);
+    press(PXA_CONTROLLER_RIGHT);assert(menu_focus==MENU_FOCUS_FOLDER);
     press(PXA_CONTROLLER_RIGHT);assert(menu_focus==MENU_FOCUS_EXIT);
+    press(PXA_CONTROLLER_LEFT);assert(menu_focus==MENU_FOCUS_FOLDER);
     press(PXA_CONTROLLER_LEFT);assert(menu_focus==MENU_FOCUS_IMPORT);
     press(PXA_CONTROLLER_LEFT);assert(menu_focus==MENU_FOCUS_REFRESH);
     press(PXA_CONTROLLER_UP);assert(!menu_focus && selected==1);
     press(PXA_CONTROLLER_DOWN);press(PXA_CONTROLLER_A);assert(scan_pending && mode==MENU);
     reset();mode=MENU;count=0;scan_pending=0;
     press(PXA_CONTROLLER_RIGHT);assert(menu_focus==MENU_FOCUS_IMPORT);
+    press(PXA_CONTROLLER_RIGHT);assert(menu_focus==MENU_FOCUS_FOLDER);
     press(PXA_CONTROLLER_RIGHT);assert(menu_focus==MENU_FOCUS_EXIT);
     press(PXA_CONTROLLER_A);assert(exit_requested==1);
     reset();mode=MENU;count=0;scan_pending=0;
@@ -142,6 +149,8 @@ static void test_controller_menus(void) {
     press(PXA_CONTROLLER_UP);assert(!slot_focus && slot_selected==39);
     press(PXA_CONTROLLER_B);assert(mode==PAUSED);
     test_library_contract("nes");
+    test_folder_contract();
+    test_legacy_library_return();
     test_menu_contract();
     puts("PASS: controller library/footer/empty/snapshot focus, confirm/back and menu-only repeat");
 }
@@ -266,11 +275,20 @@ int main(void) {
     pointer(&dp);dp.phase=PXA_POINTER_UP;pointer(&dp);assert(audio_requested);dp.phase=PXA_POINTER_DOWN;
     mode=PLAYING;nes_controls_init(&controls,width,height,colors);
     dp.pointer_id=0;dp.x=(controls.buttons[1].x+controls.buttons[1].w/2)*65536/88474;dp.y=(controls.buttons[1].y+controls.buttons[1].h/2)*65536/88474;
-    pointer(&dp);assert(touches[0]==128);
+    pointer(&dp);assert(game_input.touches[0]==128);
     dp.pointer_id=1;dp.x=(controls.buttons[8].x+controls.buttons[8].w/2)*65536/88474;dp.y=(controls.buttons[8].y+controls.buttons[8].h/2)*65536/88474;
-    pointer(&dp);assert(touches[1]==1 && touches[0]==128);
-    dp.phase=PXA_POINTER_CANCEL;pointer(&dp);assert(!touches[1] && touches[0]==128);
-    dp.pointer_id=0;pointer(&dp);assert(!touches[0]);
+    pointer(&dp);assert(game_input.touches[1]==1 && game_input.touches[0]==128);
+    dp.phase=PXA_POINTER_CANCEL;pointer(&dp);assert(!game_input.touches[1] && game_input.touches[0]==128);
+    dp.pointer_id=0;pointer(&dp);assert(!game_input.touches[0]);
+    assert(!emu_frame_consume(&game_input).player1);
+    dp.phase = PXA_POINTER_DOWN;
+    pointer(&dp);
+    const uint16_t tapped = game_input.touches[0];
+    assert(tapped);
+    dp.phase = PXA_POINTER_UP;
+    pointer(&dp);
+    assert(emu_frame_consume(&game_input).player1 == tapped);
+    assert(!emu_frame_consume(&game_input).player1);
     width=296;height=240;input_scale=1;input_density_q16=65536;
     reset();test_theme_contract();test_i18n();test_scaled_library();test_system_menu();test_scroll_and_exit();test_controller_menus();
     reset();tap_sound();tap_sound();assert(audio_requested && !audio && redraw);

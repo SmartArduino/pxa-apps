@@ -13,7 +13,8 @@ typedef struct {
     unsigned view_x,view_y,view_width,view_height;
     uint8_t sx[NES_DISPLAY_MAX_WIDTH],sy[NES_DISPLAY_MAX_HEIGHT];
     uint16_t xedge[33],yedge[31];
-    uint32_t dirty[2][30],overlay[30];
+    uint32_t dirty[2][30];
+    uint32_t repeat_style_rows[(NES_DISPLAY_MAX_HEIGHT+31)/32];
     uint32_t button_overlay[NES_CONTROLS_COUNT][30];
     uint8_t valid[2],alpha[2],pressed[2],history_valid;
     uint8_t *history;

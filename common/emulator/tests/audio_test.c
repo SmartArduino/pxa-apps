@@ -50,6 +50,31 @@ static void continuous_stream(void) {
     puts("PASS: five-second streaming, 5 sample rates, mono/stereo, arbitrary chunks and full-scale transitions");
 }
 
+static void half_rate_mono_matches_stereo(void) {
+    int16_t input[64], mono[32], stereo[64];
+    for (unsigned i = 0; i < 32; ++i) {
+        input[i * 2] = (int16_t)(INT16_MIN + i * 2001);
+        input[i * 2 + 1] = (int16_t)(INT16_MAX - i * 1821);
+    }
+    emu_audio_t a, b;
+    emu_audio_start(&a, 16000, 1);
+    emu_audio_start(&b, 16000, 2);
+    assert(a.step == 2u * 65536);
+    for (unsigned n = 0; n < 1000; ++n) {
+        unsigned frames = n * 11u % 33;
+        unsigned capacity = n % 7 ? 32 : n % 3;
+        memset(mono, 0x5a, sizeof(mono));
+        unsigned count = emu_audio_convert(&a, input, frames, mono, capacity);
+        assert(count == emu_audio_convert(&b, input, frames, stereo, capacity));
+        for (unsigned i = 0; i < count && i < capacity; ++i)
+            assert(mono[i] == ((int32_t)stereo[i * 2] + stereo[i * 2 + 1]) / 2);
+        for (unsigned i = count < capacity ? count : capacity; i < 32; ++i)
+            assert(mono[i] == 0x5a5a);
+        assert(a.phase == b.phase && a.fade_remaining == b.fade_remaining);
+        assert(!memcmp(a.previous, b.previous, sizeof(a.previous)));
+    }
+}
+
 int main(void) {
     /* A 1 kHz tone at the core rate must survive the streaming conversion. */
     static int16_t source[FRAMES * 2];
@@ -93,6 +118,7 @@ int main(void) {
         return 1;
     }
     continuous_stream();
+    half_rate_mono_matches_stereo();
     printf("PASS\n");
     return 0;
 }

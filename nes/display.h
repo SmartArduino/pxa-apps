@@ -31,7 +31,7 @@ static inline nes_display_rect_t nes_display_safe_rect(unsigned w,unsigned h,
 }
 
 /* Match the physical panel so the Host can copy without scaling/interpolation.
- * The game renderer paints at most 256x240; static bars stay in each buffer. */
+ * The game renderer fits the source aspect ratio within the safe area. */
 static inline unsigned nes_display_canvas(unsigned *width,unsigned *height) {
     if(*width<200 || *height<160 || *width>NES_DISPLAY_MAX_WIDTH ||
        *height>NES_DISPLAY_MAX_HEIGHT ||

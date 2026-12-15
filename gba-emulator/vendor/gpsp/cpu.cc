@@ -605,6 +605,25 @@ static __attribute__((noinline)) u64 arm_shift_operand_flags(u32 opcode,u32 c_fl
   reg[REG_CPSR] = (n_flag << 31) | (z_flag << 30) | (c_flag << 29) |          \
    (v_flag << 28) | (reg[REG_CPSR] & 0xFF)                                    \
 
+/* One mask per NZCV combination. A conditional instruction reads one bit,
+ * which also lets targets with bit extraction lower the test directly. */
+static constexpr u16 arm_condition_mask(unsigned flags)
+{
+  const bool n = flags & 8, z = flags & 4, c = flags & 2, v = flags & 1;
+  const bool hi = c && !z, ge = n == v, gt = !z && ge;
+  return z | (!z << 1) | (c << 2) | (!c << 3) |
+         (n << 4) | (!n << 5) | (v << 6) | (!v << 7) |
+         (hi << 8) | (!hi << 9) | (ge << 10) | (!ge << 11) |
+         (gt << 12) | (!gt << 13) | (1 << 14);
+}
+
+static constexpr u16 arm_condition_masks[16] = {
+  arm_condition_mask(0), arm_condition_mask(1), arm_condition_mask(2), arm_condition_mask(3),
+  arm_condition_mask(4), arm_condition_mask(5), arm_condition_mask(6), arm_condition_mask(7),
+  arm_condition_mask(8), arm_condition_mask(9), arm_condition_mask(10), arm_condition_mask(11),
+  arm_condition_mask(12), arm_condition_mask(13), arm_condition_mask(14), arm_condition_mask(15),
+};
+
 #define check_pc_region()                                                     \
   new_pc_region = (reg[REG_PC] >> 15);                                        \
   if(new_pc_region != pc_region)                                              \
@@ -932,6 +951,20 @@ template<unsigned bits> static inline bool store_plain_memory(u32 address, u32 v
 #endif
 }
 
+/* Unmapped, unaligned and hardware reads share one slow path per width.
+ * Keeping the open-bus PC adjustment here avoids duplicating it in each
+ * ARM and Thumb memory opcode. */
+template<auto read>
+static __attribute__((noinline)) u32 read_cpu_bus(u32 address, bool special_io)
+{
+  if (!special_io) return read(address);
+  const u32 next_pc = reg[REG_PC];
+  reg[REG_PC] -= (reg[REG_CPSR] & 0x20) ? 2 : 4;
+  const u32 value = read(address);
+  reg[REG_PC] = next_pc;
+  return value;
+}
+
 #define fast_read_memory(size, type, addr, dest, readfn)                      \
 {                                                                             \
   u8 *map;                                                                    \
@@ -954,17 +987,7 @@ template<unsigned bits> static inline bool store_plain_memory(u32 address, u32 v
      !(map = memory_map_read[_address >> 15])        /* Unmapped memory */    \
   )                                                                           \
   {                                                                           \
-    if (_io_handler)                                                          \
-    {                                                                         \
-      /* The interpreter has already advanced PC for this instruction.        \
-       * read_open* expects the current instruction PC, like dynarec stubs. */ \
-      u32 _saved_pc = reg[REG_PC];                                            \
-      reg[REG_PC] -= (reg[REG_CPSR] & 0x20) ? 2 : 4;                         \
-      dest = (type)(readfn)(_address);                                        \
-      reg[REG_PC] = _saved_pc;                                                \
-    }                                                                         \
-    else                                                                      \
-      dest = (type)(readfn)(_address);                                        \
+    dest = (type)read_cpu_bus<readfn>(_address, _io_handler);                  \
   }                                                                           \
   else                                                                        \
   {                                                                           \
@@ -1009,15 +1032,7 @@ template<unsigned bits> static inline bool store_plain_memory(u32 address, u32 v
   }                                                                           \
   else                                                                        \
   {                                                                           \
-    if (_io_handler)                                                          \
-    {                                                                         \
-      u32 _saved_pc = reg[REG_PC];                                            \
-      reg[REG_PC] -= (reg[REG_CPSR] & 0x20) ? 2 : 4;                         \
-      dest = read_memory32(_address);                                         \
-      reg[REG_PC] = _saved_pc;                                                \
-    }                                                                         \
-    else                                                                      \
-      dest = read_memory32(_address);                                         \
+    dest = read_cpu_bus<read_memory32>(_address, _io_handler);                 \
   }                                                                           \
 }                                                                             \
 
@@ -1096,6 +1111,41 @@ template<unsigned bits> static inline bool store_plain_memory(u32 address, u32 v
 typedef enum { AccLoad, AccStore } AccMode;
 typedef enum { AddrPreInc, AddrPreDec, AddrPostInc, AddrPostDec } AddrMode;
 
+template<AccMode mode, bool thumb>
+static inline bool transfer_wram_words(u32 address, u32 reglist, u32 count,
+                                       s32 &cycles_remaining)
+{
+#if defined(HAVE_DYNAREC) || defined(MEMORY_STATS_ANALYZE)
+  return false;
+#else
+  const unsigned region = address >> 24;
+  if (!count || (region != 2 && region != 3)) return false;
+  const u32 capacity = region == 2 ? 0x40000 : 0x8000;
+  const u32 offset = address & (capacity - 1);
+  /* A block that crosses a physical mirror or bus region must use the bus
+   * handlers for each word. Inside WRAM all words have the same wait state. */
+  if (offset + count * 4 > capacity) return false;
+  u8 *base = region == 2 ? ewram : iwram + 0x8000;
+  auto *words = (u32 *)(((uintptr_t)base + offset) & ~(uintptr_t)3);
+  cycles_remaining -= (s32)(count * ws_cyc_seq[region][1]);
+  if (mode == AccStore) fusion_write_barrier();
+
+  u32 remaining = reglist & (thumb ? 0xffu : 0x7fffu);
+  while (remaining) {
+    const unsigned index = __builtin_ctz(remaining);
+    remaining &= remaining - 1;
+    if (mode == AccLoad) reg[index] = eswap32(*words++);
+    else *words++ = eswap32(reg[index]);
+  }
+  const unsigned last = thumb && mode == AccStore ? REG_LR : REG_PC;
+  if (reglist & (1u << last)) {
+    if (mode == AccLoad) reg[last] = eswap32(*words);
+    else *words = eswap32(reg[last] + (thumb ? 0 : 4));
+  }
+  return true;
+#endif
+}
+
 template<AccMode mode, bool writeback, bool sbit, AddrMode addr_mode>
 inline cpu_alert_type exec_arm_block_mem(u32 rn, u32 reglist, s32 &cycles_remaining) {
   cpu_alert_type cpu_alert = CPU_ALERT_NONE;
@@ -1135,8 +1185,9 @@ inline cpu_alert_type exec_arm_block_mem(u32 rn, u32 reglist, s32 &cycles_remain
 
   arm_pc_offset(4);  // Advance PC
 
-  for (u32 i = 0; i < 16; i++)  {
-    if ((reglist >> i) & 0x01) {
+  if (!transfer_wram_words<mode, false>(address, reglist, numops, cycles_remaining)) {
+    for (u32 pending = reglist; pending; pending &= pending - 1) {
+      const unsigned i = __builtin_ctz(pending);
       if (mode == AccLoad) {
         load_aligned32(address, reg[i]);
       } else {
@@ -1164,6 +1215,15 @@ inline cpu_alert_type exec_thumb_block_mem(u32 rn, u32 reglist, s32 &cycles_rema
 
   // Calcualte base address.
   u32 base = reg[rn];
+  if (mode == AccLoad && addr_mode == AddrPostInc &&
+      reglist && reglist <= 0xff && !(reglist & (reglist - 1))) {
+    // LDMIA with a single low register (also POP). Writeback precedes
+    // the load so a list containing its base leaves the loaded value.
+    reg[rn] = base + 4;
+    thumb_pc_offset(2);
+    load_aligned32(base & ~3u, reg[__builtin_ctz(reglist)]);
+    return cpu_alert;
+  }
   u32 numops = bit_count[reglist & 0xFF] + (bit_count[reglist >> 8] ? 1 : 0);
   s32 addr_off = (addr_mode == AddrPreInc || addr_mode == AddrPostInc) ? 4 : -4;  // Address incr/decr amount.
   u32 endaddr = base + addr_off * numops;
@@ -1183,28 +1243,23 @@ inline cpu_alert_type exec_thumb_block_mem(u32 rn, u32 reglist, s32 &cycles_rema
 
   thumb_pc_offset(2);  // Advance PC
 
-  if (mode == AccLoad) {
-    for (u32 i = 0; i < 8; i++)  {
-      if ((reglist >> i) & 0x01) {
+  if (!transfer_wram_words<mode, true>(address, reglist, numops, cycles_remaining)) {
+    for (u32 pending = reglist & 0xff; pending; pending &= pending - 1) {
+      const unsigned i = __builtin_ctz(pending);
+      if (mode == AccLoad) {
         load_aligned32(address, reg[i]);
-        address += 4;
-      }
-    }
-    if (reglist & (1 << REG_PC)) {
-      load_aligned32(address, reg[REG_PC]);
-      reg[REG_PC] &= ~0x01;
-    }
-  } else {
-    for (u32 i = 0; i < 8; i++)  {
-      if ((reglist >> i) & 0x01) {
+      } else {
         store_aligned32(address, reg[i]);
-        address += 4;
       }
+      address += 4;
     }
-    if (reglist & (1 << REG_LR)) {
+    if (mode == AccLoad && (reglist & (1 << REG_PC))) {
+      load_aligned32(address, reg[REG_PC]);
+    } else if (mode == AccStore && (reglist & (1 << REG_LR))) {
       store_aligned32(address, reg[REG_LR]);
     }
   }
+  if (mode == AccLoad && (reglist & (1 << REG_PC))) reg[REG_PC] &= ~0x01;
 
   if (!writeback_first)
     reg[rn] = endaddr;
@@ -1237,7 +1292,6 @@ inline cpu_alert_type exec_thumb_block_mem(u32 rn, u32 reglist, s32 &cycles_rema
   c_flag |= (dest < _sc);                                                     \
   calculate_flags_add(dest, _sa, _sb);                                        \
   reg[dest_reg] = dest;                                                       \
-  thumb_pc_offset(2);                                                         \
 }                                                                             \
 
 #define thumb_add_noflags(type, dest_reg, src_a, src_b)                       \
@@ -1257,7 +1311,6 @@ inline cpu_alert_type exec_thumb_block_mem(u32 rn, u32 reglist, s32 &cycles_rema
   u32 dest = _sa + (~_sb) + _sc;                                              \
   calculate_flags_sub(dest, _sa, _sb, _sc);                                   \
   reg[dest_reg] = dest;                                                       \
-  thumb_pc_offset(2);                                                         \
 }                                                                             \
 
 // Affects N/Z flags
@@ -1268,7 +1321,6 @@ inline cpu_alert_type exec_thumb_block_mem(u32 rn, u32 reglist, s32 &cycles_rema
   u32 dest = expr;                                                            \
   calculate_flags_logic(dest);                                                \
   reg[dest_reg] = dest;                                                       \
-  thumb_pc_offset(2);                                                         \
 }                                                                             \
 
 // Decode types: shift, alu_op
@@ -1397,7 +1449,6 @@ inline cpu_alert_type exec_thumb_block_mem(u32 rn, u32 reglist, s32 &cycles_rema
   thumb_shift_##op_type##_##value_type();                                     \
   calculate_flags_logic(dest);                                                \
   reg[rd] = dest;                                                             \
-  thumb_pc_offset(2);                                                         \
 }                                                                             \
 
 #define thumb_test_add(type, src_a, src_b)                                    \
@@ -1408,7 +1459,6 @@ inline cpu_alert_type exec_thumb_block_mem(u32 rn, u32 reglist, s32 &cycles_rema
   u32 dest = _sa + _sb;                                                       \
   c_flag = (dest < _sb);                                                      \
   calculate_flags_add(dest, src_a, src_b);                                    \
-  thumb_pc_offset(2);                                                         \
 }                                                                             \
 
 #define thumb_test_sub(type, src_a, src_b)                                    \
@@ -1418,7 +1468,6 @@ inline cpu_alert_type exec_thumb_block_mem(u32 rn, u32 reglist, s32 &cycles_rema
   const u32 _sb = src_b;                                                      \
   u32 dest = _sa - _sb;                                                       \
   calculate_flags_sub(dest, src_a, src_b, 1);                                 \
-  thumb_pc_offset(2);                                                         \
 }                                                                             \
 
 #define thumb_test_logic(type, expr)                                          \
@@ -1426,24 +1475,7 @@ inline cpu_alert_type exec_thumb_block_mem(u32 rn, u32 reglist, s32 &cycles_rema
   thumb_decode_##type();                                                      \
   u32 dest = expr;                                                            \
   calculate_flags_logic(dest);                                                \
-  thumb_pc_offset(2);                                                         \
 }
-
-#define thumb_hireg_op(expr)                                                  \
-{                                                                             \
-  thumb_pc_offset(4);                                                         \
-  thumb_decode_hireg_op();                                                    \
-  u32 dest = expr;                                                            \
-  thumb_pc_offset(-2);                                                        \
-  if(rd == 15)                                                                \
-  {                                                                           \
-    reg[REG_PC] = dest & ~0x01;                                               \
-  }                                                                           \
-  else                                                                        \
-  {                                                                           \
-    reg[rd] = dest;                                                           \
-  }                                                                           \
-}                                                                             \
 
 // Operation types: imm, mem_reg, mem_imm
 

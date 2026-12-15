@@ -28,7 +28,9 @@
 
 #include <pico/pico_int.h>
 #include <cpu/drc/cmn.h>
+#include <stdlib.h>
 #include "compiler.h"
+#include "rom_pager.h"
 
 #define SVP_CYCLES_LINE 850
 
@@ -55,7 +57,17 @@ static void PicoSVPReset(void)
 {
 	elprintf(EL_SVP, "SVP reset");
 
-	memcpy(svp->iram_rom + 0x800, Pico.rom + 0x800, 0x20000 - 0x800);
+	if (md_rom_active) {
+		/* A paged ROM can expose one 4 KiB page at a time. */
+		for (size_t offset = 0x800; offset < sizeof(svp->iram_rom); ) {
+			size_t bytes = 4096 - (offset & 4095);
+			memcpy(svp->iram_rom + offset, md_rom_pointer(offset, UINT32_MAX), bytes);
+			offset += bytes;
+		}
+	}
+	else {
+		memcpy(svp->iram_rom + 0x800, Pico.rom + 0x800, 0x20000 - 0x800);
+	}
 	ssp1601_reset(&svp->ssp1601);
 #ifdef _SVP_DRC
 	if ((PicoIn.opt & POPT_EN_DRC) && svp_dyn_ready)
@@ -96,7 +108,13 @@ static int PicoSVPDma(u32 source, int len, unsigned short **base, u32 *mask)
 {
 	if (source < Pico.romsize) // Rom
 	{
-		*base = (unsigned short *)(Pico.rom + (source & 0xfe0000));
+		if (md_rom_active)
+		{
+			u32 delayed = (source & 0xfe0000) | ((source - 2) & 0x1ffff);
+			*base = md_rom_dma_prepare(delayed, (unsigned)len);
+		}
+		else
+			*base = (unsigned short *)(Pico.rom + (source & 0xfe0000));
 		*mask = 0x1ffff;
 		return source - 2;
 	}
@@ -128,30 +146,40 @@ static void PicoSVPExit(void)
 #ifdef _SVP_DRC
 	ssp1601_dyn_exit();
 #endif
+	if (md_rom_active)
+		free(svp);
+	svp = NULL;
+	carthw_chunks = NULL;
 }
 
 
-void PicoSVPStartup(void)
+int PicoSVPStartup(void)
 {
-	int ret;
-
 	elprintf(EL_STATUS, "SVP startup");
 
-	ret = PicoCartResize(Pico.romsize + sizeof(*svp));
-	if (ret != 0) {
-		elprintf(EL_STATUS|EL_SVP, "OOM for SVP data");
-		return;
+	if (md_rom_active)
+		svp = calloc(1, sizeof(*svp));
+	else if (PicoCartResize(Pico.romsize + sizeof(*svp) + _Alignof(svp_t) - 1) == 0) {
+		uintptr_t address = (uintptr_t)(Pico.rom + Pico.romsize);
+		address = (address + _Alignof(svp_t) - 1) & ~((uintptr_t)_Alignof(svp_t) - 1);
+		svp = (svp_t *)address;
+		memset(svp, 0, sizeof(*svp));
 	}
-
-	svp = (void *) ((char *)Pico.rom + Pico.romsize);
-	memset(svp, 0, sizeof(*svp));
+	if (svp == NULL) {
+		elprintf(EL_STATUS|EL_SVP, "OOM for SVP data");
+		return -1;
+	}
 
 	// init SVP compiler
 	svp_dyn_ready = 0;
 #ifdef _SVP_DRC
 	if (PicoIn.opt & POPT_EN_DRC) {
-		if (ssp1601_dyn_startup())
-			return;
+		if (ssp1601_dyn_startup()) {
+			if (md_rom_active)
+				free(svp);
+			svp = NULL;
+			return -1;
+		}
 		svp_dyn_ready = 1;
 	}
 #endif
@@ -169,5 +197,6 @@ void PicoSVPStartup(void)
 	svp_states[2].ptr = &svp->ssp1601;
 	carthw_chunks = svp_states;
 	PicoIn.AHW |= PAHW_SVP;
+	return 0;
 }
 

@@ -35,7 +35,6 @@ set(EMU_ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/core.c" "${CMAKE_CURRENT_SOU
     "${EMU_PICO}/pico/sound/resampler.c"
     "${EMU_PICO}/pico/sound/sn76496.c"
     "${EMU_PICO}/pico/sound/ym2612.c"
-    "${EMU_PICO}/pico/sound/ym2413.c"
     "${EMU_PICO}/pico/sound/mix.c"
     "${EMU_PICO}/cpu/fame/famec.c"
     "${EMU_PICO}/cpu/cz80/cz80.c"

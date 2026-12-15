@@ -11,190 +11,214 @@
        interp_trace_instruction(reg[REG_PC], 0);
        #endif
 
-       switch((opcode >> 8) & 0xFF)
+       /* Register ALU operations share the current code page and fetch timing.
+        * A PC write, event, hook or page crossing ends sequential dispatch. */
+       if (opcode < 0x4700) {
+          u32 pc = reg[REG_PC];
+          const unsigned fetch_cycles = ws_cyc_seq[(pc >> 24) & 15][0];
+          do {
+             switch((opcode >> 8) & 0xFF)
+             {
+                case 0x00 ... 0x07:
+                   /* LSL rd, rs, offset */
+                   thumb_shift(shift, lsl, imm);
+                   break;
+
+                case 0x08 ... 0x0F:
+                   /* LSR rd, rs, offset */
+                   thumb_shift(shift, lsr, imm);
+                   break;
+
+                case 0x10 ... 0x17:
+                   /* ASR rd, rs, offset */
+                   thumb_shift(shift, asr, imm);
+                   break;
+
+                case 0x18:
+                case 0x19:
+                   /* ADD rd, rs, rn */
+                   thumb_add(add_sub, rd, reg[rs], reg[rn], 0);
+                   break;
+
+                case 0x1A:
+                case 0x1B:
+                   /* SUB rd, rs, rn */
+                   thumb_sub(add_sub, rd, reg[rs], reg[rn], 1);
+                   break;
+
+                case 0x1C:
+                case 0x1D:
+                   /* ADD rd, rs, imm */
+                   thumb_add(add_sub_imm, rd, reg[rs], imm, 0);
+                   break;
+
+                case 0x1E:
+                case 0x1F:
+                   /* SUB rd, rs, imm */
+                   thumb_sub(add_sub_imm, rd, reg[rs], imm, 1);
+                   break;
+
+                case 0x20 ... 0x27:
+                   /* MOV r0..7, imm */
+                   thumb_logic(imm, ((opcode >> 8) & 7), imm);
+                   break;
+
+                case 0x28 ... 0x2F:
+                   /* CMP r0..7, imm */
+                   thumb_test_sub(imm, reg[(opcode >> 8) & 7], imm);
+                   break;
+
+                case 0x30 ... 0x37:
+                   /* ADD r0..7, imm */
+                   thumb_add(imm, ((opcode >> 8) & 7), reg[(opcode >> 8) & 7], imm, 0);
+                   break;
+
+                case 0x38 ... 0x3F:
+                   /* SUB r0..7, imm */
+                   thumb_sub(imm, ((opcode >> 8) & 7), reg[(opcode >> 8) & 7], imm, 1);
+                   break;
+
+                case 0x40:
+                   switch((opcode >> 6) & 0x03)
+                   {
+                      case 0x00:
+                         /* AND rd, rs */
+                         thumb_logic(alu_op, rd, reg[rd] & reg[rs]);
+                         break;
+
+                      case 0x01:
+                         /* EOR rd, rs */
+                         thumb_logic(alu_op, rd, reg[rd] ^ reg[rs]);
+                         break;
+
+                      case 0x02:
+                         /* LSL rd, rs */
+                         thumb_shift(alu_op, lsl, reg);
+                         break;
+
+                      case 0x03:
+                         /* LSR rd, rs */
+                         thumb_shift(alu_op, lsr, reg);
+                         break;
+                   }
+                   break;
+
+                case 0x41:
+                   switch((opcode >> 6) & 0x03)
+                   {
+                      case 0x00:
+                         /* ASR rd, rs */
+                         thumb_shift(alu_op, asr, reg);
+                         break;
+
+                      case 0x01:
+                         /* ADC rd, rs */
+                         thumb_add(alu_op, rd, reg[rd], reg[rs], c_flag);
+                         break;
+
+                      case 0x02:
+                         /* SBC rd, rs */
+                         thumb_sub(alu_op, rd, reg[rd], reg[rs], c_flag);
+                         break;
+
+                      case 0x03:
+                         /* ROR rd, rs */
+                         thumb_shift(alu_op, ror, reg);
+                         break;
+                   }
+                   break;
+
+                case 0x42:
+                   switch((opcode >> 6) & 0x03)
+                   {
+                      case 0x00:
+                         /* TST rd, rs */
+                         thumb_test_logic(alu_op, reg[rd] & reg[rs]);
+                         break;
+
+                      case 0x01:
+                         /* NEG rd, rs */
+                         thumb_sub(alu_op, rd, 0, reg[rs], 1);
+                         break;
+
+                      case 0x02:
+                         /* CMP rd, rs */
+                         thumb_test_sub(alu_op, reg[rd], reg[rs]);
+                         break;
+
+                      case 0x03:
+                         /* CMN rd, rs */
+                         thumb_test_add(alu_op, reg[rd], reg[rs]);
+                         break;
+                   }
+                   break;
+
+                case 0x43:
+                   switch((opcode >> 6) & 0x03)
+                   {
+                      case 0x00:
+                         /* ORR rd, rs */
+                         thumb_logic(alu_op, rd, reg[rd] | reg[rs]);
+                         break;
+
+                      case 0x01:
+                         /* MUL rd, rs */
+                         thumb_logic(alu_op, rd, reg[rd] * reg[rs]);
+                         break;
+
+                      case 0x02:
+                         /* BIC rd, rs */
+                         thumb_logic(alu_op, rd, reg[rd] & (~reg[rs]));
+                         break;
+
+                      case 0x03:
+                         /* MVN rd, rs */
+                         thumb_logic(alu_op, rd, ~reg[rs]);
+                         break;
+                   }
+                   break;
+
+                case 0x44: /* ADD high registers */
+                case 0x45: /* CMP high registers */
+                case 0x46: /* MOV high registers */
+                {
+                   thumb_decode_hireg_op();
+                   const u32 right = rs == REG_PC ? pc + 4 : reg[rs];
+                   if ((opcode >> 8) == 0x45) {
+                      const u32 left = rd == REG_PC ? pc + 4 : reg[rd];
+                      const u32 difference = left - right;
+                      calculate_flags_sub(difference, left, right, 1);
+                   } else {
+                      u32 result = right;
+                      if ((opcode >> 8) == 0x44)
+                         result += rd == REG_PC ? pc + 4 : reg[rd];
+                      if (rd == REG_PC) {
+                         reg[REG_PC] = result & ~1u;
+                         goto thumb_charge_fetch;
+                      }
+                      reg[rd] = result;
+                   }
+                   break;
+                }
+             }
+             pc += 2;
+             reg[REG_PC] = pc;
+             if ((pc >> 15) != pc_region)
+                goto thumb_charge_fetch; /* The next region sets the wait state. */
+             cycles_remaining -= fetch_cycles;
+             if (pc == idle_loop_target_pc && cycles_remaining > 0) cycles_remaining = 0;
+             if (cycles_remaining <= 0 || pc == cheat_master_hook) goto thumb_step_finished;
+             using_instruction(thumb);
+             GBA_PROFILE_INSTRUCTION(1, pc);
+#ifdef TRACE_INSTRUCTIONS
+             interp_trace_instruction(pc, 0);
+#endif
+             opcode = cpu_readmap16(pc_address_block, pc & 0x7fff);
+          } while (opcode < 0x4700);
+       }
+
+       switch (opcode >> 8)
        {
-          case 0x00 ... 0x07:
-             /* LSL rd, rs, offset */
-             thumb_shift(shift, lsl, imm);
-             break;
-
-          case 0x08 ... 0x0F:
-             /* LSR rd, rs, offset */
-             thumb_shift(shift, lsr, imm);
-             break;
-
-          case 0x10 ... 0x17:
-             /* ASR rd, rs, offset */
-             thumb_shift(shift, asr, imm);
-             break;
-
-          case 0x18:
-          case 0x19:
-             /* ADD rd, rs, rn */
-             thumb_add(add_sub, rd, reg[rs], reg[rn], 0);
-             break;
-
-          case 0x1A:
-          case 0x1B:
-             /* SUB rd, rs, rn */
-             thumb_sub(add_sub, rd, reg[rs], reg[rn], 1);
-             break;
-
-          case 0x1C:
-          case 0x1D:
-             /* ADD rd, rs, imm */
-             thumb_add(add_sub_imm, rd, reg[rs], imm, 0);
-             break;
-
-          case 0x1E:
-          case 0x1F:
-             /* SUB rd, rs, imm */
-             thumb_sub(add_sub_imm, rd, reg[rs], imm, 1);
-             break;
-
-          case 0x20 ... 0x27:
-             /* MOV r0..7, imm */
-             thumb_logic(imm, ((opcode >> 8) & 7), imm);
-             break;
-
-          case 0x28 ... 0x2F:
-             /* CMP r0..7, imm */
-             thumb_test_sub(imm, reg[(opcode >> 8) & 7], imm);
-             break;
-
-          case 0x30 ... 0x37:
-             /* ADD r0..7, imm */
-             thumb_add(imm, ((opcode >> 8) & 7), reg[(opcode >> 8) & 7], imm, 0);
-             break;
-
-          case 0x38 ... 0x3F:
-             /* SUB r0..7, imm */
-             thumb_sub(imm, ((opcode >> 8) & 7), reg[(opcode >> 8) & 7], imm, 1);
-             break;
-
-          case 0x40:
-             switch((opcode >> 6) & 0x03)
-             {
-                case 0x00:
-                   /* AND rd, rs */
-                   thumb_logic(alu_op, rd, reg[rd] & reg[rs]);
-                   break;
-
-                case 0x01:
-                   /* EOR rd, rs */
-                   thumb_logic(alu_op, rd, reg[rd] ^ reg[rs]);
-                   break;
-
-                case 0x02:
-                   /* LSL rd, rs */
-                   thumb_shift(alu_op, lsl, reg);
-                   break;
-
-                case 0x03:
-                   /* LSR rd, rs */
-                   thumb_shift(alu_op, lsr, reg);
-                   break;
-             }
-             break;
-
-          case 0x41:
-             switch((opcode >> 6) & 0x03)
-             {
-                case 0x00:
-                   /* ASR rd, rs */
-                   thumb_shift(alu_op, asr, reg);
-                   break;
-
-                case 0x01:
-                   /* ADC rd, rs */
-                   thumb_add(alu_op, rd, reg[rd], reg[rs], c_flag);
-                   break;
-
-                case 0x02:
-                   /* SBC rd, rs */
-                   thumb_sub(alu_op, rd, reg[rd], reg[rs], c_flag);
-                   break;
-
-                case 0x03:
-                   /* ROR rd, rs */
-                   thumb_shift(alu_op, ror, reg);
-                   break;
-             }
-             break;
-
-          case 0x42:
-             switch((opcode >> 6) & 0x03)
-             {
-                case 0x00:
-                   /* TST rd, rs */
-                   thumb_test_logic(alu_op, reg[rd] & reg[rs]);
-                   break;
-
-                case 0x01:
-                   /* NEG rd, rs */
-                   thumb_sub(alu_op, rd, 0, reg[rs], 1);
-                   break;
-
-                case 0x02:
-                   /* CMP rd, rs */
-                   thumb_test_sub(alu_op, reg[rd], reg[rs]);
-                   break;
-
-                case 0x03:
-                   /* CMN rd, rs */
-                   thumb_test_add(alu_op, reg[rd], reg[rs]);
-                   break;
-             }
-             break;
-
-          case 0x43:
-             switch((opcode >> 6) & 0x03)
-             {
-                case 0x00:
-                   /* ORR rd, rs */
-                   thumb_logic(alu_op, rd, reg[rd] | reg[rs]);
-                   break;
-
-                case 0x01:
-                   /* MUL rd, rs */
-                   thumb_logic(alu_op, rd, reg[rd] * reg[rs]);
-                   break;
-
-                case 0x02:
-                   /* BIC rd, rs */
-                   thumb_logic(alu_op, rd, reg[rd] & (~reg[rs]));
-                   break;
-
-                case 0x03:
-                   /* MVN rd, rs */
-                   thumb_logic(alu_op, rd, ~reg[rs]);
-                   break;
-             }
-             break;
-
-          case 0x44:
-             /* ADD rd, rs */
-             thumb_hireg_op(reg[rd] + reg[rs]);
-             break;
-
-          case 0x45:
-             /* CMP rd, rs */
-             {
-                thumb_pc_offset(4);
-                thumb_decode_hireg_op();
-                u32 _sa = reg[rd];
-                u32 _sb = reg[rs];
-                u32 dest = _sa - _sb;
-                thumb_pc_offset(-2);
-                calculate_flags_sub(dest, _sa, _sb, 1);
-             }
-             break;
-
-          case 0x46:
-             /* MOV rd, rs */
-             thumb_hireg_op(reg[rs]);
-             break;
-
           case 0x47:
              /* BX rs */
              {
@@ -463,6 +487,7 @@
              }
        }
 
+thumb_charge_fetch:
        /* End of Execute THUMB instruction */
        cycles_remaining -= ws_cyc_seq[(reg[REG_PC] >> 24) & 0xF][0];
 
@@ -471,3 +496,5 @@
        if (cpu_alert & (CPU_ALERT_HALT | CPU_ALERT_IRQ))
           goto mode_changed;
 
+thumb_step_finished:
+       ;

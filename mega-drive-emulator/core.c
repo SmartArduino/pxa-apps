@@ -59,6 +59,7 @@ static const char *load_cartridge(uint8_t *rom,size_t size,const rom_source_t *s
     if(source)rom=(uint8_t*)(uintptr_t)0x10000000;else Byteswap(rom,rom,(int)size);
     PicoCartSetBorrowed((unsigned)capacity);
     if(PicoCartInsert(rom,(unsigned)size,NULL)){emu_core_close();return "Mega Drive mapping failed";}
+    if(source && emu_core_rom_cache()->error){emu_core_close();return "Cannot read Mega Drive cartridge";}
     PicoSetInputDevice(0,PICO_INPUT_PAD_6BTN);PicoSetInputDevice(1,PICO_INPUT_PAD_6BTN);
     PicoDrawSetOutFormat(PDF_RGB555,0);PicoDrawSetOutBuf(video,320*2);PicoLoopPrepare();
     emu_core_info.width=320;emu_core_info.height=224;emu_core_info.stride=320;

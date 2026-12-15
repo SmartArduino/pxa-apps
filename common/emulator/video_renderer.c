@@ -1,11 +1,8 @@
 /* Dynamic console geometry and mapped RGB565 surfaces. MPL-2.0. */
 #include "video_renderer.h"
+#include "rgb565_row.h"
 #include <stdlib.h>
 #include <string.h>
-/* WASI's byte-wise memcmp repeatedly checks linear-memory bounds in AOT.
- * Compare aligned RGB565 rows in native words, with exact tail bounds. Keep
- * the portable byte path for odd strides and externally supplied buffers. */
-typedef uint32_t emu_video_word_t __attribute__((__may_alias__));
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 typedef uint32_t emu_video_half_aligned_word_t __attribute__((__aligned__(2), __may_alias__));
 static inline uint32_t repeat_low_pixel(uint32_t pair) {
@@ -15,25 +12,28 @@ static inline uint32_t repeat_high_pixel(uint32_t pair) {
     return (pair>>16)|(pair&0xffff0000u);
 }
 #endif
-static int row_equal(const uint16_t *a,const uint16_t *b,unsigned pixels){
-    if(((uintptr_t)a|(uintptr_t)b)&3u)return !memcmp(a,b,pixels*2u);
-    const emu_video_word_t *x=(const emu_video_word_t *)a,*y=(const emu_video_word_t *)b;
-    while(pixels>=8){
-        if((x[0]^y[0])|(x[1]^y[1])|(x[2]^y[2])|(x[3]^y[3]))return 0;
-        x+=4;y+=4;pixels-=8;
-    }
-    while(pixels>=2){if(*x++!=*y++)return 0;pixels-=2;}
-    return !pixels || *(const uint16_t *)x==*(const uint16_t *)y;
-}
 static void scale_row(const emu_video_renderer_t *r,uint16_t *dst,const uint16_t *src){
     unsigned x=0;
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-    if(r->view_width==r->source_width*2u && !((uintptr_t)dst&3u)){
-        /* A 480-pixel row on ESP-Mosaico uses one store per source pixel. */
-        emu_video_word_t *out=(emu_video_word_t *)dst;
-        for(unsigned sx=0;sx<r->source_width;++sx){
-            uint32_t color=src[sx];
-            out[sx]=color|(color<<16);
+    if (r->view_width == r->source_width * 2u) {
+        if ((uintptr_t)dst & 2u) {
+            /* The 640-pixel MD picture starts at x=107 on ESPP4-A.
+             * Align after one pixel, then pair consecutive source colors. */
+            uint32_t previous = src[0];
+            dst[0] = (uint16_t)previous;
+            emu_video_word_t *out = (emu_video_word_t *)(dst + 1);
+            for (unsigned sx = 1; sx < r->source_width; ++sx) {
+                uint32_t next = src[sx];
+                *out++ = previous | (next << 16);
+                previous = next;
+            }
+            dst[r->view_width - 1] = (uint16_t)previous;
+        } else {
+            emu_video_word_t *out = (emu_video_word_t *)dst;
+            for (unsigned sx = 0; sx < r->source_width; ++sx) {
+                uint32_t color = src[sx];
+                out[sx] = color | (color << 16);
+            }
         }
         return;
     }
@@ -151,14 +151,8 @@ static void scale_row(const emu_video_renderer_t *r,uint16_t *dst,const uint16_t
         }
     }
     if(!x && r->view_width>r->source_width){
-        /* Fractional enlargement, including the ESP-Mosaico safe area.
-         * Keep the nearest-neighbor map and combine adjacent output stores. */
-        if((uintptr_t)dst&2u){dst[0]=src[r->sx[0]];x=1;}
-        emu_video_word_t *words=(emu_video_word_t *)(dst+x);
-        for(;x+1<r->view_width;x+=2,++words){
-            uint32_t left=src[r->sx[x]],right=src[r->sx[x+1]];
-            *words=left|(right<<16);
-        }
+        emu_rgb565_scale_map_row(dst,src,r->sx,r->view_width);
+        return;
     }
 #endif
     for(;x<r->view_width;++x)dst[x]=src[r->sx[x]];
@@ -187,6 +181,9 @@ static int visible_corners(const emu_video_renderer_t *r,emu_display_rect_t view
 
 void emu_video_set_fit(emu_video_renderer_t *r,emu_display_rect_t a,unsigned fit){
     r->cache_valid=0;r->fit=!!fit;
+#if EMU_ADAPTIVE_RGB565_SCALE
+    r->probes_valid = r->sparse_frames = 0;
+#endif
     if(!r->width || !r->height || r->width>EMU_DISPLAY_MAX_WIDTH || r->height>EMU_DISPLAY_MAX_HEIGHT){r->view_width=r->view_height=0;return;}
     if(!a.width || !a.height || a.x>=r->width || a.y>=r->height || a.width>r->width-a.x || a.height>r->height-a.y)a=(emu_display_rect_t){0,0,r->width,r->height};
     r->area=a;
@@ -205,8 +202,37 @@ void emu_video_set_fit(emu_video_renderer_t *r,emu_display_rect_t a,unsigned fit
     r->view_x=view.x;r->view_y=view.y;r->view_width=vw;r->view_height=vh;
     for(unsigned x=0;x<vw;++x)r->sx[x]=(uint64_t)x*sw/vw;
     for(unsigned y=0;y<vh;++y)r->sy[y]=(uint64_t)y*sh/vh;
+#if EMU_ADAPTIVE_RGB565_SCALE
+    for (unsigned x = 0; x < EMU_PROBE_COLS; ++x)
+        r->probe_columns[x] = (2 * x + 1) * sw / (2 * EMU_PROBE_COLS);
+    for (unsigned y = 0; y < EMU_PROBE_ROWS; ++y)
+        r->probe_rows[y] = ((2 * y + 1) * sh / (2 * EMU_PROBE_ROWS)) * r->source_stride;
+#endif
     if((size_t)sw*sh!=r->previous_pixels)emu_video_deinit(r);
 }
+
+#if EMU_ADAPTIVE_RGB565_SCALE
+bool emu_video_prefer_native(emu_video_renderer_t *r, const uint16_t *source) {
+    /* A failed snapshot allocation is recorded until the source changes. */
+    if (r->previous_pixels && !r->previous[0]) return true;
+    unsigned changes = 0;
+    for (unsigned y = 0; y < EMU_PROBE_ROWS; ++y) {
+        const uint16_t *row = source + r->probe_rows[y];
+        for (unsigned x = 0; x < EMU_PROBE_COLS; ++x) {
+            const uint16_t pixel = row[r->probe_columns[x]];
+            changes += pixel != r->probes[y][x];
+            r->probes[y][x] = pixel;
+        }
+    }
+    /* Samples choose the route only. The per-buffer row comparison still
+     * decides which pixels need restoring, including unsampled changes. */
+    if (!r->probes_valid || changes > 4) r->sparse_frames = 0;
+    else if (r->sparse_frames < EMU_SPARSE_FRAME_LIMIT) ++r->sparse_frames;
+    r->probes_valid = 1;
+    return r->sparse_frames < EMU_SPARSE_FRAME_LIMIT;
+}
+#endif
+
 void emu_video_sync(emu_video_renderer_t *r){
     if(r->source_width!=EMU_VIDEO_WIDTH || r->source_height!=EMU_VIDEO_HEIGHT ||
        r->source_stride!=emu_core_info.stride || r->aspect_num!=emu_core_info.aspect_num || r->aspect_den!=emu_core_info.aspect_den)
@@ -216,7 +242,7 @@ unsigned emu_video_render_cached(emu_video_renderer_t *r,uint16_t *out,const uin
     emu_video_sync(r);
     if(!out || !src || !dirty || buffer>1 || !r->view_width || !r->view_height)return 0;
     if(!r->previous_pixels){
-        /* The library and native blitter never use these CPU row snapshots.
+        /* Allocate row snapshots only on the software difference path.
          * On allocation failure paint uncached until the source size changes. */
         size_t pixels=(size_t)r->source_width*r->source_height;
         r->previous[0]=malloc(pixels*sizeof(*src));
@@ -231,7 +257,7 @@ unsigned emu_video_render_cached(emu_video_renderer_t *r,uint16_t *out,const uin
         unsigned sy=r->sy[y];const uint16_t *line=src+(size_t)sy*r->source_stride;
         uint16_t *prior=r->previous[buffer]?r->previous[buffer]+(size_t)sy*r->source_width:NULL;
         uint16_t *dst=out+(size_t)(r->view_y+y)*r->stride+r->view_x;
-        if((int)sy!=old){changed=force || !row_equal(prior,line,r->source_width);if(changed && prior)memcpy(prior,line,r->source_width*2u);}
+        if((int)sy!=old){changed=force || !emu_rgb565_row_equal(prior,line,r->source_width);if(changed && prior)memcpy(prior,line,r->source_width*2u);}
         if(changed || dirty[r->view_y+y]){
             dirty[r->view_y+y]=1;pixels+=r->view_width;
             if(last && (int)sy==old)memcpy(dst,last,r->view_width*2u);
@@ -252,6 +278,14 @@ void emu_video_init_display(emu_video_renderer_t *r,unsigned w,unsigned h,emu_di
 void emu_video_init(emu_video_renderer_t *r,unsigned w,unsigned h,emu_display_rect_t a){
     emu_video_init_display(r,w,h,a,NULL,1);
 }
-void emu_video_deinit(emu_video_renderer_t *r){free(r->previous[0]);free(r->previous[1]);r->previous[0]=r->previous[1]=NULL;r->previous_pixels=0;r->cache_valid=0;}
+void emu_video_deinit(emu_video_renderer_t *r){
+    free(r->previous[0]);
+    free(r->previous[1]);
+    r->previous[0] = r->previous[1] = NULL;
+    r->previous_pixels = r->cache_valid = 0;
+#if EMU_ADAPTIVE_RGB565_SCALE
+    r->probes_valid = r->sparse_frames = 0;
+#endif
+}
 void emu_video_set_stride(emu_video_renderer_t *r,unsigned stride){if(stride>=r->width){if(r->stride!=stride)r->cache_valid=0;r->stride=stride;}}
 void emu_video_render(emu_video_renderer_t *r,uint16_t *out,const uint16_t *src){uint8_t dirty[EMU_DISPLAY_MAX_HEIGHT];emu_video_render_cached(r,out,src,0,1,dirty);}

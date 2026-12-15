@@ -1,5 +1,6 @@
 /* GB/GBC frontend. GPL-2.0-or-later; gnuboy remains GPL-2.0-or-later. */
 #include "core.h"
+#include "../common/emulator/frame_input.h"
 #include "audio.h"
 #include "audio_fifo.h"
 #include "gb_profile.h"
@@ -24,6 +25,7 @@
 #include "pxa_surface.h"
 #include "pxa_ui.h"
 #include "../common/emulator/menu_focus.h"
+#include "../common/emulator/library_folder.h"
 #include "pxa_window.h"
 #include "../common/pxa_landscape.h"
 
@@ -72,11 +74,14 @@ static unsigned input_scale = 1;
 static uint32_t input_density_q16 = 65536;
 static unsigned reading_save, writing_save, save_pending, save_replace_pending, scan_pending;
 static unsigned save_failed;
+static bool library_ready, library_return_pending, snapshot_restored;
+static uint32_t rom_load_generation;
 static unsigned rom_loaded, background, redraw = 1;
 static unsigned display_divisor = 1;
-static char **rom_names[2], **names;
-static unsigned name_capacity[2], scan_errors;
-static unsigned source_count[2], preferred_source;
+static emu_rom_names_t rom_names[ROM_LIBRARY_SOURCES];
+static char **names;
+static unsigned scan_errors;
+static unsigned preferred_source;
 static char message[112];
 static unsigned import_pending;
 static char import_message[112];
@@ -88,7 +93,7 @@ static unsigned rom_paged;
 static uint32_t rom_stream_crc;
 static uint32_t saved_crc, pending_save_crc;
 static unsigned save_baseline_valid;
-static uint8_t pad[2], touches[16];
+static emu_frame_input_t game_input;
 static uint8_t controller_previous[2], controller_connected[2];
 static uint32_t controller_raw_previous[2];
 static unsigned pause_selected, pause_top, exit_requested;
@@ -98,6 +103,8 @@ static unsigned audio_channels = 1;
 static unsigned audio_rate;
 static gb_audio_fifo_t audio_fifo;
 static gb_schedule_t schedule;
+
+#include "../common/emulator/library_folder_events.h"
 
 static uint64_t micros(void) {
     struct timespec t;
@@ -132,8 +139,7 @@ static void close_handle(uint64_t *h) {
 }
 
 static void release_input(void) {
-    memset(pad, 0, sizeof(pad));
-    memset(touches, 0, sizeof(touches));
+    memset(&game_input, 0, sizeof(game_input));
 }
 
 /* Surface pixels and the Host Canvas share the screen. Hide the last game
@@ -187,6 +193,8 @@ static void button(uint16_t *out, int x, int y, int w, const char *label, uint16
     gb_ui_draw(out, menu_width(), menu_height(), left, y + 3, label,
                color == UI_ACCENT ? UI_ON_ACCENT : UI_INK, w - 10);
 }
+
+#include "../common/emulator/library_chrome.h"
 
 /* Renders the menu at its logical resolution, then scales it into the canvas
  * when the Host cannot draw the system font for us. */
@@ -270,11 +278,7 @@ static void path_lines(uint16_t *out, int y, const char *path) {
 static __attribute__((noinline, cold)) void paint_menu(uint16_t *out) {
     const unsigned w = menu_width(), h = menu_height();
     rect(out, 0, 0, w, h, UI_BG);
-    card(out, 24, 9, 25, 19, UI_ACCENT);
-    rect(out, 29, 17, 9, 3, UI_BG);
-    rect(out, 32, 14, 3, 9, UI_BG);
-    rect(out, 41, 14, 3, 3, UI_BG);
-    rect(out, 39, 20, 3, 3, UI_BG);
+    library_badge(out);
     text(out, 57, 11, UI_TITLE, UI_INK, 24);
     if (mode == MENU) {
         unsigned visible = (h - 108) / 22;
@@ -285,11 +289,11 @@ static __attribute__((noinline, cold)) void paint_menu(uint16_t *out) {
             if (menu_commands) menu_label(w - 100, 9, 76, 20, position, UI_MUTED, 2);
             else text(out, w - 24 - tw, 11, position, UI_MUTED, 12);
         }
-        unsigned tabs = !!source_count[0] + !!source_count[1], slot = 0;
+        unsigned tabs = library_visible_sources(), slot = 0;
         unsigned tab = tabs ? (w - 48 - 4 * (tabs - 1)) / tabs : 0;
-        for (unsigned n = 0; n < 2; ++n)
-            if (source_count[n]) {
-                button(out, 24 + slot * (tab + 4), 34, tab, n ? UI_SD : UI_FLASH,
+        for (unsigned n = 0; n < ROM_LIBRARY_SOURCES; ++n)
+            if (library_source_visible(n)) {
+                button(out, 24 + slot * (tab + 4), 34, tab, library_source_label(n),
                        source == n ? UI_ACCENT : UI_CARD);
                 if(source==n && menu_focus==MENU_FOCUS_SOURCE)rect(out,24+slot*(tab+4),55,tab,2,UI_INK);
                 ++slot;
@@ -305,9 +309,11 @@ static __attribute__((noinline, cold)) void paint_menu(uint16_t *out) {
             text(out, 33, y + 2, number, n == selected ? UI_ACCENT : UI_MUTED, 3);
             if (menu_commands) menu_label(60, y, w - 108, 20, names[n], UI_INK, 0);
             else gb_ui_draw(out, w, h, 60, y + 2, names[n], UI_INK, w - 108);
-            if (n == selected && !menu_focus) text(out, w - 39, y + 2, ">", UI_ACCENT, 1);
+            if (n == selected && !menu_focus) library_chevron(out, w - 36, y + 10);
         }
-        if (!count) {
+        if (!count && source == ROM_LIBRARY_FOLDER && !scan_pending) {
+            text(out, 32, 75, UI_NO_ROMS, UI_MUTED, 36);
+        } else if (!count) {
             text(out, 32, 40, scan_pending ? UI_SCANNING : UI_EMPTY_HELP, UI_INK, 36);
             text(out, 32, 72, UI_FLASH_PATH, UI_ACCENT, 32);
             path_lines(out, 96, "roms/");
@@ -318,10 +324,15 @@ static __attribute__((noinline, cold)) void paint_menu(uint16_t *out) {
             scroll_bar(out, page, visible, count, 64, visible * 22 - 2);
         }
         rect(out, 24, h - 45, w - 48, 1, UI_EDGE);
-        unsigned action_width=(w-56)/3;
-        button(out,24,h-39,action_width,UI_REFRESH,menu_focus==MENU_FOCUS_REFRESH?UI_ACCENT:UI_CARD);
-        button(out,28+action_width,h-39,action_width,UI_IMPORT,menu_focus==MENU_FOCUS_IMPORT?UI_ACCENT:UI_CARD);
-        button(out,32+2*action_width,h-39,action_width,UI_EXIT,menu_focus==MENU_FOCUS_EXIT?UI_ACCENT:UI_CARD);
+        const unsigned action_width = (w - 132) / 2;
+        library_action(out, 24, h-39, 36, MENU_ICON_REFRESH, UI_REFRESH,
+                       menu_focus == MENU_FOCUS_REFRESH ? UI_ACCENT : UI_CARD);
+        button(out, 64, h-39, action_width, UI_IMPORT,
+               menu_focus == MENU_FOCUS_IMPORT ? UI_ACCENT : UI_CARD);
+        button(out, 68 + action_width, h-39, action_width, UI_FOLDER_CHOOSE,
+               menu_focus == MENU_FOCUS_FOLDER || !count ? UI_ACCENT : UI_CARD);
+        library_action(out, w-60, h-39, 36, MENU_ICON_CLOSE, UI_EXIT,
+                       menu_focus == MENU_FOCUS_EXIT ? UI_ACCENT : UI_CARD);
         if(import_message[0]) {
             if(menu_commands)menu_label(24,h-15,w-48,14,import_message,UI_MUTED,0);
             else text(out,24,h-14,import_message,UI_MUTED,(w-48)/8);
@@ -384,7 +395,7 @@ static void paint(unsigned i, int game) {
     uint16_t *out = frames + (size_t) i * frame_pixels;
     if (game) {
         uint64_t began = micros();
-        unsigned pressed=pad[0]|pad[1];for(unsigned n=0;n<16;++n)pressed|=touches[n];
+        const unsigned pressed = game_input.pad[0] | game_input.pad[1] | emu_frame_touch_held(&game_input);
         unsigned signature=pressed|(controls.alpha<<16)|(controls.controller_hidden<<24);
         unsigned changed=control_signature[i]^signature;
         unsigned force=(clear_frames&(1u<<i)) || (changed&0xffff0000u);
@@ -437,55 +448,48 @@ static int has_game_extension(const char *name, size_t size) {
     return 0;
 }
 
+static void library_scan_complete(void) {
+    source = library_default_source();
+    count = rom_names[source].count;
+    names = rom_names[source].items;
+    scan_pending = 0;
+    library_ready = true;
+    page = selected = 0;
+    menu_focus = count ? MENU_FOCUS_LIST : MENU_FOCUS_FOLDER;
+    redraw = 1;
+    gb_port_log("GB LIBRARY flash=%u sd=%u folder=%u", rom_names[0].count, rom_names[1].count,
+                 rom_names[ROM_LIBRARY_FOLDER].count);
+}
+
 static void library_scan_source(unsigned which) {
     source = which;
-    names = rom_names[source];
+    names = rom_names[source].items;
     count = scan_errors = 0;
-    /* The private folder holds the roms/ directory, the SD card holds the
-     * media root the Host selected for this app. */
-    int r = source ? pxa_fs_request_app_media(T_ROOT)
-                   : pxa_fs_request_open(T_DIR, "roms", 4,
-                                         PXA_FS_OPEN_READ | PXA_FS_OPEN_DIRECTORY);
-    if (r) {
-        source_count[source] = 0;
-        if (!source) {
-            library_scan_source(1);
-        } else {
-            scan_pending = 0;
-            source = preferred_source;
-            count = source_count[source];
-            names = rom_names[source];
-            redraw = 1;
-        }
-    }
+    int status = source == ROM_LIBRARY_MEDIA
+        ? pxa_fs_request_app_media(T_ROOT)
+        : pxa_fs_request_open(T_DIR, "roms", 4, PXA_FS_OPEN_READ | PXA_FS_OPEN_DIRECTORY);
+    if (status) library_scanned();
 }
 
 static void library_scanned(void) {
-    menu_focus=0;
-    if (directory == media) directory = 0;
+    if (directory == media || directory == library_folder.root) directory = 0;
     else close_handle(&directory);
-    emu_rom_names_sort(names, count);
-    source_count[source] = count;
-    if (!source) { library_scan_source(1); return; }
-    source = source_count[preferred_source] ? preferred_source : (source_count[0] ? 0 : 1);
-    count = source_count[source];
-    names = rom_names[source];
-    scan_pending = 0;
-    page = selected = 0;
-    redraw = 1;
-    gb_port_log("GB LIBRARY flash=%u sd=%u", source_count[0], source_count[1]);
+    emu_rom_names_sort(&rom_names[source]);
+    if (source == ROM_LIBRARY_PRIVATE) { library_scan_source(ROM_LIBRARY_MEDIA); return; }
+    if (source == ROM_LIBRARY_MEDIA && library_queue_folder()) return;
+    library_scan_complete();
 }
 
 static void open_library(void) {
     if(rom_loaded && (save_pending || writing_save || save_replace_pending || save_failed)){redraw=1;return;}
     if (file || reading_save || scan_pending) return;
-    if (directory == media) directory = 0;
+    if (directory == media || directory == library_folder.root) directory = 0;
     else close_handle(&directory);
     close_handle(&media);
-    for (unsigned i=0;i<2;++i)
-        emu_rom_names_clear(&rom_names[i],&source_count[i],&name_capacity[i]);
-    preferred_source = source > 1 ? 0 : source;
-    source_count[0] = source_count[1] = 0;
+    for (unsigned i = 0; i < ROM_LIBRARY_SOURCES; ++i)
+        emu_rom_names_clear(&rom_names[i]);
+    library_ready = false;
+    preferred_source = source;
     count = page = selected = 0;
     scan_pending = 1;menu_focus=0;menu_repeat_buttons=0;menu_repeat_at=0;
     mode = MENU;
@@ -499,6 +503,7 @@ static void open_library(void) {
 static void start_save(void) {
     if (!rom_loaded || save_pending || writing_save || save_replace_pending) return;
     size_t size = gb_core_save_size();
+    snapshot_restored = false;
     if (!size) return;
     uint8_t *copy = realloc(save_data, size);
     if (!copy) {
@@ -510,7 +515,7 @@ static void start_save(void) {
     save_data = copy;
     if(!gb_core_save_export(save_data,size)){save_failed=1;redraw=1;return;}
     uint32_t crc=gb_port_crc32(0,save_data,size);
-    if(save_baseline_valid && crc==saved_crc)return;
+    if (save_baseline_valid && crc == saved_crc) { save_failed = 0; return; }
     save_size = size;
     save_used = 0;
     pending_save_crc = crc;
@@ -529,6 +534,12 @@ static void start_save(void) {
 /* Capture the initial battery image once, after loading the cartridge/save.
  * Snapshot restoration deliberately keeps the previous baseline so restored
  * progress is persisted on the next pause. No work is added to game frames. */
+#define legacy_core_close gb_core_close
+#define legacy_audio_clear() gb_audio_fifo_clear(&audio_fifo)
+#include "../common/emulator/legacy_library_return.h"
+#undef legacy_audio_clear
+#undef legacy_core_close
+
 static void remember_save_baseline(void) {
     save_baseline_valid = 0;
     size_t size = gb_core_save_size();
@@ -576,25 +587,22 @@ static void finish_rom(void) {
     snprintf(save_tmp, sizeof(save_tmp), "%s.tmp", save_path);
     saved_crc = 0; save_baseline_valid = 0;
     if(!gb_core_save_size()){game_ready();return;}
+    if (!gb_core_save_size()) { game_ready(); return; }
     reading_save = 1;
-    int r = pxa_fs_request_open(T_SAVE_READ, save_path, strlen(save_path), PXA_FS_OPEN_READ);
+    int r = pxa_fs_request_open(rom_load_token(T_SAVE_READ), save_path, strlen(save_path), PXA_FS_OPEN_READ);
     if (r) game_ready();
 }
 
 static void select_rom(unsigned n) {
-    if (n >= count || save_pending || writing_save || save_replace_pending) return;
-    gb_core_close();
-    close_handle(&rom_file.handle);
-    rom_loaded = 0;
-    free(rom_data);
-    rom_data = NULL;
+    if (mode != MENU || n >= count || save_pending || writing_save || save_replace_pending) return;
     rom_size = rom_used = 0;
     selected = n;
     mode = LOADING;
     redraw = 1;
     release_input();
     gb_schedule_reset(&schedule);
-    int r = emu_rom_open(T_ROM,media,source,names[n]);
+    if (!++rom_load_generation) ++rom_load_generation;
+    int r = emu_rom_open(rom_load_token(T_ROM), source == ROM_LIBRARY_FOLDER ? library_folder.root : media, source, names[n]);
     if (r) fail("ROM open request failed");
 }
 
@@ -763,6 +771,7 @@ static __attribute__((noinline)) void tick(uint64_t now) {
         }
     }
     io_tick();
+    if (library_return_pending) library_return_tick();
     exit_tick();
     if (background) return;
     if (mode != PLAYING) {
@@ -788,8 +797,8 @@ static __attribute__((noinline)) void tick(uint64_t now) {
          * already has an internal PPU target, so acquire after emulation. */
         int native_view=video_renderer.view_width==GB_VIDEO_WIDTH && video_renderer.view_height==GB_VIDEO_HEIGHT;
         int index=draw_due && native_view?acquire():-1;
-        uint8_t p = pad[0] | pad[1];
-        for (unsigned i = 0; i < 16; ++i) p |= touches[i];
+        const emu_frame_controls_t sampled = emu_frame_consume(&game_input);
+        uint8_t p = (uint8_t)(sampled.player1 | sampled.player2);
         /* The hardware cannot report opposing directions at once. */
         if ((p & (GB_PAD_LEFT | GB_PAD_RIGHT)) == (GB_PAD_LEFT | GB_PAD_RIGHT)) p &= ~GB_PAD_LEFT;
         if ((p & (GB_PAD_UP | GB_PAD_DOWN)) == (GB_PAD_UP | GB_PAD_DOWN)) p &= ~GB_PAD_UP;
@@ -879,12 +888,14 @@ static void pause_game(void) {
 static void pause_action(unsigned choice) {
     if (choice == 0) {
         if (!menu_dismiss()) return;
+        library_return_pending = false;
         clear_frames=3;
         mode = PLAYING;
         gb_schedule_reset(&schedule);
     } else if (choice == 1) {
-        open_library();
+        return_to_library();
     } else if (choice == 2) {
+        library_return_pending = false;
         slots_open();
     } else if (choice == 3) {
         request_audio();
@@ -907,6 +918,7 @@ static void pause_action(unsigned choice) {
 
 static void request_exit(void) {
     if(slot_phase)return;
+    library_return_pending = false;
     exit_requested = 1;
     release_input();
     start_save();
@@ -943,8 +955,9 @@ static uint16_t map_buttons(uint32_t b) {
 }
 
 static void pointer(const pxa_ui_pointer_data_t *p) {
-    if (p->pointer_id >= 16 || background) return;
-    touches[p->pointer_id] = 0;
+    if (p->pointer_id >= EMU_TOUCH_CONTACTS || background) return;
+    if (p->phase == PXA_POINTER_UP || p->phase == PXA_POINTER_CANCEL || mode != PLAYING)
+        emu_frame_set_touch(&game_input, p->pointer_id, 0, mode == PLAYING && p->phase == PXA_POINTER_UP);
     menu_repeat_buttons=0;menu_repeat_at=0;
     if (p->phase == PXA_POINTER_CANCEL) { drag_active = 0; return; }
     /* UI pointers are dp, while the Surface extents are pixels. Undo the UI
@@ -956,10 +969,11 @@ static void pointer(const pxa_ui_pointer_data_t *p) {
         if(controls.controller_hidden && p->phase==PXA_POINTER_DOWN){controls.controller_hidden=0;clear_frames=3;}
         int bit = gb_controls_hit(&controls, x, y);
         if (bit < 0) {
+            emu_frame_set_touch(&game_input, p->pointer_id, 0, false);
             if (p->phase == PXA_POINTER_DOWN) pause_game();
             return;
         }
-        touches[p->pointer_id] = (uint8_t) bit;
+        emu_frame_set_touch(&game_input, p->pointer_id, (uint16_t)bit, false);
         return;
     }
     if (x < (int) menu_area.x || y < (int) menu_area.y ||
@@ -973,7 +987,7 @@ static void pointer(const pxa_ui_pointer_data_t *p) {
         if (p->phase != PXA_POINTER_DOWN) return;
     }
     if (p->phase != PXA_POINTER_DOWN) return;
-    if (mode == ERROR_SCREEN) { open_library(); return; }
+    if (mode == ERROR_SCREEN) { return_to_library(); return; }
     if (mode == PAUSED) return;
     if (mode == STATES) {
         if(!slot_phase && y>=(int)menu_height()-39 && y<(int)menu_height()-16 && x>=24 && x<(int)menu_width()-24) {
@@ -983,23 +997,26 @@ static void pointer(const pxa_ui_pointer_data_t *p) {
     }
     if (mode != MENU || scan_pending || import_pending) return;
     if (y >= 34 && y < 57 && x >= 24 && x < (int) menu_width() - 24) {
-        unsigned tabs = !!source_count[0] + !!source_count[1];
+        unsigned tabs = library_visible_sources();
         if (!tabs) return;
         unsigned tab = (menu_width() - 48 - 4 * (tabs - 1)) / tabs;
         unsigned slot = (x - 24) / (tab + 4);
-        unsigned chosen = source_count[0] ? (slot ? 1 : 0) : 1;
-        if (!source_count[chosen]) return;
+        unsigned chosen = library_source_at(slot);
+        if (chosen == ROM_LIBRARY_SOURCES || (x - 24) % (tab + 4) >= tab) return;
         menu_focus=MENU_FOCUS_LIST;
         source = chosen;
-        count = source_count[source];
-        names = rom_names[source];
+        count = rom_names[source].count;
+        names = rom_names[source].items;
         page = selected = 0;
         redraw = 1;
         return;
     }
     if (y >= (int) menu_height() - 39 && y < (int) menu_height() - 16 && x >= 24 && x < (int) menu_width() - 24) {
-        unsigned action=(x-24)/((menu_width()-48)/3);
-        if(action==0)open_library();else if(action==1)import_roms();else request_exit();
+        const int action_width = ((int)menu_width() - 132) / 2;
+        if (x < 60) open_library();
+        else if (x >= 64 && x < 64 + action_width) import_roms();
+        else if (x >= 68 + action_width && x < 68 + 2 * action_width) library_choose_folder();
+        else if (x >= (int)menu_width() - 60) request_exit();
     }
 }
 
@@ -1065,6 +1082,7 @@ int32_t pxa_app_start(const uint8_t *config, uint32_t size) {
         gb_port_log("GB SD media path unavailable on this Host");
     }
     gb_core_set_log_sink(core_log);
+    pxa_directory_grant_restore(&library_folder);
     open_library();
     emulator_audio_preferences_start(&audio_preferences, apply_audio_preference);
     return 0;
@@ -1086,6 +1104,7 @@ void pxa_app_stop(uint32_t reason) {
 int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
     pxa_event_t e;
     if (!pxa_parse_event(data, size, &e)) return PXA_EVENT_UNHANDLED;
+    if (library_folder_event(&e)) return PXA_EVENT_HANDLED;
     if (emulator_audio_preferences_event(&audio_preferences, &e, apply_audio_preference)) {
         if (audio_preferences.error) gb_port_log("Sound preference storage status=%d", audio_preferences.error);
         return PXA_EVENT_HANDLED;
@@ -1135,9 +1154,9 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             controller_raw_previous[c.controller] = c.connected ? c.buttons : 0;
             controller_previous[c.controller] = b;
             controller_connected[c.controller] = c.connected;
-            if (background) { pad[c.controller] = 0; return PXA_EVENT_HANDLED; }
+            if (background) { emu_frame_clear_pad(&game_input, c.controller); return PXA_EVENT_HANDLED; }
             if(c.connected && c.buttons && !controls.controller_hidden) {
-                controls.controller_hidden=1;memset(touches,0,sizeof(touches));clear_frames=3;
+                controls.controller_hidden=1;emu_frame_clear_touch(&game_input);clear_frames=3;
             } else if(!controller_connected[0] && !controller_connected[1] && controls.controller_hidden) {
                 controls.controller_hidden=0;clear_frames=3;
             }
@@ -1153,10 +1172,11 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             }
             if(mode!=PLAYING) {
                 menu_controller_event(c.controller,pressed,c.connected?c.buttons:0);
-                pad[c.controller]=0;
+                emu_frame_clear_pad(&game_input, c.controller);
                 return PXA_EVENT_HANDLED;
             }
-            pad[c.controller] = background ? 0 : b;
+            if (c.connected) emu_frame_set_pad(&game_input, c.controller, b);
+            else emu_frame_clear_pad(&game_input, c.controller);
         }
         return PXA_EVENT_HANDLED;
     }
@@ -1179,7 +1199,7 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
         if (mode == PLAYING) pause_game();
         else if (mode == PAUSED) pause_action(0);
         else if (mode == MENU) { if (audio_preferences.saving || save_pending || writing_save || save_replace_pending) request_exit(); else return 0; }
-        else open_library();
+        else return_to_library();
         return PXA_EVENT_HANDLED;
     }
     if (e.token == T_SURFACE && e.service == PXA_SURFACE_SERVICE) {
@@ -1238,7 +1258,7 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             pxa_fs_root_result_t r;
             if (pxa_fs_parse_root(&e, T_ROOT, &r) && !r.status) {
                 media = r.handle;
-                if (source) { directory = media; pxa_fs_request_read_directory(T_ENTRY, directory); }
+                if (source) { directory = media; library_read_entry(); }
             } else { count = 0; library_scanned(); }
             return PXA_EVENT_HANDLED;
         }
@@ -1251,11 +1271,13 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
                 pxa_fs_open_result_t r;
                 if (pxa_fs_parse_open(&e, T_DIR, &r) && !r.status) { directory = r.handle; ok = 1; }
             }
-            if (ok) pxa_fs_request_read_directory(T_ENTRY, directory);
+            if (ok) library_read_entry();
             else { count = 0; library_scanned(); }
             return PXA_EVENT_HANDLED;
         }
         if (e.token == T_ENTRY) {
+            if (!scan_pending) return PXA_EVENT_HANDLED;
+            if (!directory) { library_scanned(); return PXA_EVENT_HANDLED; }
             pxa_fs_directory_result_t r;
             int parsed=pxa_fs_parse_directory(&e,T_ENTRY,&r);
             if (!parsed || r.status) {
@@ -1265,53 +1287,63 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
                  * for a backend that fails repeatedly without advancing. */
                 if (++scan_errors<16 && (!parsed || r.status==PXA_STATUS_IO_ERROR ||
                     r.status==PXA_STATUS_LIMIT_EXCEEDED || r.status==PXA_STATUS_INTERNAL))
-                    pxa_fs_request_read_directory(T_ENTRY,directory);
+                    library_read_entry();
                 else library_scanned();
             } else if (r.end) library_scanned();
             else {
                 scan_errors=0;
                 if (r.kind==PXA_FS_KIND_REGULAR && (has_game_extension((const char *)r.name,r.name_size))) {
-                    if (!emu_rom_names_append(&rom_names[source],&count,&name_capacity[source],r.name,r.name_size)) {
+                    if (!emu_rom_names_append(&rom_names[source], r.name, r.name_size)) {
                         scan_pending=0;
-                        if (directory==media) directory=0; else close_handle(&directory);
+                        if (directory == media || directory == library_folder.root) directory = 0;
+                        else close_handle(&directory);
                         fail("ROM list allocation failed");
                         return PXA_EVENT_HANDLED;
                     }
-                    names=rom_names[source];
-                    source_count[source]=count;
+                    names=rom_names[source].items;
+                    count = rom_names[source].count;
                 }
-                pxa_fs_request_read_directory(T_ENTRY,directory);
+                library_read_entry();
             }
             return PXA_EVENT_HANDLED;
         }
-        if (e.token == T_ROM) {
+        const unsigned rom_event = rom_load_reply(&e);
+        if (rom_event && (mode != LOADING || e.token != rom_load_token(rom_event))) {
+            discard_rom_reply(&e, rom_event);
+            return PXA_EVENT_HANDLED;
+        }
+        if (rom_event == T_ROM) {
             if (e.opcode == PXA_FS_OPEN_AT) {
                 pxa_fs_at_result_t r;
-                if (!pxa_fs_parse_open_at(&e, T_ROM, &r) || r.status) { fail("Cannot open SD ROM"); return PXA_EVENT_HANDLED; }
+                if (!pxa_fs_parse_open_at(&e, e.token, &r) || r.status) { fail("Cannot open cartridge file"); return PXA_EVENT_HANDLED; }
                 file = r.handle;
                 rom_size = r.size;
             } else {
                 pxa_fs_open_result_t r;
-                if (!pxa_fs_parse_open(&e, T_ROM, &r) || r.status) { fail("Cannot open flash ROM"); return PXA_EVENT_HANDLED; }
+                if (!pxa_fs_parse_open(&e, e.token, &r) || r.status) { fail("Cannot open flash ROM"); return PXA_EVENT_HANDLED; }
                 file = r.handle;
-                uint8_t packet[80];
-                uint32_t n;
-                if (pxa_fs_build_seek(packet, sizeof(packet), T_ROM + 100, file, 0, PXA_FS_SEEK_END, &n)) pxa_control_packet(packet, n);
+                if (pxa_fs_request_seek(rom_load_token(T_ROM + 100), file, 0, PXA_FS_SEEK_END)) {
+                    close_handle(&file);
+                    fail("Cannot determine ROM size");
+                }
                 return PXA_EVENT_HANDLED;
             }
         }
-        if (e.token == T_ROM + 100) {
+        if (rom_event == T_ROM + 100) {
             pxa_fs_seek_result_t r;
-            if (!pxa_fs_parse_seek(&e, T_ROM + 100, &r) || r.status) { close_handle(&file); fail("Cannot determine ROM size"); return PXA_EVENT_HANDLED; }
+            if (!pxa_fs_parse_seek(&e, e.token, &r) || r.status) { close_handle(&file); fail("Cannot determine ROM size"); return PXA_EVENT_HANDLED; }
             rom_size = r.position;
-            pxa_fs_request_seek(T_ROM + 101, file, 0, PXA_FS_SEEK_START);
+            if (pxa_fs_request_seek(rom_load_token(T_ROM + 101), file, 0, PXA_FS_SEEK_START)) {
+                close_handle(&file);
+                fail("Cannot seek ROM");
+            }
             return PXA_EVENT_HANDLED;
         }
-        if (e.token == T_ROM + 101) {
+        if (rom_event == T_ROM + 101) {
             pxa_fs_seek_result_t r;
-            if (!pxa_fs_parse_seek(&e, T_ROM + 101, &r) || r.status) { close_handle(&file); fail("Cannot seek ROM"); return PXA_EVENT_HANDLED; }
+            if (!pxa_fs_parse_seek(&e, e.token, &r) || r.status) { close_handle(&file); fail("Cannot seek ROM"); return PXA_EVENT_HANDLED; }
         }
-        if (e.token == T_ROM || e.token == T_ROM + 101) {
+        if (rom_event == T_ROM || rom_event == T_ROM + 101) {
             if (rom_size < 0x150 || rom_size > GB_ROM_LIMIT) { close_handle(&file); fail("ROM size invalid (max 8 MiB)"); return PXA_EVENT_HANDLED; }
             rom_paged=0;rom_stream_crc=0;
             void *reserve=malloc(512u*1024u);
@@ -1321,10 +1353,10 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             if (!rom_data) { close_handle(&file); fail("Not enough memory for ROM"); }
             return PXA_EVENT_HANDLED;
         }
-        if (e.token == T_SAVE_READ) {
+        if (rom_event == T_SAVE_READ) {
             pxa_fs_open_result_t r={0};
             save_used = 0;
-            if (pxa_fs_parse_open(&e, T_SAVE_READ, &r) && !r.status) {
+            if (pxa_fs_parse_open(&e, e.token, &r) && !r.status) {
                 size_t n = gb_core_save_size();
                 uint8_t *p = n ? realloc(save_data, n) : NULL;
                 if (!p) {pxa_close_handle(r.handle);reading_save=0;fail("Cannot allocate saved progress buffer");}

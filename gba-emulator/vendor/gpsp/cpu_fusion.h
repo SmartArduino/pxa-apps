@@ -6,7 +6,7 @@
 #define PXA_GPSP_CPU_FUSION_H
 
 #ifdef PXA_GBA_IDLE_TEST
-extern "C" { bool gba_cpu_fusion_enabled = true; uint64_t gba_cpu_fusion_hits[7]; }
+extern "C" { bool gba_cpu_fusion_enabled = true; uint64_t gba_cpu_fusion_hits[9]; }
 #define FUSION_HIT(i) (++gba_cpu_fusion_hits[i])
 #else
 #define FUSION_HIT(i) ((void)0)
@@ -16,6 +16,74 @@ extern "C" { bool gba_cpu_fusion_enabled = true; uint64_t gba_cpu_fusion_hits[7]
  * events, DMA, cheats and ARM/Thumb transitions reset it before execution. */
 static struct {u32 pc, words;} fusion_code_cache={~0u,0};
 static inline void fusion_write_barrier() {fusion_code_cache.pc=~0u;}
+
+/* The stereo mixer follows its first clamp with a biased second sample,
+ * another signed clamp, and a register-only pack. Accept any non-PC bias. */
+static bool pcm8_stereo_tail(const u8 *page, u32 offset, unsigned &bias)
+{
+  const u32 rsbs = cpu_readmap32(page, offset + 20);
+  bias = (rsbs >> 16) & 15;
+  return (rsbs & 0xfff0ffffu) == 0xe0707826u && bias != REG_PC &&
+         cpu_readmap32(page, offset + 24) == 0xe1b071c7u &&
+         cpu_readmap32(page, offset + 28) == 0xe3770080u &&
+         cpu_readmap32(page, offset + 32) == 0xb3e0707fu &&
+         cpu_readmap32(page, offset + 36) == 0xe357007fu &&
+         cpu_readmap32(page, offset + 40) == 0xc3a0707fu &&
+         cpu_readmap32(page, offset + 44) == 0xe20550ffu &&
+         cpu_readmap32(page, offset + 48) == 0xe1855407u;
+}
+
+/* ASRS; CMN #128; MVNLT #127; CMP #127; MOVGT #127 converts a
+ * signed mixer accumulator to signed PCM8. Match all five instructions and
+ * leave NZCV from CMP, even when the final conditional MOV clamps the value. */
+static __attribute__((noinline)) bool arm_fuse_pcm8(
+  u32 opcode, const u8 *page, s32 &remaining, u32 &n, u32 &z, u32 &c, u32 &v)
+{
+#if defined(PXA_GBA_PROFILE) || defined(TRACE_INSTRUCTIONS)
+  return false;
+#else
+#ifdef PXA_GBA_IDLE_TEST
+  if (!gba_cpu_fusion_enabled) return false;
+#endif
+  const unsigned dest = (opcode >> 12) & 15, source = opcode & 15;
+  const unsigned shift = (opcode >> 7) & 31;
+  const u32 pc = reg[REG_PC], offset = pc & 0x7fff;
+  if (!shift || dest == REG_PC || source == REG_PC ||
+      pc >= 0x10000000 || offset > 0x8000 - 24 ||
+      (cheat_master_hook >= pc && cheat_master_hook < pc + 20) ||
+      (idle_loop_target_pc >= pc && idle_loop_target_pc < pc + 20)) return false;
+  const unsigned fetch = ws_cyc_seq[pc >> 24][1];
+  if (remaining < (s32)(5 * fetch) ||
+      cpu_readmap32(page, offset + 4) != (0xe3700080u | dest << 16) ||
+      cpu_readmap32(page, offset + 8) != (0xb3e0007fu | dest << 12) ||
+      cpu_readmap32(page, offset + 12) != (0xe350007fu | dest << 16) ||
+      cpu_readmap32(page, offset + 16) != (0xc3a0007fu | dest << 12)) return false;
+
+  s32 lower_clamped = MAX((s32)reg[source] >> shift, -128);
+  reg[dest] = (u32)MIN(lower_clamped, 127);
+  unsigned words = 5, bias;
+  if (dest == 5 && remaining >= (s32)(13 * fetch) && offset <= 0x8000 - 56 &&
+      !(cheat_master_hook >= pc + 20 && cheat_master_hook < pc + 52) &&
+      !(idle_loop_target_pc >= pc + 20 && idle_loop_target_pc < pc + 52) &&
+      pcm8_stereo_tail(page, offset, bias)) {
+    const u32 sample = (reg[6] >> 16) - reg[bias];
+    lower_clamped = MAX((s32)sample >> 3, -128);
+    reg[7] = (u32)MIN(lower_clamped, 127);
+    reg[5] = (reg[5] & 255) | (reg[7] << 8);
+    words = 13;
+    FUSION_HIT(8);
+  }
+  const s32 difference = lower_clamped - 127;
+  n = difference < 0;
+  z = difference == 0;
+  c = (u32)lower_clamped >= 127;
+  v = 0;
+  reg[REG_PC] = pc + 4 * words;
+  remaining -= (s32)((words - 1) * fetch);  /* Dispatch charges the final fetch. */
+  FUSION_HIT(7);
+  return true;
+#endif
+}
 
 /* Continue through sample advancement when every memory access is already
  * mapped ordinary memory and the sample-end branch will not be taken. */

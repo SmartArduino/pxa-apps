@@ -21,6 +21,8 @@ typedef struct { uint32_t inverse_alpha, bias; } emu_control_blend_t;
 typedef struct {
     unsigned width,height,stride,alpha,controller_hidden;
     unsigned cached_alpha,cached_pressed,mask_used;
+    unsigned scale_q16;
+    bool mask_ready;
     emu_control_button_t buttons[EMU_CONTROLS_COUNT];
     uint8_t mask[EMU_CONTROLS_MASK_BYTES];
     emu_control_blend_t blend[EMU_CONTROL_STYLES];
@@ -34,6 +36,7 @@ static inline uint16_t emu_controls_blend_rgb565(emu_control_blend_t blend,uint1
     return (uint16_t)((packed&0xf81fu)|((packed>>16)&0x07e0u));
 }
 void emu_controls_init(emu_controls_t *c,unsigned width,unsigned height,emu_display_rect_t safe);
+/* Hit testing uses the layout immediately. Drawing builds the masks on demand. */
 void emu_controls_set_area(emu_controls_t *c,emu_display_rect_t safe);
 unsigned emu_controls_cycle(emu_controls_t *c);
 int emu_controls_visible(const emu_controls_t *c);

@@ -11,7 +11,9 @@
 #include <string.h>
 #include "../pico_int.h"
 #include "ym2612.h"
+#ifndef NO_SMS
 #include "ym2413.h"
+#endif
 #include "sn76496.h"
 #include "../cd/megasd.h"
 #include "resampler.h"
@@ -30,8 +32,10 @@ s16 cdda_out_buffer[2*1152];
 
 // FM resampling polyphase FIR
 static resampler_t *ym2612_resampler;
-static resampler_t *ym2413_resampler;
 static int (*PsndFMUpdate)(s32 *buffer, int length, int stereo, int is_buf_empty);
+
+#ifndef NO_SMS
+static resampler_t *ym2413_resampler;
 
 PICO_INTERNAL void PsndInit(void)
 {
@@ -39,15 +43,18 @@ PICO_INTERNAL void PsndInit(void)
   OPLL_setChipType(opll,0);
   OPLL_reset(opll);
 }
+#endif
 
 PICO_INTERNAL void PsndExit(void)
 {
+#ifndef NO_SMS
   if (opll)
     OPLL_delete(opll);
   opll = NULL;
+  resampler_free(ym2413_resampler); ym2413_resampler = NULL;
+#endif
 
   resampler_free(ym2612_resampler); ym2612_resampler = NULL;
-  resampler_free(ym2413_resampler); ym2413_resampler = NULL;
 }
 
 PICO_INTERNAL void PsndReset(void)
@@ -74,6 +81,7 @@ static int YM2612UpdateFIR(s32 *buffer, int length, int stereo, int is_buf_empty
 }
 
 // resample SMS FM from its native 49716Hz/49262Hz with polyphase FIR filter
+#ifndef NO_SMS
 static void YM2413Update(s32 *buffer, int length, int stereo)
 {
   while (length-- > 0) {
@@ -89,6 +97,7 @@ static int YM2413UpdateFIR(s32 *buffer, int length, int stereo, int is_buf_empty
   resampler_update(ym2413_resampler, buffer, length, YM2413Update);
   return 0;
 }
+#endif
 
 // FIR setup, looks for a close enough rational number matching the ratio
 static resampler_t *YMFM_setup_FIR(int inrate, int outrate, int stereo)
@@ -131,8 +140,6 @@ void PsndRerate(int preserve_state)
   void *state = NULL;
   int target_fps = Pico.m.pal ? 50 : 60;
   int target_lines = Pico.m.pal ? 313 : 262;
-  int sms_clock = Pico.m.pal ? OSC_PAL/15 : OSC_NTSC/15;
-  int ym2413_rate = (sms_clock + 36) / 72;
   int ym2612_clock = Pico.m.pal ? OSC_PAL/7 : OSC_NTSC/7;
   int ym2612_rate = YM2612_NATIVE_RATE();
   int ym2612_init = !preserve_state;
@@ -151,6 +158,9 @@ void PsndRerate(int preserve_state)
       state_size = YM2612PicoStateSave3(state, state_size);
   }
 
+#ifndef NO_SMS
+  int sms_clock = Pico.m.pal ? OSC_PAL/15 : OSC_NTSC/15;
+  int ym2413_rate = (sms_clock + 36) / 72;
   if (opll && opll->rate != ym2413_rate) {
     OPLL_setRate(opll, ym2413_rate);
     if (!preserve_state)
@@ -160,7 +170,9 @@ void PsndRerate(int preserve_state)
   }
   if (PicoIn.AHW & PAHW_SMS) {
     PsndFMUpdate = YM2413UpdateFIR;
-  } else if ((PicoIn.opt & POPT_EN_FM_FILTER) && ym2612_rate != PicoIn.sndRate) {
+  } else
+#endif
+  if ((PicoIn.opt & POPT_EN_FM_FILTER) && ym2612_rate != PicoIn.sndRate) {
     // polyphase FIR resampler, resampling directly from native to output rate
     if (ym2612_init)
       YM2612Init(ym2612_clock, ym2612_rate,
@@ -297,6 +309,7 @@ PICO_INTERNAL void PsndDoPSG(int cyc_to)
   SN76496Update(PicoIn.sndOut + pos, len, stereo);
 }
 
+#ifndef NO_SMS
 PICO_INTERNAL void PsndDoSMSFM(int cyc_to)
 {
   int pos, len;
@@ -339,6 +352,7 @@ PICO_INTERNAL void PsndDoSMSFM(int cyc_to)
       }
   }
 }
+#endif
 
 PICO_INTERNAL void PsndDoFM(int cyc_to)
 {
@@ -584,6 +598,7 @@ PICO_INTERNAL void PsndGetSamples(int y)
   PsndClear();
 }
 
+#ifndef NO_SMS
 static int PsndRenderMS(int offset, int length)
 {
   s32 *buf32 = PsndBuffer;
@@ -637,5 +652,6 @@ PICO_INTERNAL void PsndGetSamplesMS(int y)
     PicoIn.writeSound(curr_pos * ((PicoIn.opt & POPT_EN_STEREO) ? 4 : 2));
   PsndClear();
 }
+#endif
 
 // vim:shiftwidth=2:ts=2:expandtab

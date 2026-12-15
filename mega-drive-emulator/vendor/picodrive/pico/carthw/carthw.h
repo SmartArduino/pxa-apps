@@ -12,7 +12,7 @@ typedef struct {
 extern svp_t *svp;
 
 void PicoSVPInit(void);
-void PicoSVPStartup(void);
+int PicoSVPStartup(void);
 void PicoSVPMemSetup(void);
 
 /* standard/ssf2 mapper */

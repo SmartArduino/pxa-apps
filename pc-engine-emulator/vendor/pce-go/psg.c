@@ -22,19 +22,21 @@ static int samplerate = 22050;
 static int stereo = true;
 
 
-static inline void
+static inline size_t
 psg_update_chan(sample_t *buf, int ch, size_t dwSize)
 {
 	psg_chan_t *chan = &PCE.PSG.chan[ch];
 	int sample = 0;
 	uint32_t Tp;
-	sample_t *buf_end = buf + dwSize;
+	const sample_t *const first = buf;
+	const sample_t *const buf_end = buf + dwSize;
 
 	/*
 	* This gives us a volume level of (0...15).
 	*/
-	int lvol = (((chan->balance >> 4) * 1.1) * (chan->control & 0x1F)) / 32;
-	int rvol = (((chan->balance & 0xF) * 1.1) * (chan->control & 0x1F)) / 32;
+	const int volume = (chan->control & 0x1F) * 11;
+	int lvol = ((chan->balance >> 4) * volume) / 320;
+	int rvol = ((chan->balance & 0xF) * volume) / 320;
 
 	if (!stereo) {
 		lvol = (lvol + rvol) / 2;
@@ -73,7 +75,7 @@ psg_update_chan(sample_t *buf, int ch, size_t dwSize)
 				chan->dda_count--;
 			}
 
-			for (int i = 0; i < repeat; i++) {
+			for (int i = 0; i < repeat && buf < buf_end; i++) {
 				*buf++ = (sample * lvol);
 
 				if (stereo) {
@@ -165,9 +167,7 @@ psg_update_chan(sample_t *buf, int ch, size_t dwSize)
 		}
 	}
 
-	if (buf < buf_end) {
-		memset(buf, 0, (void*)buf_end - (void*)buf);
-	}
+	return (size_t)(buf - first);
 }
 
 
@@ -203,18 +203,23 @@ psg_update(int16_t *output, size_t length, uint32_t channels)
 
 	memset(output, 0, length * sizeof(int16_t));
 
+	sample_t mix_buffer[length + 1];
 	for (int i = 0; i < PSG_CHANNELS; i++)
 	{
-		sample_t mix_buffer[length + 1];
-		psg_update_chan(mix_buffer, i, length);
+		const size_t generated = psg_update_chan(mix_buffer, i, length);
 
 		// We still emulate disabled channel, we just don't mix them with the output
 		if (!(channels & (1 << i)))
 			continue;
 
-		for (int j = 0; j < length; j += 2) {
+		/* The output already contains silence where no channel produced a
+		 * sample. Mix only the initialized prefix from this channel. */
+		size_t j = 0;
+		for (; j + 1 < generated; j += 2) {
 			output[j] += mix_buffer[j] * lvol;
 			output[j + 1] += mix_buffer[j + 1] * rvol;
 		}
+		if (j < generated)
+			output[j] += mix_buffer[j] * lvol;
 	}
 }

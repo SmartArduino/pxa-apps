@@ -207,6 +207,7 @@
  */
 
 #include <pico/pico_int.h>
+#include "rom_pager.h"
 
 #define u32 unsigned int
 
@@ -555,10 +556,11 @@ static u32 pm_io(int reg, int write, u32 d)
 			int addr = ssp->pmac_read[reg]&0xffff;
 			if      ((mode & 0xfff0) == 0x0800) // ROM, inc 1, verified to be correct
 			{
-				elprintf(EL_SVP, "ssp ROM  r [%06x] %04x", CADDR,
-					((unsigned short *)Pico.rom)[addr|((mode&0xf)<<16)]);
+				unsigned offset = (unsigned)(addr | ((mode & 0xf) << 16)) * 2;
+				d = *(const u16 *)(md_rom_active ?
+					md_rom_pointer(offset, UINT32_MAX) : Pico.rom + offset);
+				elprintf(EL_SVP, "ssp ROM  r [%06x] %04x", CADDR, d);
 				ssp->pmac_read[reg] += 1;
-				d = ((unsigned short *)Pico.rom)[addr|((mode&0xf)<<16)];
 			}
 			else if ((mode & 0x47ff) == 0x0018) // DRAM
 			{

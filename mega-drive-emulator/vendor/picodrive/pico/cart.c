@@ -872,8 +872,8 @@ int PicoCartInsert(unsigned char *rom, unsigned int romsize, const char *carthw_
     PicoCartDetect(carthw_cfg);
   if (PicoIn.AHW & PAHW_SMS)
     PicoCartDetectMS();
-  if (PicoIn.AHW & PAHW_SVP)
-    PicoSVPStartup();
+  if ((PicoIn.AHW & PAHW_SVP) && PicoSVPStartup() != 0)
+    return -1;
   if (PicoIn.AHW & PAHW_PICO)
     PicoInitPico();
 
@@ -1344,6 +1344,15 @@ static void PicoCartDetect(const char *carthw_cfg)
 
   if (carthw_cfg != NULL)
     parse_carthw(carthw_cfg, &fill_sram, &carthw_detected);
+#ifdef PICO_MEMORY_CARTRIDGE
+  /* PXA has no external cartridge database. Match the bundled Virtua Racing
+   * signatures without enabling unrelated mapper and save overrides. */
+  else if (Pico.romsize >= 0x200000 &&
+           (rom_strcmp(Pico.rom, Pico.romsize, 0x150, "Virtua Racing") == 0 ||
+            rom_strcmp(Pico.rom, Pico.romsize, 0x150, "VIRTUA RACING") == 0) &&
+           rom_strcmp(Pico.rom, Pico.romsize, 0x810, "OHMP") == 0)
+    PicoIn.AHW |= PAHW_SVP;
+#endif
 
   // assume the standard mapper for large roms
   if (!carthw_detected && Pico.romsize > 0x400000)

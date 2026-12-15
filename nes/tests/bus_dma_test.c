@@ -5,7 +5,9 @@
 #include <stdio.h>
 #include <stdarg.h>
 static unsigned reads;
+static unsigned last_write;
 static uint8 fake_read(uint32 at){++reads;return (at*37+19)&255;}
+static void fake_write(uint32 at,uint8 value) {(void)at;last_write=value;}
 void nes_port_log(const char *fmt,...){(void)fmt;}
 static void check_dma(unsigned page,unsigned destination,int handler) {
     nes_t *n=nes_getptr();uint8 expected[256];
@@ -33,9 +35,9 @@ int main(int argc,char **argv) {
     uint8_t *rom=malloc(size);assert(rom && fread(rom,1,size,f)==size);fclose(f);assert(!nes_core_load(rom,size));
     nes_t *n=nes_getptr();mem_t *m=n->mem;
     for(unsigned i=0;i<2048;++i)m->ram[i]=(i*17+(i>>8)*9)&255;
-    const unsigned words[]={0x20,0x21,0x7fe,0x7ff,0x8000,0x8001,0x87fe,0x87ff,0xfffe};
+    const unsigned words[]={0x20,0x21,0x7fe,0x7ff,0x8000,0x8001,0x87fe,0x87ff,0xfffe,0xffff};
     for(unsigned i=0;i<sizeof(words)/sizeof(*words);++i) {
-        unsigned a=words[i];uint32 expected=mem_getbyte(a)|(mem_getbyte(a+1)<<8);
+        unsigned a=words[i];uint32 expected=mem_getbyte(a)|(mem_getbyte((uint16)(a+1))<<8);
         assert(mem_getword(a)==expected);
     }
     const unsigned destinations[]={0,1,17,255};
@@ -66,6 +68,18 @@ int main(int argc,char **argv) {
     check_read(0x8000,mem_getbyte(0x8000));
     m->ram[0x700]=0x71;check_read(0x0f00,0x71);
     m->flags[0x5000>>MEM_PAGESHIFT]=0;check_read(0x5000,255);
-    memcpy(m->flags,flags,sizeof(flags));nes_core_close();free(rom);
+    mapper_t *original=n->mapper;
+    mapper_t edge_mapper={
+        .mem_read={{0x4800,0x4800,fake_read},{0x57ff,0x5800,fake_read}},
+        .mem_write={{0x5000,0x5000,fake_write}},
+    };
+    n->mapper=&edge_mapper;mem_reset();
+    check_read(0x4800,(0x4800*37+19)&255);assert(reads==1);
+    check_read(0x5800,(0x5800*37+19)&255);assert(reads==1);
+    mem_putbyte(0x5000,0x35);assert(last_write==0x35);
+    n->mapper=original;mem_reset();
+    assert(!(m->flags[0x4800>>MEM_PAGESHIFT]&MEM_PAGE_HAS_READ_HANDLER));
+    assert(!(m->flags[0x5000>>MEM_PAGESHIFT]&MEM_PAGE_HAS_WRITE_HANDLER));
+    nes_core_close();free(rom);
     puts("PASS: 144 DMA cases, RAM mirrors/remapping, OAM wrapping, 513-cycle stalls, RAM/I/O read counts, word alignment/page splits and live ROM/SRAM handlers");
 }
