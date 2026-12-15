@@ -17,12 +17,14 @@ uint32_t studio_generation, studio_hash, studio_density = 65536;
 uint32_t studio_font_scale = 65536;
 uint8_t studio_initialized = 1;
 #ifdef PXA_POCKET_FILL
+bool studio_background_filled;
 int studio_dx(int x) { return int(int64_t(x) * content_viewport.width / WIDTH); }
 int studio_dy(int y) { return int(int64_t(y) * content_viewport.height / HEIGHT); }
 int studio_x(int x) { return (content_viewport.x - viewport.x) / viewport.host_scale + studio_dx(x); }
 int studio_y(int y) { return (content_viewport.y - viewport.y) / viewport.host_scale + studio_dy(y); }
 // Continue the scene/background into the safe border; only controls are inset.
 void studio_bleed_edges() {
+    if (studio_background_filled) return;
     const int x0 = studio_x(0), x1 = studio_x(WIDTH), y0 = studio_y(0), y1 = studio_y(HEIGHT);
     for (int y = y0; y < y1; ++y) {
         uint16_t *row = canvas + y * viewport.width;
@@ -38,7 +40,12 @@ int studio_dy(int y) { return int(int64_t(y) * viewport.height / HEIGHT); }
 int studio_x(int x) { return studio_dx(x); }
 int studio_y(int y) { return studio_dy(y); }
 #endif
-void studio_begin() { studio_count = 0; }
+void studio_begin() {
+    studio_count = 0;
+#ifdef PXA_POCKET_FILL
+    studio_background_filled = false;
+#endif
+}
 void studio_occlude(int x, int y, int w, int h) {
     if (w < 3 || h < 3)
         return;

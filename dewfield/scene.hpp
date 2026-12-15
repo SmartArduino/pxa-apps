@@ -61,6 +61,8 @@ struct View {
   art::tool_anim::Target tool_target{};
   const RemoteFarmer *farmers=nullptr;
   unsigned farmer_count=0;
+  art::fx::Chop chop{};
+  art::Tint farmer_light{};
 };
 struct Placement {
   const sprites::Sprite *sprite = nullptr;
@@ -179,17 +181,55 @@ inline Rect bounds(const Entry &e) {
   }
 }
 inline bool faded(const Entry &e, const farm::State &s) {
-  if ((e.kind != Kind::Tree&&e.kind!=Kind::WildTree) || s.py >= e.depth)
+  // Only a young or mature crown can obscure the farmer. Seedlings, stumps
+  // and all low props keep their opaque pixels, even during a tool swing.
+  if ((e.kind != Kind::Tree && e.kind != Kind::WildTree) ||
+      (e.growth != 1 && e.growth != 2) || s.py >= e.depth)
     return false;
-  auto p = placement(e);
-  int item = s.active_slot < farm::InventorySize ? s.slots[s.active_slot] : 0;
-  bool carrying = farm::carrying_item(item);
-  int height = carrying ? 54 : 28;
-  return Rect{int(s.px) - 10, int(s.py) - height, 20, height - 4}.intersects(
-      {p.x - p.sprite->anchor_x + 1, p.y - p.sprite->anchor_y + 1,
-       p.sprite->w - 2, p.sprite->h - std::max(3, int(p.sprite->h) / 3)});
+  const auto p = placement(e);
+  const auto &image = *p.sprite;
+  const int item = s.active_slot < farm::InventorySize ? s.slots[s.active_slot] : 0;
+  const int top = farm::carrying_item(item) ? 54 : 28;
+  const int x = int(s.px) - p.x + image.anchor_x;
+  const int y = int(s.py) - p.y + image.anchor_y;
+  const int first = y - top;
+  const int last = std::min(y - 12, image.h - std::max(3, int(image.h) / 3));
+  if (x + 6 <= 0 || x - 6 >= image.w || first >= last || last <= 0)
+    return false;
+  // Count real leaf pixels over the head/torso or carried item. Walking
+  // past a transparent corner or brushing one leaf must not blink the tree.
+  int covered = 0;
+  for (unsigned i = 0; i < image.count; ++i) {
+    const auto &span = image.spans[i];
+    if (span.y < first) continue;
+    if (span.y >= last) break;
+    const int left = std::max(x - 6, int(span.x));
+    const int right = std::min(x + 6, span.x + span.count);
+    covered += std::max(0, right - left);
+    if (covered >= 12) return true;
+  }
+  return false;
+}
+// Negative means nothing remains above ground. This also drives invalidation
+// when the last stump is removed or its plot is cultivated.
+inline int obstacle_stage(const farm::State& s,int i) {
+  auto o=farm::Obstacles[i];
+  if(!s.cleared[i])return o.kind?2:farm::tree_stage(s,i);
+  if(o.kind || s.tree_age[i]>=2)return -1;
+  int plot=farm::plot_index(o.x,o.y);
+  return plot<0 || !s.plots[plot].tilled ? 3 : -1;
 }
 struct Queue {
+  enum class ShadowPass { All, Landscape, Live };
+  static bool landscape(Kind kind) {
+    switch(kind) {
+      case Kind::Tree:case Kind::WildTree:case Kind::Rock:case Kind::House:
+      case Kind::Well:case Kind::Fence:case Kind::Chest:case Kind::Board:
+      case Kind::RanchShed:case Kind::VillageBoard:case Kind::Crop:
+      case Kind::Sprinkler:return true;
+      default:return false;
+    }
+  }
   static constexpr unsigned Capacity = 132 + 2 * farm::FarmPlots;
   Entry entries[Capacity]{};
   unsigned animation_tick = 0;
@@ -197,10 +237,12 @@ struct Queue {
   unsigned count = 0;
   Rect viewport{0, 0, farm::MapW * 16, farm::MapH * 16};
   static int action_depth(int feet, int direction, int swing, int tool, art::tool_anim::Target target) {
-    if (!swing || !target.valid || !(direction & 1) || (tool != 4 && tool != 5))
+    if (!swing || !target.valid || !(direction & 1) || (tool != 2 && tool != 4 && tool != 5))
       return feet;
     int row = (target.y + art::tool_anim::surface_offset(tool)) / farm::Tile;
-    return feet / farm::Tile == row ? std::max(feet, row * farm::Tile + 13) : feet;
+    // Let the stream pass in front of the top of an adjacent plant.
+    int anchor=tool==2?soil::RootY:13;
+    return feet / farm::Tile == row ? std::max(feet, row * farm::Tile + anchor) : feet;
   }
   void player(const farm::State &state, const View &view) {
     int depth = action_depth(state.py, view.direction, view.swing, view.tool, view.tool_target);
@@ -255,12 +297,13 @@ struct Queue {
   void fields(const farm::State &s) {
     auto range = farm::plot_range(s.region);
     for (int i = range.first; i < range.end; ++i) {
-      auto tile = farm::plot_tile(i);
-      int x = tile.x * 16 + 8, y = tile.y * 16;
       if (s.plots[i].crop)
         add(Kind::Crop, soil::root_x(i), soil::root_y(i), soil::root_y(i), i);
-      if (s.sprinklers[i / 8] & (1u << (i % 8)))
+      if (s.sprinklers[i / 8] & (1u << (i % 8))) {
+        auto tile = farm::plot_tile(i);
+        int x = tile.x * 16 + 8, y = tile.y * 16;
         add(Kind::Sprinkler, x, y + 15, y + 15, i);
+      }
     }
   }
   void build(const farm::State &s, const View &v, Rect clip) {
@@ -307,16 +350,13 @@ struct Queue {
     fields(s);
     for (int i = 0; i < 24; ++i) {
       auto &o = farm::Obstacles[i];
-      int plot = farm::plot_index(o.x, o.y);
-      bool stump = o.kind == 0 && s.cleared[i] && s.tree_age[i] < 2 &&
-                   (plot < 0 || !s.plots[plot].tilled);
-      if (s.cleared[i] && !stump)
-        continue;
+      int stage=obstacle_stage(s,i);
+      if(stage<0)continue;
       int x = o.x * 16 + 8, y = o.y * 16 + (o.kind ? 12 : 13);
       add(o.kind == 0   ? Kind::Tree
           : o.kind == 1 ? Kind::Rock
                         : Kind::Grass,
-          x, y, y, i, true, o.kind == 0 ? farm::tree_stage(s, i) : 2);
+          x, y, y, i, true, stage);
     }
     for(int id=0;id<4;++id){auto p=farm::npc_pose(s,id,v.subminute_ms);if(p.region==farm::Region::Farm)
       add(Kind::WorldNpc,p.x,p.y,p.y,id+p.dir*4,true,p.frame);
@@ -436,11 +476,16 @@ struct Queue {
     signs(s);
     player(s, v);
   }
-  void shadows(art::Raster &r, const farm::State &s, const View &v = {}) const {
+  void shadows(art::Raster &r, const farm::State &s, const View &v = {},
+               ShadowPass pass=ShadowPass::All) const {
+    auto skip=[pass](Kind kind) {
+      return pass!=ShadowPass::All && landscape(kind)!=(pass==ShadowPass::Landscape);
+    };
     // Soft body/canopy casts and exact root/sole contacts are separate. Both
     // sample the same ground, so crossings do not multiply into black patches.
     if(r.shadow_ground)for(unsigned i=0;i<count;++i) {
       const auto&e=entries[i];int width=0,rows=4,x=e.x,y=e.y;
+      if(skip(e.kind))continue;
       switch(e.kind) {
       case Kind::House:{auto p=placement(e);art::foundation_shadow(r,*p.sprite,p.x,p.y);continue;}
       case Kind::Tree:case Kind::WildTree:
@@ -451,7 +496,13 @@ struct Queue {
             int span=radius-(row-4)*(row-4)/2;
             int left=x+row+2-span;
             art::shadow_strip(r,left,y+row-3,2*span,1);
-            if(row>=2 && row<=6)art::shadow_strip(r,left+5,y+row-3,2*span-9,2);
+            if(row>=2 && row<=6) {
+              // Dapple the umbra, leaving soft light under gaps in the leaves.
+              int width=2*span-9;
+              int gap=2+int(art::hash(x+row/2,y)%unsigned(width-6));
+              art::shadow_strip(r,left+5,y+row-3,gap,2);
+              art::shadow_strip(r,left+8+gap,y+row-3,width-gap-3,2);
+            }
           }
         }
         rows=e.growth==2?8:e.growth==1?5:3;break;
@@ -497,6 +548,7 @@ struct Queue {
     }
     for (unsigned i = 0; i < count; ++i) {
       const auto &e = entries[i];
+      if(skip(e.kind))continue;
       switch (e.kind) {
       case Kind::RoomDoor:art::room_door_shadow(r,e.x,e.y,e.growth);break;
       case Kind::WildTree:art::contact_shadow(r,*placement(e).sprite,e.x,e.y);break;
@@ -551,9 +603,14 @@ struct Queue {
       }
     }
   }
-  void objects(art::Raster &r, const farm::State &s, const View &v) const {
+  void objects(art::Raster &r, const farm::State &s, const View &v,
+               const art::LowScenery *low = nullptr) const {
+    const int actor_depth=action_depth(s.py,v.direction,v.swing,v.tool,v.tool_target);
+    unsigned next = 0;
     for (unsigned i = 0; i < count; ++i) {
       auto &e = entries[i];
+      // At equal depth the farmer is in front, just like queued grass and rocks.
+      if (low) low->draw_through(r, next, e.depth);
       switch (e.kind) {
       case Kind::RoomDoor:art::room_door(r,e.x,e.y,e.growth);break;
       case Kind::RoomWall:art::room_wall(r,e.x,e.y,e.id,s.px,s.py);break;
@@ -563,7 +620,20 @@ struct Queue {
       case Kind::WoodRack:art::room_woodrack(r,e.x,e.y,e.id);break;
       case Kind::Divider:art::room_divider(r,e.x,e.y,e.id);break;
       case Kind::Armchair:art::furniture(r,*furniture_image(e),e.x,e.y);break;
-      case Kind::WildTree:art::tree(r,e.x,e.y,128+e.id,v.season,faded(e,s)?(v.swing && v.tool==4?2:4):8,false,e.growth,farm::WildTrees[e.id].variant);break;
+      case Kind::WildTree:case Kind::Tree: {
+        bool wild=e.kind==Kind::WildTree;
+        int kind=wild?farm::WildTrees[e.id].variant:tree_kind(e);
+        bool hit=e.interactive && v.hit_ms && v.chop.side && v.hit_id==(wild?32:0)+e.id;
+        // Use the actual draw order. While the old crown settles, keep its
+        // original occlusion bounds even though the stump is already solid.
+        auto canopy=e;
+        if(hit && v.chop.felled)canopy.growth=2;
+        int alpha=actor_depth<e.depth && faded(canopy,s)?(v.swing && v.tool==4?2:4):8;
+        if(hit)
+          v.chop.draw(r,e.x,e.y,v.season,kind,e.growth,alpha,v.hit_ms);
+        else art::tree(r,e.x,e.y,e.id,v.season,alpha,false,e.growth,kind);
+        break;
+      }
       case Kind::Ore:art::mine_ore(r,e.x,e.y,farm::ore_item(s,e.id),s.ore_damage[e.id],v.animation);break;
       case Kind::Monster:{auto &m=s.mobs[e.id];art::mine_monster(r,e.x,e.y,farm::mob_type(s,e.id),v.animation+e.id*3,m.dir,m.windup,m.cooldown);
         if(!m.windup && m.hp<farm::mob_max_hp(s,e.id)){r.rect(e.x-9,e.y-32,18,3,art::Ink);r.rect(e.x-8,e.y-31,std::max(1,16*m.hp/farm::mob_max_hp(s,e.id)),1,art::Gold);}break;}
@@ -613,10 +683,6 @@ struct Queue {
         else art::food(r,e.x,e.y,farm::Foraging[e.id].item);
         break;
       }
-      case Kind::Tree:
-        art::tree(r, e.x, e.y, e.id, v.season, faded(e, s) ? (v.swing && v.tool==4 ? 2 : 4) : 8, false,
-                  e.growth,tree_kind(e));
-        break;
       case Kind::Rock:
       case Kind::Grass:
       case Kind::Well:
@@ -628,6 +694,8 @@ struct Queue {
       }
       case Kind::House:
         art::village_house(r,e.x,e.y,e.id);
+        art::lit_windows(r,e.x,e.y,e.id,std::clamp(
+          (s.minute<420?420-int(s.minute):int(s.minute)-farm::sunset_minute(v.season)+16)/8,0,6));
         if(e.id<=2&&s.region==uint8_t(farm::Region::Town)&&
           !farm::building_open(s,e.id==1?farm::Region::SeedShop:farm::Region::Lodge)) {
           r.line(e.x+36,e.y+44,e.x+40,e.y+49,art::Ink);
@@ -660,11 +728,15 @@ struct Queue {
       case Kind::Chicken:
         art::chicken(r, e.x, e.y, v.animation / 2 + e.id);
         break;
-      case Kind::Player:
+      case Kind::Player: {
         if(farm::in_mine(s)&&s.invulnerable&&(s.invulnerable/100)%2)break;
+        auto sky=r.tint;
+        if(v.farmer_light)r.tint=v.farmer_light;
         art::person(r, e.x, e.y, v.direction, v.frame, false, v.swing, v.tool,
                     false, v.held_item, v.grade, v.seed, v.fishing,v.tool_target,s.appearance,v.animation);
+        r.tint=sky;
         break;
+      }
       case Kind::RemotePlayer: {
         auto&p=v.farmers[e.id];
         art::person(r,e.x,e.y,p.direction,p.frame,false,p.swing,p.tool,
@@ -694,6 +766,7 @@ struct Queue {
                farm_palette::Brass);
       }
     }
+    if (low) low->draw_through(r, next, INT16_MAX);
   }
   bool pick(int x, int y, const farm::State &s, int &tx, int &ty,int *animal_id=nullptr,int *npc_id=nullptr) const {
     if(animal_id)*animal_id=-1;if(npc_id)*npc_id=-1;

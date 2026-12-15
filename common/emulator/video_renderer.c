@@ -123,6 +123,21 @@ static void scale_row(const emu_video_renderer_t *r,uint16_t *dst,const uint16_t
             out[14]=op;
         }
     }
+    /* 256 -> 320. A pair of four-pixel groups expands to ten pixels.
+     * Preserve the existing map for unaligned rows and partial groups. */
+    if(!x && r->view_width*4u==r->source_width*5u &&
+       !(((uintptr_t)src|(uintptr_t)dst)&3u)){
+        const emu_video_word_t *in=(const emu_video_word_t *)src;
+        emu_video_word_t *out=(emu_video_word_t *)dst;
+        for(;x+10<=r->view_width;x+=10,in+=4,out+=5){
+            const uint32_t ab=in[0],cd=in[1],ef=in[2],gh=in[3];
+            out[0]=repeat_low_pixel(ab);
+            out[1]=(ab>>16)|(cd<<16);
+            out[2]=(cd>>16)|(ef<<16);
+            out[3]=ef;
+            out[4]=gh;
+        }
+    }
     /* On a 480-pixel panel a 320-pixel Mega Drive row maps abcd to aabccd. */
     if(!x && r->view_width*2u==r->source_width*3u &&
         !(((uintptr_t)src|(uintptr_t)dst)&3u)){

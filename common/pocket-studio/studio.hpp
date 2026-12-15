@@ -55,6 +55,14 @@ void label_box(int x, int y, int w, int h, const char *text, uint16_t color);
 void picture_region(int x, int y, int w, int h, const Image &image, int sx, int sy, int sw, int sh,
                     int darkness = 0, bool cutout = false);
 void raster(int x, int y, int w, int h, const uint16_t *pixels, int source_w, int source_h);
+#ifdef PXA_POCKET_FILL
+struct FrameSize { int width, height; };
+FrameSize frame_size();
+// A renderer that paints the whole surface supplies its own safe-margin pixels.
+void use_full_frame();
+// Fill the physical surface, including safe margins. A footer reserves logical rows for controls.
+void raster_backdrop(const uint16_t *pixels, int source_w, int source_h, int footer = 0, uint16_t matte = 0);
+#endif
 void glow(int x, int y, int radius, uint16_t color, int intensity = 100);
 #else
 inline void round(int x, int y, int w, int h, int r, uint16_t c) {

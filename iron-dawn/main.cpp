@@ -28,7 +28,7 @@ constexpr int campaign_acts=(CHAPTERS+2)/3;
 enum class Screen {home,campaign,briefing,battle,pause,result,help,research,radio,factions,defense_maps,lan_menu,lan_join};
 enum Action {start=1,resume,missions,help,home,exit_game,begin,pausing,restart,next,select_army,base,units,buildings,repair,strike,zooming,cancel,save_return,sound_toggle,difficulty,box_select,stop_army,endless,research_open,research_ammo,research_armor,research_cancel,tactics_open,dock_close,campaign_prev,campaign_next,radio_continue,objective_focus,brief_next,brief_previous,help_next,help_previous,cancel_build,squads_open,tactic_escort,tactic_retreat,cancel_tactic,construction_page,hero_support,tactic_transport,north_defense,gray_defense,defense_map_back,mission0=50,squad_recall0=70,squad_assign0=80,defense_map0=90,produce0=100,net_open=130,net_host,net_join,net_connect,net_delete,net_start,net_leave,net_key0=140};
 enum class TacticalMode : uint8_t {none,escort,retreat,board,land};
-struct Button {Rect r;int action;};
+struct Button {Rect r;int action;bool card=false;};
 struct App {
  pxa::Context* ctx=nullptr;pxa::ui::DisplayMetrics display,desired_display;bool surface_rebuild=false;std::optional<pxa::Surface> surface;std::vector<uint16_t> pixels;FrameScaler frame_scaler;NativeText native_text;unsigned clock_period=0;
  GameAudio sounds;SelectionTool selection;uint8_t pointer_owner=0;World world;Career career;Battlefield field;MinimapCache minimap_cache;DockState dock;Screen screen=Screen::home;TacticalMode tactical=TacticalMode::none;std::array<Button,32> buttons{};int button_count=0;
@@ -193,6 +193,7 @@ struct App {
   using P=pxa::input::PointerPhase;
   if(p.action()==P::down){
    if(pressing)return; // A second finger cannot steal an in-progress selection.
+   hide_pad();
    pointer_owner=p.pointer_id;pressing=true;dragging=false;downx=lastx=x;downy=lasty=y;pointer_world=field.unproject(x,y);
    if(screen==Screen::battle)selection.begin(x,y,battlefield(),minimap_visible()?minimap():Rect{},selection_visible()?selection_button():Rect{},hit_button(x,y)>=0,placing>=0||tactical!=TacticalMode::none);
    return;
@@ -210,15 +211,16 @@ struct App {
   if(p.action()!=P::up)return;
   pressing=false;
   if(selection.tracking){
-   selection.move(x,y);int n=selection.commit(world,field);dragging=false;last_selected_id=-1;
-   char message[80];if(n)std::snprintf(message,sizeof message,"已框选 %d 个单位 · 点击地面移动 / 敌军集火",n);else std::snprintf(message,sizeof message,"选区内没有作战单位");world.say(message,5);
-   if(n)sounds.respond(world,UnitCue::select);report_selection();report();render();return;
+   selection.move(x,y);commit_box_selection();render();return;
   }
   if(dragging){last_selected_id=-1;return;}
   int a=hit_button(x,y);if(a>=0&&a==hit_button(downx,downy)){action(a);render();return;}
   if(screen!=Screen::battle||y<field.top||y>=visible_bottom())return;
   if(map_click(x,y))return;
   if(!battlefield().has(x,y))return;
+  battle_click(x,y);
+ }
+ void battle_click(int x,int y){
   dock.close();Vec pos=field.unproject(x,y);pos.x=std::clamp(pos.x,1.f,world.side-1.2f);pos.y=std::clamp(pos.y,1.f,world.side-1.2f);
   if(tactical!=TacticalMode::none)tactical_tap(x,y,pos);
   else if(placing==99){if(world.strike(pos))placing=-1;}
@@ -242,15 +244,19 @@ struct App {
   }
   report();
  }
+ void commit_box_selection(){
+  int n=selection.commit(world,field);dragging=false;last_selected_id=-1;
+  char message[80];if(n)std::snprintf(message,sizeof message,"已框选 %d 个单位 · 点击地面移动 / 敌军集火",n);else std::snprintf(message,sizeof message,"选区内没有作战单位");world.say(message,5);
+  if(n)sounds.respond(world,UnitCue::select);report_selection();report();
+ }
  void report_selection(){char line[512];int used=std::snprintf(line,sizeof line,"Iron Dawn selection ids=");for(int i=0;i<MAX;++i)if(world.e[i].hp>0&&world.e[i].selected&&used<int(sizeof line)-6)used+=std::snprintf(line+used,sizeof line-used,"%d,",i);log(line);}
  void clamp_camera(){field.clamp_camera(world.side);}
  pxa::BackAction on_back(){if(exiting)return pxa::BackAction::close;if(screen==Screen::lan_join||(screen==Screen::result&&online())||(screen==Screen::defense_maps&&net_setup())){close_lan();return pxa::BackAction::stay;}if(screen==Screen::lan_menu){if(net.stage==LanStage::off||net.stage==LanStage::failed)action(endless);else close_lan();return pxa::BackAction::stay;}if(screen==Screen::radio){action(radio_continue);return pxa::BackAction::stay;}if(screen==Screen::factions){action(defense_map_back);return pxa::BackAction::stay;}if(screen==Screen::research){action(resume);return pxa::BackAction::stay;}if(screen==Screen::battle){if(dock.open()){dock.close();return pxa::BackAction::stay;}if(tactical!=TacticalMode::none){action(cancel_tactic);return pxa::BackAction::stay;}if(placing>=0){action(cancel);return pxa::BackAction::stay;}if(selection.armed||selection.tracking){selection.cancel();pressing=false;dragging=false;world.say("框选已取消");return pxa::BackAction::stay;}action(pausing);return pxa::BackAction::stay;}if(screen==Screen::pause){action(resume);return pxa::BackAction::stay;}if(screen==Screen::home){save();exit_pending=true;return pxa::BackAction::stay;}screen=Screen::home;return pxa::BackAction::stay;}
- void on_controller(pxa::Context&,const pxa::input::ControllerState& s){using namespace pxa::input;static uint32_t prior=0;uint32_t pressed=s.buttons&~prior;prior=s.buttons;if(!ready)return;if(pressed&controller_b){(void)on_back();return;}if(screen==Screen::battle){if(selection.tracking&&!(pressed&controller_start))return;if(pressed&controller_a)action(select_army);if(pressed&controller_x)action(stop_army);if(pressed&controller_start)action(pausing);if(s.buttons&controller_left)field.camx-=16;if(s.buttons&controller_right)field.camx+=16;if(s.buttons&controller_up)field.camy-=16;if(s.buttons&controller_down)field.camy+=16;clamp_camera();}else {if(pressed&controller_up)focus_action=button_count?buttons[std::max(0,button_index()-1)].action:start;if(pressed&controller_down)focus_action=button_count?buttons[std::min(button_count-1,button_index()+1)].action:start;if((pressed&controller_a)&&button_count)action(buttons[button_index()].action);}}
- int button_index()const{for(int i=0;i<button_count;++i)if(buttons[i].action==focus_action)return i;return 0;}
+#include "controller.inc"
  pxa::Result<bool> on_event(pxa::Context&,const pxa::Event& e){sounds.event(e);if(auto metrics=pxa::ui::decode_display_metrics(e)){update_display(*metrics);return true;}auto tick=pxa::decode_clock_tick(e);if(!tick)return false;now=tick->timestamp_us;float dt=last_tick?std::clamp(float(now-last_tick)*1e-6f,0.f,.25f):.05f;last_tick=now;if(!ready||!ctx->foreground())return true;set_clock(screen==Screen::battle||screen==Screen::research?33:100);clock+=dt;field.clock=clock;save_flash=std::max(0.f,save_flash-dt);update_lan();if(guest())world.notice_time=std::max(0.f,world.notice_time-dt);sounds.tick(now,dt,screen==Screen::battle||screen==Screen::research,(screen==Screen::pause&&!online())||screen==Screen::radio);
   if(!guest()&&(screen==Screen::battle||screen==Screen::research||(online()&&screen==Screen::pause))){auto before=UnitVoice::roster(world);for(float left=dt;left>.001f;left-=.05f)world.tick(std::min(left,.05f));for(int i=0;i<MAX;++i)if(!before[i]&&world.e[i].hp>0&&world.e[i].team==0&&world.e[i].kind<hq)sounds.unit_ready(world.e[i].kind,world.faction());if(world.sound){if(online()&&(net.cue<12||world.sound==12))net.cue=uint8_t(world.sound);sounds.play_event(world.sound);world.sound=0;}if(world.extra.mode&&!online())defense_record()=std::max(defense_record(),world.extra.cleared);if(world.won||world.defeated)finish();else if(!world.extra.mode){unsigned pending=world.mission.events&~world.mission.read_events;for(unsigned id=0;id<std::size(radio_scripts);++id)if(pending&(1u<<id)){radio_id=int(id);radio_page=0;screen=Screen::radio;tactical=TacticalMode::none;selection.cancel();dock.close();save();break;}}if(!online()&&world.autosave>=12){world.autosave=0;save();report();}}
-  render();if(exit_pending&&!saving&&sounds.shutdown()){exiting=true;(void)ctx->window().request_back();}return true;}
- void on_background(pxa::Context&){if(online()||net.link||net.listener)close_lan("已退出联机房间。");tactical=TacticalMode::none;dock.close();selection.cancel();pressing=false;dragging=false;if(screen==Screen::battle||screen==Screen::research)screen=Screen::pause;sounds.suspend();save();set_clock(0);last_tick=0;}
+  update_pad_camera(dt);render();if(exit_pending&&!saving&&sounds.shutdown()){exiting=true;(void)ctx->window().request_back();}return true;}
+ void on_background(pxa::Context&){hide_pad();pad.reset();if(online()||net.link||net.listener)close_lan("已退出联机房间。");tactical=TacticalMode::none;dock.close();selection.cancel();pressing=false;dragging=false;if(screen==Screen::battle||screen==Screen::research)screen=Screen::pause;sounds.suspend();save();set_clock(0);last_tick=0;}
  void on_foreground(pxa::Context&){sounds.resume();(void)ctx->window().request_orientation(pxa::OrientationPreference::landscape);(void)ctx->window().fullscreen(pxa::WindowBarMode::hidden,pxa::WindowBarMode::hidden);last_tick=0;if(ready)set_clock(screen==Screen::battle||screen==Screen::research?33:100);}
  void button(Raster& r,Rect area,int a,std::string_view label,bool primary=false,bool enabled=true){
   if(guest()&&!guest_action(a))enabled=false;
@@ -258,8 +264,22 @@ struct App {
   UiIcon icon=UiIcon::none;if(display.width>=480)switch(a){case pausing:icon=UiIcon::pause;break;case stop_army:icon=UiIcon::stop;break;case repair:icon=UiIcon::repair;break;case strike:icon=UiIcon::air;break;case zooming:icon=UiIcon::zoom;break;case cancel:icon=UiIcon::cancel;break;case units:icon=UiIcon::units;break;case buildings:icon=UiIcon::buildings;break;case select_army:icon=UiIcon::all;break;case base:icon=UiIcon::base;break;case box_select:icon=UiIcon::box;break;default:break;}
   auto color=enabled?(primary?cyan:cream):muted;
   Rect content{area.x+4,area.y+2+int(held),area.w-8,area.h-4};
+  auto key=enabled?pad_button_key(a):std::string_view{};
   int icon_size=readable_ui()?std::min(24,r.text_height("中",12)):12;
-  int label_width=r.ink_width(label,15),group=icon_size+5+label_width;
+  int label_width=r.ink_width(label,15);
+  if(!key.empty()){
+   int key_width=r.ink_width(key,12)+8;
+   int key_height=r.text_height(key,12)+2;
+   if(label_width+key_width+5<=content.w&&key_height<=content.h){
+    Rect cap{content.x+content.w-key_width,content.y+(content.h-key_height)/2,key_width,key_height};
+    draw_pad_key(r,cap,key);
+    content.w-=key_width+5;
+   }else if(key_width<=content.w&&r.text_height(label,15)+key_height<=content.h){
+    content.h-=key_height;
+    draw_pad_key(r,{content.x+(content.w-key_width)/2,content.y+content.h,key_width,key_height},key);
+   }
+  }
+  int group=icon_size+5+label_width;
   if(icon!=UiIcon::none&&group<=content.w&&icon_size<=content.h){
    int x=content.x+(content.w-group)/2;
    Skin::icon(r,icon,x,content.y+(content.h-icon_size)/2,
@@ -403,7 +423,7 @@ struct App {
     for(int j=0;j<5;++j){
      int k=production_card(building,j);if(k<0)continue;
      auto card=layout.card(j,dock.panel);auto state=production_state(k);
-     if(button_count<int(buttons.size()))buttons[button_count++]={card,produce0+k};
+     if(button_count<int(buttons.size())&&!guest())buttons[button_count++]={card,produce0+k,true};
      Skin::card_frame(r,card,state.active);
      auto picture=layout.image(j,dock.panel);Skin::well(r,picture);
      production_picture(r,k,{picture.x+2,picture.y+2,picture.w-4,picture.h-4},state);
@@ -442,7 +462,7 @@ struct App {
   for(int j=0;j<5;++j){
    int k=production_card(tab==1,j);if(k<0)continue;
    auto state=production_state(k);auto card=layout.card(j);
-   if(button_count<int(buttons.size()))buttons[button_count++]={card,produce0+k};
+   if(button_count<int(buttons.size())&&!guest())buttons[button_count++]={card,produce0+k,true};
    Skin::card_frame(r,card,state.active);
    auto picture=layout.image(j);Skin::well(r,picture);
    production_picture(r,k,{picture.x+2,picture.y+2,picture.w-4,picture.h-4},state);
@@ -494,7 +514,7 @@ struct App {
    int left=x+24+buttons*i/4,right=x+24+buttons*(i+1)/4-8;
    button(r,{left,y+row+gap,right-left,small_row},actions[i],labels[i]);
   }
-  if(!readable_ui())r.text(w-18,h-17,"1.13.0",muted,10,2);
+  if(!readable_ui())r.text(w-18,h-17,"1.14.0",muted,10,2);
  }
  void defense_map_screen(Raster& r){
   r.native_text=&native_text;
@@ -510,7 +530,7 @@ struct App {
    int action_id=defense_map0+int(i);
    bool highlighted=focus_action==action_id||(pressing&&card.has(downx,downy));
    Skin::panel_frame(r,card,navy,highlighted?cyan:edge);
-   buttons[button_count++]={card,action_id};
+   buttons[button_count++]={card,action_id,true};
    int icon=std::min(104,card.h+6),left=card.x+icon+14;
    Skin::picture(r,preview_units[i],{card.x+8,card.y+6,icon,card.h-12});
    int line=std::min(r.text_height("中",15)+4,(card.h-8)/2),y=card.y+(card.h-2*line)/2;
@@ -540,7 +560,7 @@ struct App {
    int action_id=i?gray_defense:north_defense;
    bool highlighted=focus_action==action_id||(pressing&&card.has(downx,downy));
    Skin::panel_frame(r,card,navy,highlighted?cyan:edge);
-   buttons[button_count++]={card,action_id};
+   buttons[button_count++]={card,action_id,true};
    auto color=i?gold:cyan;
    if(side_by_side){
     int art_height=std::max(0,card.h-3*line-30);
@@ -742,11 +762,13 @@ struct App {
  void render(){if(!ready||!surface||!ctx->foreground())return;
   auto view=screen_viewport();
   if(view.width!=w||view.height!=h)layout_viewport(view,view_center());
+  update_pad_cursor();
 #ifdef IRON_PROFILE
   auto perf_begin=RenderProfile::now();
 #endif
 auto lease=surface->acquire();if(!lease)return;auto dest=lease->pixels();int stride=lease->stride_bytes()/2;auto output=reinterpret_cast<uint16_t*>(dest.data());bool direct=display_plan.width==w&&display_plan.height==h;
 field.clock=(screen==Screen::battle||screen==Screen::pause||screen==Screen::radio)?world.time:clock;native_text.reset(display_plan.width,display_plan.height,w,h,display_plan.text_scale(w),readable_ui()?display_plan.minimum_text_scale():1);Raster r(direct?output:pixels.data(),w,h,direct?stride:w);if(screen==Screen::battle||screen==Screen::campaign||screen==Screen::briefing||screen==Screen::help||screen==Screen::research)r.native_text=&native_text;if(screen!=Screen::battle)r.rect(0,0,w,h,navy);button_count=0;switch(screen){case Screen::radio:radio_screen(r);break;case Screen::research:research_screen(r);break;case Screen::home:home_screen(r);break;case Screen::campaign:campaign_screen(r);break;case Screen::briefing:briefing_screen(r);break;case Screen::battle:field.draw(r,world);selection.draw(r,world,field);hud(r);break;case Screen::pause:pause_screen(r);break;case Screen::help:help_screen(r);break;case Screen::result:result_screen(r);break;case Screen::factions:faction_screen(r);break;case Screen::defense_maps:defense_map_screen(r);break;case Screen::lan_menu:case Screen::lan_join:lan_screen(r);break;}
+  draw_pad_overlay(r);
 #ifdef IRON_PROFILE
   auto perf_drawn=RenderProfile::now();
 #endif

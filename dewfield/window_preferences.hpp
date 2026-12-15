@@ -4,10 +4,10 @@
 #include <cstring>
 
 namespace dewfield_window {
-inline void prefer_landscape() {
-  // Window 0.5 orientation-preference=landscape. The optional record keeps
+inline void follow_system_orientation() {
+  // Window 0.5 orientation-preference=system. The optional record keeps
   // Window 0.4 Hosts usable; square screens retain their current angle.
-  const uint8_t configuration[] = {9, 0x80, 1, 0, 2};
+  const uint8_t configuration[] = {9, 0x80, 1, 0, 0};
   (void)pxa_control_call(PXA_WINDOW_SERVICE, PXA_WINDOW_CONFIGURE, 0,
                        configuration, sizeof configuration);
 }

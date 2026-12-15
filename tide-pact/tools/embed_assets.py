@@ -17,7 +17,10 @@ def main():
                      "weather_icons", "outskirts", "inland", "calicut", "levada", "marsh", "nature", "flags", "shore_tasks",
                      "weather_motion", "field_animals", "field_traveler", "field_marks", "port_boats"):
             data = (args.source / (name + ".pxi")).read_bytes()
-            out.write(f'const unsigned char {name}[] =\n')
+            # WAMR allocates each active data segment separately when loading AOT.
+            # Keep large atlases out of the shared .rodata segment on small boards.
+            section = f' __attribute__((section(".tide.art.{name}")))' if len(data) >= 128 * 1024 else ''
+            out.write(f'const unsigned char {name}[]{section} =\n')
             for start in range(0, len(data), 48):
                 out.write('"' + "".join(f"\\x{b:02x}" for b in data[start:start+48]) + '"\n')
             out.write(";\n")

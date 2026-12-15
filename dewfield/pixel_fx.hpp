@@ -64,6 +64,55 @@ inline void leaf(Raster& r,int x,int y,int phase,uint16_t shade,uint16_t sun) {
     r.rect(x+(turn>0?-1:2),y+1,1,1,shade);
   }
 }
+// One short-lived reaction tied to the successful contact, independent of
+// the current tool, facing, camera and speed of the recovery animation.
+struct Chop {
+  static constexpr int Lifetime=500;
+  int side=0;
+  bool felled=false;
+  void draw(Raster& r,int x,int y,int season,int kind,int stage,int alpha,int remaining)const {
+    int ms=std::clamp(Lifetime-remaining,0,Lifetime);
+    constexpr int8_t spring[]={2,5,4,1,-2,-3,-2,0,2,2,1,0};
+    int sway=ms<360?side*spring[ms/30]:0;
+    if(felled && ms<290) {
+      // The old crown sinks to the cut before the last leaves settle.
+      const auto& s=tree_sprite(x,y,season,2,kind);
+      int t=ms*256/290,drop=t*t*(s.h/2)/65536;
+      int lean=side*(3+t*t*26/65536);
+      sprite(r,s,x-s.anchor_x,y-s.anchor_y+drop,std::min(alpha,8-t/32),
+             0,s.h-3-drop,lean);
+    }
+    tree(r,x,y,0,season,alpha,false,stage,kind,stage==3?0:sway);
+    if(ms<115) {
+      int contact=x-side*3;
+      glow(r,contact,y-18,7,rgb(255,181,72),12-ms/10);
+      sparkle(r,contact,y-18,ms/23,rgb(255,218,133));
+    }
+    for(int i=0;i<(felled?9:4);++i) {
+      int t=ms-12*i;
+      if(t<0 || t>=300)continue;
+      int speed=8+((i*11)%14),lift=7+(i*5)%9;
+      int xx=x+side*(i%3?1:-1)*(2+speed*t/300);
+      int yy=y-18+18*t/300-lift*t*(300-t)/22500;
+      r.rect(xx,yy,2,1,rgb(152,79,32));
+      r.rect(xx+((t/42+i)&1),yy-1,1,2,rgb(255,193,95));
+    }
+    if(stage==0 || (stage==3 && !felled))return;
+    const auto& crown=tree_sprite(x,y,season,felled?2:stage,kind);
+    auto shade=season==2?rgb(204,92,36):season==3?rgb(156,191,203):Green;
+    auto light=season==2?Gold:season==3?Cream:rgb(189,222,81);
+    for(int i=0;i<(felled?10:5);++i) {
+      int t=ms-i*14,life=280+i%4*25;
+      if(t<0 || t>=life)continue;
+      int h=crown.h*(5+i%3)/10;
+      int dx=((i&1)?-1:1)*(5+i*7%13);
+      int flutter=std::abs((t/11+i*3)%16-8)-4;
+      int xx=x+dx+side*t*(felled?18:7)/life+flutter;
+      int yy=y-h+(h-3)*t*t/(life*life);
+      leaf(r,xx,yy,i+t/50,shade,light);
+    }
+  }
+};
 // A contact is recorded only at a footfall, not every rendered frame.
 struct Footprint {
   enum Kind : uint8_t { Dust,Grass,Wet,Snow };

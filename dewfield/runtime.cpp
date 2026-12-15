@@ -16,6 +16,7 @@
 #include "pxa_window.h"
 #include "window_preferences.hpp"
 #include "resample.hpp"
+#include "screen.hpp"
 #include "native_raster.hpp"
 #include "ui_layout.hpp"
 #include "hud_compositor.hpp"
@@ -52,6 +53,7 @@ enum : uint64_t {
   SOUND_PERMISSION, SOUND_OPEN, SOUND_GAIN
 };
 pxa_window_insets_t navigation_bars{};
+bool circular_display = false;
 int navigation_width = 0, navigation_height = 0;
 alignas(64) uint16_t frames[2 * pocket_ui::MAX_SURFACE_PIXELS];
 #ifndef PXA_POCKET_STUDIO
@@ -61,6 +63,7 @@ uint16_t *canvas;
 bool ui_mode;
 uint16_t *output_canvas;
 uint16_t *scene_canvas;
+int draw_width, draw_height;
 bool low_resolution_scene;
 uint8_t packet[PXA_MAX_CONTROL_BYTES], events[PXA_MAX_CONTROL_BYTES],
     loaded[SAVE_CAPACITY], pending_save[SAVE_CAPACITY];
@@ -398,6 +401,8 @@ void present() {
     studio_begin();
 #else
     output_canvas = frames + prepared_index * viewport.pixels();
+    draw_width = WIDTH;
+    draw_height = HEIGHT;
     scene_canvas = WIDTH == viewport.width && HEIGHT == viewport.height
                        ? output_canvas : logical_frame;
     canvas = scene_canvas;
@@ -413,7 +418,7 @@ void present() {
     canvas = nullptr;
 #ifndef PXA_POCKET_STUDIO
     if (!ui_mode)
-      native_raster.resample(scene_canvas, WIDTH, HEIGHT, output_canvas,
+      native_raster.resample(scene_canvas, draw_width, draw_height, output_canvas,
                              viewport.width, viewport.height);
 #endif
     perf_render_us += now_us() - began;
@@ -592,7 +597,16 @@ int32_t handle_event(const uint8_t *bytes, uint32_t length) {
   }
   pxa_ui_environment_t env;
   if (pxa_ui_parse_environment_event(&e, &env)) {
-    pointer_density = env.density_q16 ? env.density_q16 : 65536;
+    const bool circle = env.display_shape == PXA_UI_DISPLAY_SHAPE_CIRCLE;
+    const uint32_t density = env.density_q16 ? env.density_q16 : 65536;
+    const bool fit_changed = circular_display != circle || pointer_density != density;
+    circular_display = circle;
+    pointer_density = density;
+    if (fit_changed) {
+      cancel_input();
+      fit_canvas();
+      pocket::redraw();
+    }
 #ifdef PXA_POCKET_STUDIO
     bool geometry_changed = studio_geometry(env);
     studio_density = env.density_q16 ? env.density_q16 : 65536;
@@ -760,12 +774,12 @@ void rect(int x, int y, int w, int h, uint16_t color) {
 #else
   if (!canvas || w <= 0 || h <= 0)
     return;
-  int cw = ui_mode ? viewport.width : WIDTH,
-      ch = ui_mode ? viewport.height : HEIGHT;
+  int cw = ui_mode ? viewport.width : draw_width,
+      ch = ui_mode ? viewport.height : draw_height;
   if (ui_mode) {
-    int right = (x + w) * cw / WIDTH, bottom = (y + h) * ch / HEIGHT;
-    x = x * cw / WIDTH;
-    y = y * ch / HEIGHT;
+    int right = ui_x(x + w), bottom = ui_y(y + h);
+    x = ui_x(x);
+    y = ui_y(y);
     w = right - x;
     h = bottom - y;
   }
@@ -790,13 +804,17 @@ void clear(uint16_t color) { rect(0, 0, WIDTH, HEIGHT, color); }
 void copy_background(const uint16_t *source, int sw, int sh, int x, int y,
                      uint16_t outside) {
   if (!canvas || !source || x < 0 || y < 0 || x >= sw || y >= sh) return;
-  int w = std::min(WIDTH, sw - x), h = std::min(HEIGHT, sh - y);
-  if (w < WIDTH) rect(w,0,WIDTH-w,h,outside);
-  if (h < HEIGHT) rect(0,h,WIDTH,HEIGHT-h,outside);
+  draw_width = world_width();
+  draw_height = world_height();
+  canvas = scene_canvas = draw_width == viewport.width && draw_height == viewport.height
+                              ? output_canvas : logical_frame;
+  int w = std::min(draw_width, sw - x), h = std::min(draw_height, sh - y);
+  if (w < draw_width) rect(w,0,draw_width-w,h,outside);
+  if (h < draw_height) rect(0,h,draw_width,draw_height-h,outside);
   source += y * sw + x;
-  if (native_raster.copy(source, sw, w, h, canvas, WIDTH, HEIGHT)) return;
+  if (native_raster.copy(source, sw, w, h, canvas, draw_width, draw_height)) return;
   for (int row = 0; row < h; ++row)
-    std::memcpy(canvas + row * WIDTH, source + row * sw, size_t(w) * 2);
+    std::memcpy(canvas + row * draw_width, source + row * sw, size_t(w) * 2);
 }
 void outline(int x, int y, int w, int h, uint16_t color) {
   rect(x, y, w, 1, color);
@@ -833,7 +851,7 @@ void cover_background(const uint16_t *pixels, int width, int height) {
 void begin_ui() {
   if (ui_mode || !canvas)
     return;
-  native_raster.resample(scene_canvas, WIDTH, HEIGHT, output_canvas,
+  native_raster.resample(scene_canvas, draw_width, draw_height, output_canvas,
                          viewport.width, viewport.height);
   pocket::profile(DrawStage::Upscale);
   canvas = output_canvas;
@@ -843,14 +861,14 @@ void scene_surface(bool enabled) {
   if (low_resolution_scene == enabled)
     return;
   low_resolution_scene = enabled;
-  if (surface && !surface_inflight && request_surface() < 0)
+  if (surface && !surface_inflight && surface_divisor() != viewport.host_scale &&
+      request_surface() < 0)
     __builtin_trap();
 }
 void begin_hud(int x,int y,int w,int h,int opacity) {
   native_raster.flush();
   hud_backdrop.begin(canvas,viewport.width,viewport.height,
-    x*viewport.width/WIDTH,y*viewport.height/HEIGHT,
-    (x+w)*viewport.width/WIDTH,(y+h)*viewport.height/HEIGHT,opacity);
+    ui_x(x),ui_y(y),ui_x(x+w),ui_y(y+h),opacity);
 }
 void end_hud() {
   native_raster.flush();
@@ -860,8 +878,24 @@ void sprite(int x, int y, const sprites::Sprite &s) {
   if (!canvas)
     return;
   native_raster.flush();
-  int width = ui_mode ? viewport.width : WIDTH,
-      height = ui_mode ? viewport.height : HEIGHT;
+  int width = ui_mode ? viewport.width : draw_width,
+      height = ui_mode ? viewport.height : draw_height;
+  if (ui_mode && (width % WIDTH || height % HEIGHT)) {
+    for (unsigned i = 0; i < s.count; ++i) {
+      const auto &span = s.spans[i];
+      const int top = ui_y(y + span.y);
+      const int bottom = ui_y(y + span.y + 1);
+      int left = ui_x(x + span.x);
+      for (int k = 0; k < span.count; ++k) {
+        const int right = ui_x(x + span.x + k + 1);
+        for (int yy = top; yy < bottom; ++yy)
+          std::fill(canvas + yy * width + left, canvas + yy * width + right,
+                    s.pixels[span.offset + k]);
+        left = right;
+      }
+    }
+    return;
+  }
   int scale = ui_mode ? std::max(1, std::min(viewport.width / WIDTH,
                                              viewport.height / HEIGHT))
                       : 1;
@@ -887,13 +921,13 @@ NavigationInsets navigation_insets() {
   const int height = navigation_height > 0 ? navigation_height : display_h;
   return {farm_ui::canvas_inset(navigation_bars.left, width, WIDTH),
           farm_ui::canvas_inset(navigation_bars.right, width, WIDTH),
-          farm_ui::canvas_inset(navigation_bars.bottom, height, HEIGHT)};
+          farm_ui::canvas_inset(navigation_bars.bottom, height, HEIGHT), circular_display};
 }
 void shade() {
   if (!canvas)
     return;
   native_raster.flush();
-  const int count = ui_mode ? viewport.width * viewport.height : WIDTH * HEIGHT;
+  const int count = ui_mode ? viewport.width * viewport.height : draw_width * draw_height;
   constexpr uint16_t tint = rgb(36, 49, 39);
   for (int i = 0; i < count; ++i)
     canvas[i] = uint16_t(((canvas[i] & 0xf7de) >> 1) + ((tint & 0xf7de) >> 1));
@@ -904,9 +938,9 @@ int text_width(const char *s, int scale) {
 void text(int x, int y, const char *s, uint16_t color, int scale) {
   if (!canvas)
     return;
-  if (!ui_mode) {
-    dewfield_text::spans(x, y, s, [&](int xx, int yy, int w, int h) {
-      rect(xx, yy, w * scale, h * scale, color);
+  if (!ui_mode || viewport.width % WIDTH || viewport.height % HEIGHT) {
+    dewfield_text::spans(0, 0, s, [&](int xx, int yy, int w, int h) {
+      rect(x + xx * scale, y + yy * scale, w * scale, h * scale, color);
     });
     return;
   }
@@ -938,8 +972,9 @@ void pixel(int x, int y, uint16_t color) {
   rect(x, y, 1, 1, color);
   return;
 #endif
-  if (canvas && unsigned(x) < unsigned(WIDTH) && unsigned(y) < unsigned(HEIGHT))
-    canvas[y * WIDTH + x] = color;
+  if (ui_mode) return rect(x, y, 1, 1, color);
+  if (canvas && unsigned(x) < unsigned(draw_width) && unsigned(y) < unsigned(draw_height))
+    canvas[y * draw_width + x] = color;
 }
 void tone(float frequency, float duration_seconds, float when_seconds) {
   add_tone(frequency, duration_seconds, when_seconds);
@@ -995,6 +1030,7 @@ int sp(int value) {
 extern "C" int32_t pxa_app_start(const uint8_t *config, uint32_t length) {
   pxa_ui_environment_t env{};
   if (pxa_ui_parse_start_environment(config, length, &env)) {
+    circular_display = env.display_shape == PXA_UI_DISPLAY_SHAPE_CIRCLE;
     display_w = env.width;
     display_h = env.height;
   }
@@ -1025,7 +1061,7 @@ extern "C" int32_t pxa_app_start(const uint8_t *config, uint32_t length) {
   int32_t status = pxa_window_fullscreen();
   if (status)
     return status;
-  dewfield_window::prefer_landscape();
+  dewfield_window::follow_system_orientation();
   if ((status = pxa_event_port_open(PORT)))
     return status;
   if ((status = request_surface()))

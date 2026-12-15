@@ -46,14 +46,15 @@ inline Motion motion(int dir,int tool,int remaining,int grade=0,int target_x=0,i
   int total=duration(tool,grade),p=remaining?std::clamp((total-remaining)*256/total,0,255):0;
   constexpr int idle[]={15,2,6,14};
   constexpr int axe_idle[]={13,15,5,1};
-  constexpr int can_idle[]={15,3,5,13};
+  constexpr int can_idle[]={15,2,7,14};
   constexpr int sword_idle[]={15,2,6,14};
   int resting=tool==4?axe_idle[dir&3]:tool==2?can_idle[dir&3]:tool==7?sword_idle[dir&3]:idle[dir&3];
   Motion m{dir==0?-5:side*5,dir==2?-12:-14,resting,0,0,p,false,dir==3};
   if (tool == 2) {
-    m.x = side * 8;
-    m.y = -9;
+    m.x = side * (dx?8:7);
+    m.y = -13;
   }
+  if(tool==5 && dx) { m.x=side*8;m.y=-10; }
   if(!remaining)return m;
   if(tool==7) {
     int strike=dir*4,arc=dir==3?-3:3;
@@ -65,7 +66,9 @@ inline Motion motion(int dir,int tool,int remaining,int grade=0,int target_x=0,i
     else {int t=(p-190)*256/66;m.x=mix(hx,m.x,t);m.y=mix(hy,m.y,t);m.angle=turn(strike+arc,resting,t);}
   } else if(tool==0||tool==4||tool==5) {
     constexpr int axe_strike[]={12,0,4,0};
-    m.two_hands=true;int strike=tool==4?axe_strike[dir&3]:dir*4;
+    m.two_hands=true;
+    // The working point of a curved pick leads the shaft by one step.
+    int strike=tool==4?axe_strike[dir&3]:(dir*4-(tool==5?side:0))&15;
     const auto &head=held_frame(tool,grade,strike,m.mirrored);
     int tx=targeted?target_x:dx*16,ty=targeted?target_y:dy*16-surface_offset(tool);
     int hitx=tx-head.tip_x,hity=ty-head.tip_y;
@@ -108,10 +111,13 @@ inline Motion motion(int dir,int tool,int remaining,int grade=0,int target_x=0,i
       m.lean_y = (p < 213) + (p < 163);
     }
   } else if (tool == 2) {
-    int tilt = ease(p, 8, 99) - ease(p, 213, 255);
+    int tilt = ease(p, 8, 90) - ease(p, 222, 255);
     m.angle = turn(resting, dir * 4, tilt);
-    m.x = mix(m.x, dx ? side * 9 : dir==0 ? 8 : 4, tilt);
-    m.y = mix(m.y, -9 + dy * 2, tilt) - arc_height(tilt, 1);
+    // Leave room for the stream, including midway through a step.
+    int reach=targeted?dx*target_x:16;
+    int hand=dx?side*std::clamp(reach-11,3,8):dir==0?12:2;
+    m.x = mix(m.x,hand,tilt);
+    m.y = mix(m.y,dir==2?-13:-16,tilt)-arc_height(tilt,2);
     m.lean_x = dx * (tilt > 168);
     m.lean_y = tilt > 200;
   } else if (tool == 6) {
@@ -187,26 +193,40 @@ inline void cast_line(Raster &canvas, int tip_x, int tip_y, int end_x, int end_y
   canvas.rect(float_x - 1, float_y - 1, 3, 1, rgb(231, 71, 42));
   canvas.rect(float_x - 1, float_y, 3, 1, Cream);
 }
-inline void sprinkle(Raster &canvas, int tip_x, int tip_y, int end_x, int end_y, int phase) {
-  constexpr auto water = rgb(100, 185, 211), glint = rgb(202, 243, 237);
-  int elapsed = phase - Impact;
-  for (int age = (elapsed + 48) % 6; age <= 48; age += 6) {
-    int release = elapsed + 48 - age;
-    if (release < 0 || release > 78) continue;
-    int flight = age * 256 / 48;
-    int spread = (release / 6) % 3 - 1;
-    int column = mix(tip_x, end_x + spread * 3, flight);
-    int row = mix(tip_y, end_y, flight) - arc_height(flight, 3 + spread);
-    canvas.rect(column, row, 1, 2, water);
-    canvas.rect(column, row, 1, 1, glint);
+constexpr int Fall=48, FirstDrop=Impact-Fall, LastDrop=FirstDrop+76;
+// Constant lateral velocity, accelerating descent. Round offsets symmetrically
+// so the same arc works for both hands and for clipped, scrolling viewports.
+inline int drop_offset(int distance,int age,int gravity=0) {
+  int n=age*(distance*Fall-gravity*(Fall-age));
+  return (n+(n<0?-1:1)*(Fall*Fall/2))/(Fall*Fall);
+}
+inline void sprinkle(Raster &r,int x,int y,int tx,int ty,int phase) {
+  constexpr auto water=rgb(88,180,215),glint=rgb(204,249,243);
+  int elapsed=phase-Impact;
+  // The can holds its pouring pose until the last drop lands. Short, offset
+  // side jets fan out from the same nozzle, never from the moving hand.
+  for(int jet:{0,-1,1}) {
+    int start=FirstDrop+(jet==0?0:jet<0?5:10);
+    if(phase<start)continue;
+    int interval=jet?16:8;
+    int dx=tx-x+jet*std::min(3,std::abs(tx-x)/2+1);
+    int dy=ty-y+(jet!=0);
+    int gravity=std::clamp(dy,0,11);
+    for(int age=(phase-start)%interval;age<=Fall && age<=phase-start;age+=interval) {
+      if(phase-age>LastDrop)continue;
+      int tail=std::max(0,age-(jet?3:6));
+      int xx=x+drop_offset(dx,age),yy=y+drop_offset(dy,age,gravity);
+      r.line(x+drop_offset(dx,tail),y+drop_offset(dy,tail,gravity),xx,yy,water);
+      if(jet || ((phase-age)/8)%2)r.rect(xx,yy,1,1,glint);
+    }
   }
-  if (elapsed < 0) return;
-  fx::ring(canvas,end_x,end_y,(elapsed/8)%6,water);
-  fx::sparkle(canvas,end_x-4,end_y-2,elapsed/8,glint);
-  for (int side : {-1, 1}) {
-    int splash = ((elapsed + (side > 0 ? 13 : 0)) % 36) * 256 / 36;
-    canvas.rect(end_x + side * (2 + splash / 40), end_y - arc_height(splash, 4), 1, 2, glint);
-    canvas.rect(end_x + side * (1 + splash / 68), end_y + 1, 2, 1, water);
+  if(elapsed<0)return;
+  fx::ring(r,tx,ty,(elapsed%45)/9,water);
+  for(int side:{-1,1}) {
+    int t=elapsed-(side>0?7:0);
+    if(t<0 || t>=92)continue;
+    int u=t%31*256/31;
+    r.rect(tx+side*(1+u/48),ty-arc_height(u,side<0?3:2),1,1,glint);
   }
 }
 inline void scatter(Raster &canvas, int tool, int column, int row, int elapsed) {
@@ -277,6 +297,9 @@ inline void streak(Raster& r,int x,int y,int dir,int tool,int grade,Target targe
   }
 }
 inline void use(Raster&r,int x,int y,int dir,int walk,int tool,int remaining,int grade,bool fishing=false,Target target={},uint32_t tick=0) {
+  // A tap on the tile beneath the farmer needs a short downward pour.
+  bool underfoot=tool==2 && remaining && target.valid && target.x/16==x/16 && target.y/16==y/16;
+  if(underfoot)dir=2;
   Motion m=motion(dir,tool,remaining,grade,target.x-x,target.y-y,target.valid);
   auto stance=gait::sample(walk,dir,tick);
   if (remaining || fishing) {
@@ -312,8 +335,13 @@ inline void use(Raster&r,int x,int y,int dir,int walk,int tool,int remaining,int
     cast_line(r, tip_x, tip_y, x + forward_x * 32, y + forward_y * 32 - 2, m.progress);
   if (tool==7 && m.progress>=Impact-22 && m.progress<Impact+52)
     crescent(r,end_x,end_y,forward_x,forward_y,m.progress-Impact+22);
-  if (tool == 2 && m.progress >= Impact - 48 && m.progress < 232)
-    sprinkle(r, tip_x, tip_y, end_x, end_y, m.progress);
+  if (tool==2 && m.progress>=FirstDrop && m.progress<236) {
+    // Aim within the tile. On a short step the rose may already be above
+    // the centre, so land a little farther towards the outside edge.
+    int offset=std::clamp(3+forward_x*(tip_x-end_x),3,6);
+    int landing=underfoot?std::clamp(y+4,end_y-6,end_y+6):end_y;
+    sprinkle(r,tip_x,tip_y,end_x+forward_x*offset+(dir==0?4:0),landing,m.progress);
+  }
   if (tool == 1 && m.progress >= 84 && m.progress < 206) {
     if(m.progress>=152)fx::sparkle(r,end_x+2,end_y-2,(m.progress-152)/10,rgb(228,232,97));
     for (int seed = -1; seed <= 1; ++seed) {

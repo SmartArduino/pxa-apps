@@ -18,6 +18,9 @@ p.add_argument('--package',type=Path,required=True)
 p.add_argument('--output',type=Path,required=True)
 p.add_argument('--runner',type=Path,default=Path('build/simulator/doit-gamekit-1/pxsys_product_simulator'))
 p.add_argument('--appearance-only',action='store_true')
+p.add_argument('--screen-only',action='store_true')
+p.add_argument('--density-dpi',type=int,default=160)
+p.add_argument('--round',action='store_true')
 p.add_argument('--title-only',action='store_true')
 p.add_argument('--valley-only',action='store_true')
 p.add_argument('--settlement-only',action='store_true')
@@ -104,6 +107,8 @@ def capture(name):
         im=Image.open(out/(name+'.png')).convert('RGB')
         assert im.size==(args.width,args.height)
         corners=[(0,0),(0,args.height-1),(args.width-1,0),(args.width-1,args.height-1)]
+        if args.round:
+            corners=[(args.width//2,args.height//2)]
         if all(im.getpixel(pt)!=(0,0,0) for pt in corners):return
         time.sleep(.1)
     raise AssertionError('No painted rectangular frame: '+name)
@@ -113,7 +118,7 @@ def start():
     run_id+=1
     log=(out/f'run-{run_id}.log').open('w')
     env=os.environ.copy();env.update(SDL_VIDEODRIVER='dummy',SDL_AUDIODRIVER='dummy',PXA_SIM_NAV_MODE='none')
-    process=subprocess.Popen([str(args.runner.resolve()),'--package',str(args.package.resolve()),'--publisher-key',str(Path('deps/pxa-system/apps/pxa/.dev-signing/publisher-public.der').resolve()),'--state-root',str(state),'--pxadb-control-socket',sock,'--width',str(args.width),'--height',str(args.height),'--density-dpi','160','--corner-radius','0','--safe-insets','0,0,0,0','--locale','zh-CN'],stdout=log,stderr=subprocess.STDOUT,env=env)
+    process=subprocess.Popen([str(args.runner.resolve()),'--package',str(args.package.resolve()),'--publisher-key',str(Path('deps/pxa-system/apps/pxa/.dev-signing/publisher-public.der').resolve()),'--state-root',str(state),'--pxadb-control-socket',sock,'--width',str(args.width),'--height',str(args.height),'--density-dpi',str(args.density_dpi),*(['--round'] if args.round else ['--corner-radius','0']),'--safe-insets','0,0,0,0','--locale','zh-CN'],stdout=log,stderr=subprocess.STDOUT,env=env)
     for _ in range(150):
         assert process.poll() is None,(out/f'run-{run_id}.log').read_text()
         if Path(sock).exists() and 'Pocket: ready' in (out/f'run-{run_id}.log').read_text():break
@@ -192,18 +197,27 @@ def wait_for(predicate,label,seconds=12):
         time.sleep(.1)
     raise AssertionError((label,saved()))
 
-def wait_for_panel(label,seconds=15):
-    # Observe the real modal, rather than racing a fixed path-travel delay.
+def wait_for_paper(points,label,seconds=15):
     paper=palette_color('Paper')
-    x,y=(cw-228)//2,(ch-210)//2
     end=time.monotonic()+seconds
     while time.monotonic()<end:
         command('SCREENSHOT AFTER_PRESENT','panel-poll.png')
         im=Image.open(out/'panel-poll.png').convert('RGB')
-        samples=[im.getpixel(((x+dx)*scale,(y+dy)*scale)) for dx,dy in [(5,40),(222,40),(5,196),(222,196)]]
+        samples=[im.getpixel((x*scale,y*scale)) for x,y in points]
         if all((((r&248)<<8)|((g&252)<<3)|(b>>3))==paper for r,g,b in samples):return
         time.sleep(.12)
-    raise AssertionError('No modal: '+label)
+    raise AssertionError('Panel did not appear: '+label)
+
+def wait_for_panel(label,seconds=15):
+    x,y=(cw-228)//2,(ch-210)//2
+    wait_for_paper([(x+dx,y+dy) for dx,dy in [(5,40),(222,40),(5,196),(222,196)]],label,seconds)
+
+def enter_world():
+    start()
+    tap(cw//2,ch-38)
+    # The first present after tapping can still be the title. Wait for
+    # the blank left margin shared by both calendar HUD layouts.
+    wait_for_paper([(10,13),(10,18),(10,22)],'calendar HUD')
 
 def guide(i):
     key('S')  # SDL S maps to game Y: open journal.
@@ -247,6 +261,40 @@ def replace_fixture(raw):
 
 try:
     start();capture('01-title')
+    if args.screen_only:
+        assert args.fixture_tool
+        key('ENTER');time.sleep(.4);saved();stop()
+        raw=out/'day.sav'
+        subprocess.run([str(args.fixture_tool.resolve()),'ground-day',str(raw),str(out/'day.json')],check=True)
+        replace_fixture(raw.read_bytes());start();tap(cw//2,ch//2,.8)
+        capture('field')
+        frame=Image.open(out/'field.png').convert('RGB')
+        w,h=frame.size
+        # A round mask narrows the bottom chord but leaves its centre visible.
+        for bottom in (h, h-8, h-16):
+            colors=set()
+            for y in range(bottom-8,bottom-1):
+                # Stay inside the circle. A narrow sample of a zoomed dirt
+                # path can legitimately contain very few colours.
+                half=int((y*(h-y))**.5)-3 if args.round else w//2
+                colors.update(frame.getpixel((x,y)) for x in range(w//2-half,w//2+half))
+            assert len(colors)>2,('empty strip',bottom)
+        log_text=(out/f'run-{run_id}.log').read_text()
+        sizes=re.findall(r'viewport canvas=(\d+)x(\d+).*?scene=(\d+)x(\d+) density=(\d+)',log_text)
+        uw,uh,sw,sh,density=map(int,sizes[-1])
+        assert sw<=512 and sh<=384 and abs(sw*h-sh*w)<=max(w,h)
+        assert abs(density*160-args.density_dpi*65536)<=160
+        # Use physical pixels for input, including fractional densities.
+        bx,by=(uw//2+36,54) if args.round else (uw-72,17)
+        tap(bx*cw/uw,by*ch/uh,.35)
+        capture('bag')
+        bag=Image.open(out/'bag.png').convert('RGB')
+        def paper(x,y):
+            r,g,b=bag.getpixel((x*w//uw,y*h//uh))
+            return ((r&248)<<8)|((g&252)<<3)|(b>>3)
+        assert paper(uw//2-109,uh//2-65)==palette_color('Paper'),('bag did not open',sizes[-1])
+        print('PASS',w,h,'ui/scene/density',sizes[-1])
+        raise SystemExit(0)
     if args.portals_only:
         assert args.fixture_tool
         tap(cw//2,ch-38);key('Z')
@@ -313,7 +361,7 @@ try:
         for mode,index in [('north',107),('woodland',139),('lakeside',159),('orchard',167)]:
             raw=out/(mode+'.sav')
             subprocess.run([str(args.fixture_tool.resolve()),'ground-till-'+mode,str(raw),str(out/'unused')],check=True)
-            replace_fixture(raw.read_bytes());start();tap(cw//2,ch-38)
+            replace_fixture(raw.read_bytes());enter_world()
             initial=saved()
             for tool in range(3):
                 if tool:tool_tap(tool)
@@ -324,7 +372,7 @@ try:
             final=saved()
             assert final['plots'][index]==[1,1,0,1],(mode,final['plots'][index])
             assert final['seeds'][0]==initial['seeds'][0]-1 and final['water']==initial['water']-1
-            stop();start();tap(cw//2,ch-38);key('ENTER');time.sleep(.3)
+            stop();enter_world();key('ENTER');time.sleep(.3)
             assert saved()['plots']==final['plots']
             stop()
         print('PASS: touch till/plant/water and restart on north, woodland, lake and orchard plots')
@@ -337,7 +385,7 @@ try:
         for mode in ('day','rain','night','pier','pier-night','pier-end','town','plaza','plaza-night','lake','room','north','woodland','lakeside','orchard'):
             raw=out/(mode+'.sav');meta=out/(mode+'.json')
             subprocess.run([str(args.fixture_tool.resolve()),'ground-'+mode,str(raw),str(meta)],check=True)
-            replace_fixture(raw.read_bytes());start();tap(cw//2,ch-38);capture('ground-'+mode)
+            replace_fixture(raw.read_bytes());enter_world();capture('ground-'+mode)
             if mode=='plaza':
                 key('A');wait_for_panel('three-digit inventory');capture('bag-stacks')
                 key('W');capture('bag-stacks-page2');key('BACK')
@@ -594,14 +642,22 @@ try:
         def fixture(label):
             raw=out/(label+'.save')
             subprocess.run([str(args.fixture_tool.resolve()),'mines-'+label,str(raw),str(out/'unused')],check=True)
-            replace_fixture(raw.read_bytes());start();tap(cw//2,ch-38);time.sleep(.2)
+            replace_fixture(raw.read_bytes());enter_world()
         def persist():
             key('ENTER');time.sleep(.3);v=saved();key('X');return v
         fixture('forest');key('RIGHT',.025);capture('forest-before')
-        key('Z',1.6);time.sleep(.3);v=persist()
+        # Three copper strikes fell this oak. A timed hold can begin a
+        # fourth strike and remove the stump before the persistence check.
+        for _ in range(3):
+            key('Z')
+            time.sleep(.45)
+        v=persist()
         assert v['wood']==4 and v['wild_age'][1]==6 and v['wild_damage'][1]==0,v
         results['forest']=v;capture('forest-stump');stop()
-        start();tap(cw//2,ch-38);v=persist();assert v['wild_age'][1]==6 and v['wood']==4;stop()
+        enter_world();v=persist();assert v['wild_age'][1]==6 and v['wood']==4
+        key('RIGHT',.025);key('Z');time.sleep(.45);v=persist()
+        assert v['wild_age'][1]==7 and v['wood']==5
+        stop()
         fixture('entry');key('UP',.4);wait_for_panel('first mine letter');capture('mine-welcome');key('Z');time.sleep(.2);v=persist()
         assert v['region']==8 and v['depth']==1 and v['sword'] and v['visited']&256,v
         capture('mine-entry');stop()
@@ -1000,7 +1056,8 @@ try:
     if args.layers_only:
         assert args.fixture_tool,'--layers-only requires --fixture-tool'
         key('ENTER');time.sleep(.5);saved();stop();checks=[]
-        for subject in ['chest','well','house','villager','crop','sprinkler']:
+        for subject in ['hedge','flowers','grass','rock','seedling',
+                        'chest','well','house','villager','crop','sprinkler']:
             for side in ['behind','front']:
                 label=subject+'-'+side;raw=out/(label+'.bin');expected=out/(label+'.csv')
                 subprocess.run([str(args.fixture_tool.resolve()),label,str(raw),str(expected)],check=True,stdout=subprocess.DEVNULL)
@@ -1020,7 +1077,7 @@ try:
                 count=sum(line.startswith(f'{best},') for line in expected.read_text().splitlines())
                 checks.append(dict(scene=label,overlap_pixels=count));stop()
         (out/'layers.json').write_text(json.dumps(checks,indent=2)+'\n')
-        print('PASS: real simulator foreground/background pixel checks for chest, well, house, villager, crops and sprinklers');raise SystemExit(0)
+        print('PASS: real simulator foreground/background pixels for low scenery, seedlings, rocks, buildings, villagers and crops');raise SystemExit(0)
     if args.appearance_only:
         for direction in ['DOWN','RIGHT','UP','LEFT']:
             key(direction,.12);time.sleep(.25);capture('appearance-'+direction.lower())

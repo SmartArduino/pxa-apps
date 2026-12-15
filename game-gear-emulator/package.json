@@ -13,8 +13,8 @@
     0
   ],
   "id": "pxa-game-gear",
-  "version": "0.1.12",
-  "release_sequence": 15,
+  "version": "0.1.13",
+  "release_sequence": 16,
   "name": "Game Gear Emulator",
   "description": "Game Gear Emulator for PXA with SD/flash library, audio and touch/gamepad controls",
   "build": {

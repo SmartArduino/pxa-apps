@@ -18,6 +18,21 @@ int main(int argc,char**argv) {
   for(int y=0;y<44;++y)for(int x=1;x<44;++x)assert(pa[y*44+x]==pb[y*44+44-x]);
   bool blade=false;for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx)blade|=art::hit(*a.sprite,22+a.tip_x+dx,22+a.tip_y+dy);
   assert(blade&&art::hit(*a.sprite,22,22));
+  if(tool==5) {
+    // Both grips and the metal socket stay on the same shaft through
+    // all rotations. A centred head has equal reach left and right.
+    assert(art::hit(*a.sprite,22+a.second_x,22+a.second_y));
+    for(int k=0;k<=14;++k) {
+      int x=22+(a.second_x*k+(a.second_x<0?-3:3))/6;
+      int y=22+(a.second_y*k+(a.second_y<0?-3:3))/6;
+      assert(art::hit(*a.sprite,x,y));
+    }
+    if(angle==0) {
+      assert(a.second_x==0 && a.second_y==-6);
+      assert(art::hit(*a.sprite,22-a.tip_x,22+a.tip_y));
+      assert(art::hit(*a.sprite,22+a.tip_x,22+a.tip_y));
+    }
+  }
  }
  for(int tool:{0,4,5})for(int grade=0;grade<3;++grade) {
   int duration=art::tool_anim::duration(tool,grade),remaining=art::tool_anim::impact_remaining(tool,grade);

@@ -152,6 +152,62 @@ static void weather() {
     for(auto px:part)assert(!px);
   }
 }
+static void water_and_wood() {
+  using namespace art::tool_anim;
+  for(int d=0;d<4;++d) {
+    int dx=(d==1)-(d==3),dy=(d==2)-(d==0);
+    for(int reach=9;reach<=24;++reach) {
+      int u=0,v=0;
+      for(int ms=duration(2);ms>0;--ms) {
+        auto m=motion(d,2,ms,0,dx*reach,dy*reach,true);
+        if(m.progress<FirstDrop || m.progress>LastDrop+Fall)continue;
+        auto& pose=held_frame(2,0,m.angle,m.mirrored);
+        assert(art::hit(*pose.sprite,22+pose.tip_x,22+pose.tip_y));
+        int x=m.x+pose.tip_x,y=m.y+pose.tip_y;
+        if(!v){u=x;v=y;}
+        assert(u==x && v==y);
+        if(dx)assert(dx*x<reach+6 && y<0);
+      }
+    }
+  }
+  for(int len=1;len<=26;++len) {
+    int last=0;
+    for(int t=0;t<=Fall;++t) {
+      int y=drop_offset(len,t,std::min(len,11));
+      assert(y>=last && y<=len);
+      assert(drop_offset(-len,t)==-drop_offset(len,t));
+      last=y;
+    }
+    assert(last==len);
+  }
+  Frame stream{};
+  art::Raster water{stream.data(),48,48};
+  sprinkle(water,12,17,21,36,FirstDrop-1);
+  assert(stream==Frame{});
+  sprinkle(water,12,17,21,36,FirstDrop);
+  assert(stream[17*48+12] && !stream[36*48+21]);
+  sprinkle(water,12,17,21,36,Impact);
+  assert(stream[36*48+21]);
+  constexpr int W=120,H=96;
+  std::array<uint16_t,W*H> neutral{},full{};
+  art::Raster scene{neutral.data(),W,H};
+  art::tree(scene,58,85,0,0,8,false,2,0);
+  for(bool felled:{false,true})for(int side:{-1,1})for(int ms=0;ms<500;ms+=17) {
+    full.fill(0);scene.p=full.data();
+    art::fx::Chop hit{side,felled};
+    hit.draw(scene,58,85,0,0,felled?3:2,8,500-ms);
+    if(!felled) {
+      // Chips can land beside the trunk. Only the root itself is fixed.
+      for(int x=0;x<W;++x)if(neutral[84*W+x])assert(full[84*W+x]==neutral[84*W+x]);
+      if(ms==51)assert(full!=neutral);
+    }
+    Frame piece{};
+    art::Raster clipped{piece.data(),48,48,33,31};
+    hit.draw(clipped,58,85,0,0,felled?3:2,8,500-ms);
+    for(int y=0;y<48;++y)for(int x=0;x<48;++x)
+      assert(piece[y*48+x]==full[(y+31)*W+33+x]);
+  }
+}
 static void lights() {
   constexpr auto background=art::rgb(50,48,68);
   Frame full;
@@ -187,6 +243,7 @@ static void lights() {
 int main() {
   cast();
   working_poses();
+  water_and_wood();
   weather();
   lights();
   puts("PASS: 192 connected gait poses, continuous clothing through carrying and all tool cycles, expressions, weather and bounded lighting");

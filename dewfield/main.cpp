@@ -111,6 +111,7 @@ bool committing_tool=false;
 void action(int,int);
 void cancel_tool() {pending_tool.active=false;swing=0;action_target.valid=false;}
 uint32_t hit_ms = 0, deposit_ms=0;
+art::fx::Chop chop;
 int deposited_item=0;
 int held_item() {
   return state.active_slot < InventorySize ? state.slots[state.active_slot] : 0;
@@ -122,8 +123,10 @@ alignas(4) uint16_t unlit_base[WorldPixelsW * WorldPixelsH];
 terrain::Map terrain_map;
 int cached_geometry=-1;
 art::LightPalette light_palette;
+art::LightPalette farmer_palette;
 int cached_light=-1;
 farm_scene::Queue world_objects;
+art::LowScenery low_scenery;
 uint8_t cached_plots[PlotCount]{};
 uint8_t plot_visual(const Plot &p) {
   return uint8_t(bool(p.tilled) | (bool(p.wet) << 1) | (bool(p.crop) << 2));
@@ -142,7 +145,7 @@ farm_ui::Layout layout() {
   auto insets = navigation_insets();
   // Leave the top row of crops (y=32) visible and tappable.
   return {WIDTH, HEIGHT, insets.left, insets.right, insets.bottom,
-          !state.region && state.py < 8 * Tile};
+          !state.region && state.py < 8 * Tile, insets.circular};
 }
 struct IconCanvas {
   void blit(const sprites::Sprite &image, int left, int top) {
@@ -296,6 +299,80 @@ void title_overlay() {
   center_text(WIDTH / 2, caption_y+1, caption, TitleBark);
   center_text(WIDTH / 2, caption_y, caption, TitleCream);
 }
+// Bake stationary outdoor shadows into the existing lit ground. Both passes
+// read unlit_base, so intersecting live shadows never darken a cast twice.
+using ShadowPass=farm_scene::Queue::ShadowPass;
+bool diffuse_sky() { return state.rain || indoors(state.region) || state.minute>=1080; }
+void shadow_source(art::Raster& r) {
+  r.shadow_ground=unlit_base;
+  r.shadow_source_unlit=true;
+  r.shadow_width=WorldPixelsW;r.shadow_height=WorldPixelsH;
+  r.shadow_materials=indoors(state.region)?nullptr:terrain_map.materials;
+  r.shadow_diffuse=diffuse_sky();
+  r.shadow_limit=r.shadow_diffuse?2:3;
+}
+void restore_ground(int at,int count) {
+  if(cached_light>0) {
+    for(int i=at;i<at+count;++i)base[i]=light_palette[unlit_base[i]];
+  } else std::copy_n(unlit_base+at,count,base+at);
+}
+struct LandscapeShadows {
+  static constexpr int Plants=std::size(Obstacles)+WildTreeCount;
+  uint8_t previous[Plants+PlotCount]{};
+  bool diffuse=false;
+  int left=WorldPixelsW,top=WorldPixelsH,right=0,bottom=0;
+  void dirty(int x,int y,int w,int h) {
+    left=std::min(left,x);top=std::min(top,y);
+    right=std::max(right,x+w);bottom=std::max(bottom,y+h);
+  }
+  void observe(int index,int x,int y,int stage,bool full) {
+    if(!full && previous[index]!=uint8_t(stage)) {
+      // Covers root contacts, the widest willow and its oblique penumbra.
+      int radius=index>=Plants?16:44;
+      int l=std::max(0,x*Tile+8-radius),end=std::min(WorldPixelsW,x*Tile+8+radius);
+      int start=std::max(0,y*Tile-4),stop=std::min(WorldPixelsH,y*Tile+28);
+      for(int row=start;row<stop;++row)restore_ground(row*WorldPixelsW+l,end-l);
+      dirty(l,start,end-l,stop-start);
+    }
+    previous[index]=uint8_t(stage);
+  }
+  void update(bool full) {
+    diffuse=diffuse_sky();
+    if(indoors(state.region))return;
+    if(full)dirty(0,0,WorldPixelsW,WorldPixelsH);
+    auto range=plot_range(state.region);
+    for(int i=range.first;i<range.end;++i) {
+      const auto& p=state.plots[i];
+      uint8_t key=p.crop | (p.growth<<3) | (((state.sprinklers[i/8]>>(i%8))&1)<<7);
+      if(full)previous[Plants+i]=key;
+      else if(key!=previous[Plants+i]) {
+        auto tile=plot_tile(i);
+        observe(Plants+i,tile.x,tile.y,key,false);
+      }
+    }
+    if(!state.region) {
+      for(unsigned i=0;i<std::size(Obstacles);++i) {
+        auto o=Obstacles[i];
+        if(o.kind!=2)observe(i,o.x,o.y,farm_scene::obstacle_stage(state,i),full);
+      }
+    } else for(int i=0;i<WildTreeCount;++i) {
+      auto t=WildTrees[i];
+      if(unsigned(t.region)==state.region)
+        observe(std::size(Obstacles)+i,t.x,t.y,state.wild_age[i],full);
+    }
+    if(right<=left || bottom<=top)return;
+    // Reuse the queue before the camera pass. Reapplying overlapping strips
+    // outside the patch is idempotent, including edits by another player.
+    farm_scene::View view{};view.season=season();
+    world_objects.build(state,view,{left-12,top-12,right-left+24,bottom-top+24});
+    art::Raster ground{base,WorldPixelsW,WorldPixelsH};
+    if(cached_light>0)ground.tint=&light_palette;
+    shadow_source(ground);
+    world_objects.shadows(ground,state,view,ShadowPass::Landscape);
+    scene_targets_dirty=true;
+    left=WorldPixelsW;top=WorldPixelsH;right=bottom=0;
+  }
+} landscape_shadows;
 void draw_plots(bool restore) {
   bool dirty[PlotCount]{};
   auto range = plot_range(state.region);
@@ -337,13 +414,9 @@ void draw_plots(bool restore) {
   art::Raster ground{unlit_base, WorldPixelsW, WorldPixelsH};
   terrain::plots(ground, state, restore ? dirty : nullptr);
   if (restore)
-    visit_dirty([](int, int, int offset) {
-      if (cached_light > 0) {
-        for (int pixel = offset; pixel < offset + Tile; ++pixel)
-          base[pixel] = light_palette[unlit_base[pixel]];
-      } else {
-        std::copy_n(unlit_base + offset, Tile, base + offset);
-      }
+    visit_dirty([](int left, int row, int offset) {
+      restore_ground(offset,Tile);
+      if(row%Tile==0)landscape_shadows.dirty(left,row,Tile,Tile);
     });
 }
 
@@ -432,7 +505,7 @@ void meadow_life(art::Raster &r) {
     auto p=sites[state.region][i];
     unsigned tick=animation+13*i;
     int x=p.x+arc[(tick/2)&15],y=p.y-15+arc[(tick/3+5)&15]/2+arc[tick&15]/3;
-    if(x<camx-4||x>=camx+WIDTH+4||y<camy-4||y>=camy+HEIGHT+4 ||
+    if(x<camx-4||x>=camx+world_width()+4||y<camy-4||y>=camy+world_height()+4 ||
        (std::abs(x-state.px)<12 && std::abs(y-state.py+16)<20)) continue;
     if(dusk) {
       if(tick%21>12)continue;
@@ -455,11 +528,11 @@ void meadow_life(art::Raster &r) {
   }
 }
 void tint_base() {
-  if(cached_light>0)for(unsigned i=0;i<WorldPixelsW*WorldPixelsH;++i)
-    base[i]=light_palette[unlit_base[i]];
-  else std::memcpy(base,unlit_base,sizeof(base));
+  restore_ground(0,WorldPixelsW*WorldPixelsH);
+  landscape_shadows.update(true);
 }
 void draw_base() {
+  low_scenery.count = 0;
   art::Raster r{unlit_base, WorldPixelsW, WorldPixelsH};
   int se = season();
   if(in_mine(state)) {art::mine_floor_art(r,state.mine_depth);}
@@ -472,7 +545,7 @@ void draw_base() {
     terrain_map.draw(r,se);
   }
   if (!state.region) {
-    art::pond_garden(r,se);
+    art::pond_garden(r,se,low_scenery);
   } else if (indoors(state.region)&&!in_mine(state)) {
     r.rect(0,0,512,384,art::rgb(65,63,47));
     art::world_room(r,state.region==unsigned(Region::SeedShop),state.region==unsigned(Region::Lodge),state.region>=unsigned(Region::SeedHome)?state.region-unsigned(Region::SeedHome):-1);
@@ -496,12 +569,12 @@ void draw_base() {
     }
     if (state.region == uint8_t(Region::Lake)) {
       art::pier(r,22*Tile+8,12*Tile);
-      art::grounded(r,sprites::cattails,331,176);
-      art::grounded(r,sprites::cattails,354,224);
+      low_scenery.add(sprites::cattails,331,176);
+      low_scenery.add(sprites::cattails,354,224);
     }
   }
   if(!indoors(state.region)) {
-    art::settlement_ground(r,state);
+    art::settlement_ground(r,state,low_scenery);
     if (plot_range(state.region).end) draw_plots(false);
     if(!in_mine(state)) cache_ripples();
   }
@@ -522,30 +595,38 @@ void draw_base() {
   base_dirty = false;
 }
 void camera() {
-  camx = std::clamp(int(state.px) - WIDTH / 2, 0,
-                    std::max(0, WorldPixelsW - WIDTH));
-  camy = std::clamp(int(state.py) - (HEIGHT - 8) / 2, 0,
-                    std::max(0, WorldPixelsH - HEIGHT));
+  camx = std::clamp(int(state.px) - world_width() / 2, 0,
+                    std::max(0, WorldPixelsW - world_width()));
+  camy = std::clamp(int(state.py) - (world_height() - 8) / 2, 0,
+                    std::max(0, WorldPixelsH - world_height()));
 }
 void scene() {
   auto tone=ambient_light(state);
+  // The farmer carries a small pool of warm light after sundown. Preserve
+  // colour contrast on the sprite without a post-process over the viewport.
+  int lift=std::max(0,int(tone.amount)-76)*3/4;
   int light=tone.key();
   bool relight=light!=cached_light;
   if(light!=cached_light) {
     cached_light=light;
     if(light)light_palette.build([tone](uint16_t color){ return apply_light(color,tone); });
+    if(lift) {
+      Lighting near=tone;
+      near.amount-=lift;
+      farmer_palette.build([near](uint16_t color){return apply_light(color,near);});
+    }
   }
   if (base_dirty)
     draw_base();
   else {
     if(plots_changed())draw_plots(true);
-    if(relight)tint_base();
+    if(relight || landscape_shadows.diffuse!=diffuse_sky())tint_base();
+    else landscape_shadows.update(false);
   }
   camera();
-  auto *p = framebuffer();
   auto outside=indoors(state.region)?art::rgb(65,63,47):art::Sky;
   copy_background(base, WorldPixelsW, WorldPixelsH, camx, camy, cached_light>0?light_palette[outside]:outside);
-  art::Raster r{p, WIDTH, HEIGHT, camx, camy};
+  art::Raster r{framebuffer(), world_width(), world_height(), camx, camy};
   r.tint=cached_light>0?&light_palette:nullptr;
   profile(DrawStage::Ground);
   if (!indoors(state.region) && !in_mine(state))
@@ -564,6 +645,8 @@ void scene() {
                         page == Page::Fishing};
   view.subminute_ms=clock_acc;
   view.tool_target=action_target;
+  view.chop=chop;
+  if(lift)view.farmer_light=&farmer_palette;
   farm_scene::RemoteFarmer peers[3];
   unsigned peer_count=0;
   auto &network=dewfield_net::room;
@@ -574,15 +657,13 @@ void scene() {
   }
   view.farmers=peers;view.farmer_count=peer_count;
   profile(DrawStage::Water);
-  world_objects.build(state, view, {camx, camy, WIDTH, HEIGHT});
+  world_objects.build(state, view, {camx, camy, world_width(), world_height()});
   world_objects.remote_farmers(view);
   scene_targets_dirty=false;
   profile(DrawStage::Queue);
-  r.shadow_ground=base;r.shadow_width=WorldPixelsW;r.shadow_height=WorldPixelsH;
-  r.shadow_materials=indoors(state.region)?nullptr:terrain_map.materials;
-  r.shadow_diffuse=state.rain||indoors(state.region)||state.minute>=1080;
-  r.shadow_limit=r.shadow_diffuse?2:3;
-  world_objects.shadows(r, state, view);
+  shadow_source(r);
+  world_objects.shadows(r,state,view,indoors(state.region)?ShadowPass::All:ShadowPass::Live);
+  if(lift>=8)art::fx::glow(r,state.px,state.py-5,19,art::rgb(255,193,93),lift/8);
   farm_fx::weather(r,state,animation,false);
   for(const auto& step:footprints)step.draw(r);
   profile(DrawStage::Shadows);
@@ -601,7 +682,7 @@ void scene() {
         r.rect(fx * 16 + dx + (dx ? 2 : 0), fy * 16 + dy, 1, 3, art::Cream);
       }
   }
-  world_objects.objects(r, state, view);
+  world_objects.objects(r, state, view, &low_scenery);
   meadow_life(r);
   if(deposit_ms) {
     int t=360-deposit_ms,xx=(int(state.px)*(360-t)+(ShippingX*16+8)*t)/360;
@@ -613,7 +694,7 @@ void scene() {
   for(const auto &effect:gather_effects)if(effect.remaining) {
     art::fx::harvest(r,effect.x,effect.y-18,800-effect.remaining);
     int x=effect.x-camx,y=effect.y-camy-24-int((800-effect.remaining)/45);
-    if(x>=12 && x<WIDTH-26 && y>=2 && y<HEIGHT-16) {
+    if(x>=12 && x<world_width()-26 && y>=2 && y<world_height()-16) {
       item_icon(x-5,y+6,effect.item);
       char amount[16];std::snprintf(amount,sizeof(amount),"+%d",effect.count);
       text(x+6,y,amount,farm_palette::Highlight);
@@ -640,6 +721,8 @@ void stop_motion() {
   repeat_use = false;
 }
 void prepare_arrival() {
+  hit_ms=0;
+  chop={};
   for(auto& step:footprints)step.remaining=0;
   // Old releases must not become a fresh tap on a different map. Preserve a
   // new DOWN after this point, with the new camera and picking geometry ready.
@@ -678,10 +761,15 @@ void talk_to(int npc) {
 void feedback(Result result) {
   using Effect=dewfield_audio::Sfx;
   if(result==Result::Tilled)sound(Effect::Hoe);
-  else if(result==Result::Watered||result==Result::Refilled)sound(Effect::Water);
+  else if(result==Result::Watered)sound(Effect::Water);
+  else if(result==Result::Refilled)sound(Effect::Refill);
   else if(result==Result::Planted)sound(Effect::Seed);
   else if(result==Result::Harvested||result==Result::Foraged||result==Result::MineForaged)sound(Effect::Harvest);
-  else if(result==Result::Cleared||result==Result::Struck)sound(state.tool==unsigned(Tool::Axe)?Effect::Axe:Effect::Pick);
+  else if(result==Result::Cleared||result==Result::Struck) {
+    if(chop.side)sound(chop.felled?Effect::Timber:Effect::Axe);
+    else if(state.tool==unsigned(Tool::Pick))sound(result==Result::Cleared?Effect::Crack:Effect::Pick);
+    else sound(Effect::Hoe);
+  }
   else if(result==Result::Attacked)sound(Effect::Sword);
   else if(result==Result::Ship)sound(Effect::Ship);
   switch (result) {
@@ -828,6 +916,11 @@ void action(int x, int y) {
   unsigned old_count=item_count(state,gathered_item);
   bool was_known=discovered_item(state,gathered_item);
   const Portal *crossing=portal_at(state,x,y);
+  int old_tree=-1;
+  if(state.tool==unsigned(Tool::Axe)) {
+    int i=state.region?wild_tree_at(state,x,y):obstacle_index(x,y);
+    if(i>=0)old_tree=state.region?wild_stage(state,i):tree_stage(state,i);
+  }
   auto res = in_mine(state)&&committing_tool&&action_tool==7?dewfield_actions::mine_strike(state,x,y):dewfield_actions::act(state, x, y);
   if(res==Result::Harvested || res==Result::Foraged)
     gather_effect(x,y,gathered_item,int(item_count(state,gathered_item)-old_count));
@@ -884,7 +977,13 @@ void action(int x, int y) {
   if (res == Result::Struck || res == Result::Cleared) {
     resource_x=x;resource_y=y;int wi=wild_tree_at(state,x,y),oi=ore_at(state,x,y);
     hit_obstacle=wi>=0?32+wi:oi>=0?96+oi:obstacle_index(x,y);
-    hit_ms = 500;
+    hit_ms=art::fx::Chop::Lifetime;
+    chop={};
+    if(old_tree>=0) {
+      int heading=committing_tool?action_direction:dir;
+      chop.side=heading==1?1:heading==3?-1:((x+y)&1?1:-1);
+      chop.felled=old_tree==2 && res==Result::Cleared;
+    }
   }
   feedback(res);
   if(res==Result::Harvested&&!was_known)msg("首次收获！收藏册已记录这种作物", "First harvest! Added to your collection");
@@ -1237,10 +1336,15 @@ int caption_width() {
   item_label(b, sizeof(b), held_item());
   return std::clamp(text_width(b) + 18 + (food_energy(held_item())?text_width(tr(" · Tap to eat"," · 点此食用")):0), 66, 146);
 }
+farm_scene::Rect scene_bounds(farm_ui::Rect b) {
+  const int x = scene_x(b.x), y = scene_y(b.y);
+  return {x, y, scene_x(b.x + b.w) - x, scene_y(b.y + b.h) - y};
+}
 bool caption_over_entry() {
   if(!farm::walls::front_exit(state.region))return false;
   auto b=layout().caption(caption_width());const auto&door=farm::walls::FrontDoor;
-  farm_scene::Rect chip{b.x+camx,b.y+camy,b.w,b.h};
+  auto chip = scene_bounds(b);
+  chip.x += camx; chip.y += camy;
   // The illustrated front facade has windows as well as the entrance. Keep
   // the passive item label off that frame instead of obscuring either one.
   return chip.intersects({door.x,door.y,door.w,door.h})||chip.intersects({104,334,304,40});
@@ -1256,15 +1360,16 @@ Notice notice() {
     return n;
   const char *s =
       toast_ms ? toast : tr("Walking to destination…", "正在前往目的地…");
-  n.count = wrapped(s, n.lines, 2, WIDTH - 38);
+  int margin = layout().round_hud()?64:12;
+  n.count = wrapped(s, n.lines, 2, WIDTH - margin - 26);
   int width = 0;
   for (int i = 0; i < n.count; ++i)
     width = std::max(width, text_width(n.lines[i]));
-  int w = std::clamp(width + 24, 80, WIDTH - 12), h = n.count * 13 + 8,
-      x = (WIDTH - w) / 2, y = 70;
+  int w = std::clamp(width + 24, 80, WIDTH - margin), h = n.count * 13 + 8,
+      x = (WIDTH - w) / 2, y = layout().round_hud()?(in_mine(state)?135:108):70;
   farm_scene::Rect actor{int(state.px) - camx - 11, int(state.py) - camy - 34,
                          22, 37};
-  if (actor.intersects({x, y, w, h}))
+  if (actor.intersects(scene_bounds({x, y, w, h})))
     y = layout().belt().y - h - 2;
   n.box = {x, y, w, h};
   return n;
@@ -1272,7 +1377,7 @@ Notice notice() {
 int hud_opacity(farm_ui::Rect box,int normal=8) {
   int height=carrying_item(held_item())?54:33;
   farm_scene::Rect actor{int(state.px)-camx-12,int(state.py)-camy-height,24,height+3};
-  return actor.intersects({box.x,box.y,box.w,box.h})?std::min(normal,3):normal;
+  return actor.intersects(scene_bounds(box))?std::min(normal,3):normal;
 }
 struct HudLayer {
   explicit HudLayer(farm_ui::Rect box,int normal=8) {
@@ -1301,18 +1406,18 @@ void hud() {
   std::snprintf(b, sizeof(b), "%s %u",
                 english() ? seasons_en[season()] : seasons_cn[season()],
                 season_day(state.day));
-  int date_y = ui.north_field ? 11 : 9;
+  int date_y = calendar.y + (ui.north_field ? 6 : 4);
   if (ui.north_field && english())
     std::snprintf(b,sizeof(b),"%.2s %u",seasons_en[season()],season_day(state.day));
-  text(12, date_y, b, Text);
+  text(calendar.x+6, date_y, b, Text);
   std::snprintf(b, sizeof(b), "%02u:%02u", (state.minute / 60) % 24,
                 state.minute % 60);
   text(calendar.x + calendar.w - 6 - text_width(b), date_y, b, Muted);
   if (!ui.north_field) {
-    coin(13, 26);
+    coin(calendar.x+7, calendar.y+21);
     std::snprintf(b, sizeof(b), "%u G", state.gold);
-    text(24, 23, b, Text);
-    weather_icon(91, 22);
+    text(calendar.x+18, calendar.y+18, b, Text);
+    weather_icon(calendar.x+85, calendar.y+17);
   }
   }
   char b[96];
@@ -1323,10 +1428,11 @@ void hud() {
     icon_button(ui.header_button(i), icons[i]);
   }
   if (state.region) {
-    HudLayer layer({6,41,112,18});
-    panel(6, 41, 112, 18);
-    if(in_mine(state)){char label[96];std::snprintf(label,sizeof(label),english()?"%s %uF":"%s %u层",mine_theme(state.mine_depth,english()),state.mine_depth);fit_text(12,44,label,100,Sage);}
-    else fit_text(12, 44, region_name(Region(state.region), english()), 100, Sage);
+    auto region=ui.region_label();
+    HudLayer layer(region);
+    panel(region.x,region.y,region.w,region.h);
+    if(in_mine(state)){char label[96];std::snprintf(label,sizeof(label),english()?"%s %uF":"%s %u层",mine_theme(state.mine_depth,english()),state.mine_depth);fit_text(region.x+6,region.y+3,label,100,Sage);}
+    else fit_text(region.x+6,region.y+3,region_name(Region(state.region), english()),100,Sage);
   }
   auto vitals = ui.vitals();
   {
@@ -1826,7 +1932,7 @@ int scene_target(int wx, int wy, int &tx, int &ty) {
 void refresh_scene_targets() {
  if(!scene_targets_dirty)return;
  camera();farm_scene::View view{};view.subminute_ms=clock_acc;
- world_objects.build(state,view,{camx,camy,WIDTH,HEIGHT});scene_targets_dirty=false;
+ world_objects.build(state,view,{camx,camy,world_width(),world_height()});scene_targets_dirty=false;
 }
 void request_eat() {
   if(!food_energy(held_item())||swing)return;
@@ -1840,13 +1946,13 @@ bool world_touch_start(int x,int y) {
   if(in_mine(state))for(int i=0;i<5;++i)if(mine_quick(i).contains(x,y))return false;
   if((toast_ms||route)&&notice().box.contains(x,y))return false;
   if(!toast_ms&&!route&&!caption_over_entry()&&ui.caption(caption_width()).contains(x,y))return false;
-  WorldTouch t;t.active=true;t.x=x;t.y=y;t.wx=x+camx;t.wy=y+camy;t.region=state.region;
+  WorldTouch t;t.active=true;t.x=x;t.y=y;t.wx=scene_x(x)+camx;t.wy=scene_y(y)+camy;t.region=state.region;
   t.tx=t.wx/16;t.ty=t.wy/16;
   bool picked=world_objects.pick(t.wx,t.wy,state,t.tx,t.ty,&t.animal,&t.npc);
   if(!picked)if(const auto*p=portal_touch_at(state,t.wx,t.wy)){t.tx=p->x;t.ty=p->y;}
   t.portal=portal_at(state,t.tx,t.ty)!=nullptr;
   farm_ui::Rect actor{int(state.px)-camx-12,int(state.py)-camy-(carrying_item(held_item())?54:33),24,36+(carrying_item(held_item())?21:0)};
-  t.food=!t.portal&&food_energy(held_item())&&t.animal<0&&t.npc<0&&actor.contains(x,y);
+  t.food=!t.portal&&food_energy(held_item())&&t.animal<0&&t.npc<0&&actor.contains(scene_x(x),scene_y(y));
   t.interactive=t.animal>=0||t.npc>=0||plot_index(t.tx,t.ty,state.region)>=0||!walkable(state,t.tx,t.ty)||
     portal_at(state,t.tx,t.ty)||npc_at(state,t.tx,t.ty)>=0||forage_at(state,t.tx,t.ty)>=0||cave_forage_at(state,t.tx,t.ty)>=0||
     (in_mine(state)&&t.tx==25&&t.ty==17)||(!state.region&&t.ty==7&&t.tx==6)||
@@ -1871,7 +1977,7 @@ bool world_touch_dragged(int x,int y){
 int finger_direction() {
   // Re-evaluate in screen coordinates each logic tick, including a stationary
   // held finger while the camera scrolls. No BFS is performed in this mode.
-  int dx=world_touch.x+camx-int(state.px),dy=world_touch.y+camy-int(state.py);
+  int dx=scene_x(world_touch.x)+camx-int(state.px),dy=scene_y(world_touch.y)+camy-int(state.py);
   if(std::abs(dx)<=8&&std::abs(dy)<=8)return -1;
   int horizontal=dx>0?1:3,vertical=dy>0?2:0;
   int primary=std::abs(dx)>std::abs(dy)?horizontal:vertical,secondary=primary==horizontal?vertical:horizontal;
@@ -1994,13 +2100,12 @@ void choose_character(){character_from_settings=page==Page::Settings;character_b
 void character_confirm(){state.character_chosen=true;changed();if(character_from_settings)open_page(Page::Settings);else if(state.intro<IntroScenes)start_intro();else open_page(Page::Farm);}
 void character_draw(int x,int y) {
   fit_text(x+16,y+37,tr("Choose your farmer","选择你的农场主"),196,Sage);
-  art::Raster target{framebuffer(),WIDTH,HEIGHT};
   for(int gender=0;gender<2;++gender) {
     int xx=x+12+gender*105;
     rounded_rect(xx,y+58,98,94,state.appearance==gender?Sage:Soft,5);
     uint16_t preview[28*34]{};art::Raster r{preview,28,34};r.rect(0,0,28,34,Paper);
     art::person(r,14,32,2,0,false,0,3,true,0,0,0,false,{},gender);
-    for(int py=0;py<34;++py)for(int px=0;px<28;++px)target.rect(xx+21+px*2,y+60+py*2,2,2,preview[py*28+px]);
+    for(int py=0;py<34;++py)for(int px=0;px<28;++px)rect(xx+21+px*2,y+60+py*2,2,2,preview[py*28+px]);
     center_text(xx+49,y+134,gender?tr("GIRL","女生"):tr("BOY","男生"),state.appearance==gender?Paper:Text);
   }
   fit_text(x+12,y+159,tr("Same farm, your own appearance","同样的农场生活，你喜欢的形象"),202,Muted);
@@ -2175,8 +2280,10 @@ bool back() {
 }
 void init() {
   dewfield_net::room.bind(state);
+  hit_ms=0;chop={};
   world_touch={};
   fresh(state);
+  base_dirty=true;
   scene_targets_dirty=true;arrival_frame_pending=false;
   scene_surface(false);
   music_enabled(state.music);effects_enabled(state.sound_effects);
@@ -2614,7 +2721,17 @@ void tick(uint32_t elapsed) {
     return;
   if(page==Page::Intro){intro_elapsed+=elapsed;redraw();return;}
   if (swing) {
+    auto before=swing;
     swing = swing > elapsed ? swing - elapsed : 0;
+    // Only sound the downswing of a pending, valid action. A long tick
+    // spanning contact must never replace the actual impact with a swish.
+    if(pending_tool.active && swing>unsigned(art::tool_anim::impact_remaining(action_tool,action_grade))) {
+      bool pour=action_tool==int(Tool::Water);
+      unsigned cue=art::tool_anim::duration(action_tool,action_grade)*
+                   (256-(pour?art::tool_anim::FirstDrop:84))/256;
+      if(before>cue && swing<=cue)
+        sound(pour?dewfield_audio::Sfx::Pour:dewfield_audio::Sfx::Swing);
+    }
     if(pending_tool.active && swing<=unsigned(art::tool_anim::impact_remaining(action_tool,action_grade))) {
       auto pending=pending_tool;pending_tool.active=false;
       committing_tool=true;action(pending.x,pending.y);committing_tool=false;
@@ -2637,7 +2754,7 @@ void tick(uint32_t elapsed) {
   // visible villager walks; keep the low idle rate when everyone is still.
   for(int id=0;id<NpcCount;++id) {
     auto p=npc_pose(state,id,clock_acc);
-    if(unsigned(p.region)==state.region && p.walking && p.x>=camx-24 && p.x<camx+WIDTH+24 && p.y>=camy-32 && p.y<camy+HEIGHT+32) {redraw();break;}
+    if(unsigned(p.region)==state.region && p.walking && p.x>=camx-24 && p.x<camx+world_width()+24 && p.y>=camy-32 && p.y<camy+world_height()+32) {redraw();break;}
   }
   if(state.overwork>=10) { stop_motion();sleep_now(true);msg("体力透支，醒来时已回到家中","Overworked. You woke up at home");return; }
   if(!action_hold && !held(Key::A))repeat_use=false;

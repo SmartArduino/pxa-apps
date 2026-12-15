@@ -10,12 +10,14 @@ int main() {
   // transitions. Guard both ends to catch wide stores at row boundaries.
   for (auto source : {std::pair<int, int>{1, 1},
                       {7, 5},
+                      {206, 206},
                       {240, 240},
                       {239, 137},
                       {320, 240},
                       {480, 320}})
     for (auto target : {std::pair<int, int>{2, 2},
                         {14, 10},
+                        {412, 412},
                         {478, 274},
                         {480, 480},
                         {320, 240},

@@ -31,7 +31,9 @@ enum Action {
     PolicyOption=DisciplineOption+std::size(Disciplines),
     TownEventOption=PolicyOption+std::size(ServicePlans)
 };
-struct Button {Rect box; int action;};
+struct Button {Rect box; int action; bool navigable;};
+constexpr auto DirectionButtons=pxa::input::controller_up | pxa::input::controller_down |
+                                pxa::input::controller_left | pxa::input::controller_right;
 constexpr const char* Seasons[]{"春芽","长夏","金秋","霜冬"};
 constexpr const char* Activities[]{
     "散步","歇脚","前往铺面","正在到访","回家途中","在家休整","前去打野","讨伐野怪",
@@ -76,6 +78,7 @@ struct App {
     unsigned now=0, last_render=0, last_step=0, paint_time=0, paused_interpolation=0;
     CombatAnimation combat_animation;
     unsigned save_at=0, surface_at=0, toast_until=0, saved_until=0;
+    unsigned repeat_at=0;
     unsigned long long frame_number=1;
     int scale=1, image_x=0,image_y=0, speed=1, page=0, hero_id=0, quest_id=0, shop_id=0;
     unsigned team=0;
@@ -154,6 +157,7 @@ struct App {
     void on_background(pxa::Context&) {
         foreground=false;
         capture.reset(); controller.reset();
+        use_touch();
         if (ready && existing && screen!=Screen::Title) {
             schedule_save();
             save_at=now;
@@ -216,6 +220,10 @@ struct App {
     void on_frame(pxa::Context&,pxa::game::FrameTick tick) {
         if (!foreground) return;
         now=unsigned(tick.timestamp_us/1000);
+        if (pad && repeat_at && now>=repeat_at) {
+            move_focus({controller.horizontal(),controller.vertical()});
+            repeat_at=now+110;
+        }
         if ((!surface || resize) && !opening && now>=surface_at) {
             opening=true;
             if (!ctx->tasks().start(open_surface())) opening=false;
@@ -265,8 +273,9 @@ struct App {
         if (!pixels) return;
         Draw draw(*pixels);
         paint_time=now;
+        const int old_focus=focus;
         render(draw);
-        if (frame->present(frame_number)) {++frame_number; dirty=false; last_render=now;}
+        if (frame->present(frame_number)) {++frame_number; dirty=pad && focus!=old_focus; last_render=now;}
     }
 
     void layout(Draw& d) {
@@ -279,16 +288,27 @@ struct App {
         viewport={0,safe.y+31,d.clip.w,safe.h-72};
     }
     bool focused(int action) const {
-        return pad && !map_focus && button_count==focus && action;
+        return pad && !map_focus && action && action==focus;
     }
-    void add(Rect r,int action) {
-        if (action && button_count<int(buttons.size())) buttons[button_count++]={r,action};
+    void add(Rect r,int action,bool navigable=true) {
+        if (action && button_count<int(buttons.size())) buttons[button_count++]={r,action,navigable};
+    }
+    void keycap(Draw& d,Rect r,Text key) {
+        d.skin(r,TealButton);
+        d.center(r,key,Paper,10);
+    }
+    Rect action_label(Draw& d,Rect r,bool active,Text label,int extra_width=0) {
+        if (active && r.h>=13 && r.w>=Draw::measure(label,10)+extra_width+17) {
+            keycap(d,{r.right()-13,r.center().y-6,13,13},"A");
+            r.w-=17;
+        }
+        return r;
     }
     void button(Draw& d,Rect r,Text text,int action,bool primary=false,int mark=-1) {
         const bool active=focused(action);
         d.skin(r,!action?InactiveButton:active?AmberButton:primary?TealButton:WheatButton);
         const auto color=!action?Quiet:active?TextInk:primary?Paper:TextInk;
-        const auto content=r.inset(4);
+        const auto content=action_label(d,r.inset(4),active,text,mark>=0?13:0);
         if (mark<0) d.center(content,text,color);
         else if (text.empty()) {
             const int size=std::min(content.h,content.w)>=14?14:10;
@@ -330,9 +350,12 @@ struct App {
             d.center({safe.x,buttonY+27,safe.w,15},"无法读取存档，本次不会写入",Paper);
     }
     void hud_control(Draw& d,Rect box,Icon mark,int action) {
-        const bool active=focused(action);
+        const bool active=focused(action) || (pad && map_focus && action==MapFocus);
         if (active) d.skin(box,AmberButton);
-        icon(d,mark,box.x+(box.w-14)/2,box.y+(box.h-14)/2,14);
+        if (pad) {
+            icon(d,mark,box.center().x-5,box.y+1,10);
+            d.center({box.x,box.y+11,box.w,10},action==MapFocus?"Y":"Start",active?TextInk:Paper,10);
+        } else icon(d,mark,box.x+(box.w-14)/2,box.y+(box.h-14)/2,14);
         add(box,action);
     }
     void hud_resource(Draw& d,Rect box,Icon mark,int amount,Color color) {
@@ -348,8 +371,9 @@ struct App {
         d.skin(rail,StatusRail);
         const int controls=screen==Screen::Town?2:screen==Screen::Battle?1:0;
         const int control_w=safe.w<260?24:28;
+        constexpr int speed_w=32;
         const int right=rail.right()-4;
-        const int info_end=right-(controls?controls*(control_w+4):40);
+        const int info_end=right-(controls?speed_w+4+(controls-1)*(control_w+4):40);
         const int y=rail.y+3,left=rail.x+4;
         const int number_w=std::min(75,(info_end-left)*3/10);
         const int gold_w=std::max(number_w,Draw::measure(fmt("%d",game.s.gold))+22);
@@ -373,8 +397,8 @@ struct App {
             d.center(date,width<=date.w?time_label:Text(fmt("%d日",game.s.day)),Paper);
         }
         if (controls) {
-            const int x=right-control_w;
-            hud_control(d,{x,y,control_w,21},speed==0?Stop:speed==2?Fast:Play,Speed);
+            const int x=right-speed_w;
+            hud_control(d,{x,y,speed_w,21},speed==0?Stop:speed==2?Fast:Play,Speed);
             if (controls==2)
                 hud_control(d,{x-control_w-4,y,control_w,21},Map,MapFocus);
         } else {
@@ -402,15 +426,15 @@ struct App {
         return {};
     }
     void dock_button(Draw& d,Rect box,Icon mark,Text label,int action,bool primary=false) {
-        const bool active=focused(action);
+        const bool active=action!=Close && focused(action);
         if (active || primary) d.skin(box,active?AmberButton:DockAction);
         const int size=box.w>=58?18:14;
-        const auto inside=box.inset(4);
+        const auto inside=action_label(d,box.inset(4),active,label,size+3);
         const auto line=Draw::fit({0,0,inside.w-size-3,inside.h},label);
         const int x=inside.x+(inside.w-size-line.ink.w-3)/2;
         if (inside.h>=size && inside.w>=size) icon(d,mark,std::max(x,inside.x),box.y+(box.h-size)/2,size);
         d.line({x+size+3,inside.y,line.ink.w,inside.h},line,active?TextInk:Paper);
-        add(box,action);
+        add(box,action,action!=Close);
     }
     int dock_tab() const {
         constexpr std::array tabs{Screen::Build,Screen::Roster,Screen::Quests,Screen::Ledger};
@@ -436,7 +460,7 @@ struct App {
             } else if (validity==Placement::Good) {
                 message(d,stripe,fmt("建造后剩余 %d 金",game.s.gold-building.cost),Mint);
             } else message(d,stripe,inside(selection)?placement_hint(validity):
-                           "点选空地，或用方向键移动施工标记");
+                           (pad?"用方向键选择施工地块":"点选地图上的空地"));
             button(d,{area.x,area.y,66,area.h},"取消",Close);
             button(d,{area.x+72,area.y,area.w-72,area.h},
                    fmt("%s%s  %d金",earthwork(build_kind)?"":"建造",building.name,building.cost),
@@ -467,9 +491,9 @@ struct App {
         d.label({card.x+12,card.y+6,card.w-50,19},name,TextInk,16);
         d.fill({card.x+8,card.y+27,card.w-16,1},d.paper_rule());
         const Rect close{card.right()-31,card.y+4,24,22};
-        if (focused(Close)) d.skin(close,FocusedRow);
-        icon(d,CloseIcon,close.x+5,close.y+4,14);
-        add(close,Close);
+        if (pad) keycap(d,{close.x+5,close.y+4,14,14},"B");
+        else icon(d,CloseIcon,close.x+5,close.y+4,14);
+        add(close,Close,false);
     }
     void heading(Draw& d,Text name,Text hint={}) {
         d.shade(viewport,DeepShade,6);
@@ -497,8 +521,10 @@ struct App {
         }
         const int shift=sprite>=0?27:7;
         const int rw=std::min(Draw::measure(right),r.w/2);
-        d.label({r.x+shift,r.y+3,r.w-rw-shift-10,r.h-6},left,action?TextInk:Quiet);
-        d.label({r.right()-rw-7,r.y+3,rw,r.h-6},right,action?Mint:Quiet);
+        const auto labels=action_label(d,{r.x+shift,r.y+3,r.w-shift-7,r.h-6},active,left,
+                                        active?rw+4:0);
+        d.label({labels.x,labels.y,labels.w-rw-3,labels.h},left,action?TextInk:Quiet);
+        d.label({labels.right()-rw,labels.y,rw,labels.h},right,action?Mint:Quiet);
         add(r,action);
     }
     Rect actions_area() const {return {card.x+8,card.bottom()-27,card.w-16,22};}
@@ -518,7 +544,8 @@ struct App {
         const bool active=focused(action);
         d.folder_tab(box,chosen,active);
         // Use the shared clear area below the bevel and above the page rim.
-        d.center({box.x+4,box.y+6,box.w-8,box.h-7},name,TextInk,10);
+        const Rect label{box.x+4,box.y+6,box.w-8,box.h-7};
+        d.center(active?action_label(d,{label.x,label.y-1,label.w,label.h+1},true,name):label,name,TextInk,10);
         add(box,action);
     }
     void catalog_card(Draw& d,Rect box,Kind kind) {
@@ -526,7 +553,8 @@ struct App {
         const bool unlocked=item.rank<=game.s.rank;
         const bool affordable=game.s.gold>=item.cost;
         const int action=unlocked?BuildOption+int(kind):0;
-        if (focused(action)) d.skin(box.inset(2),FocusedRow);
+        const bool active=focused(action);
+        if (active) d.skin(box.inset(2),FocusedRow);
         constexpr const char* names[]{"公会","旅店","铁匠铺","药房","民居","集市","矿洞","祭坛",
                                       "小路","石阶","抬高","降低"};
         const bool large=box.h>=60 && kind<Road;
@@ -538,6 +566,7 @@ struct App {
         building_sprite(d,kind,{middle,top+picture},large?BuildingArt::Preview:BuildingArt::List);
         if (!unlocked) d.shade(d.clip,d.paper_color(),5);
         d.clip=old_clip;
+        if (active && box.w>=63) keycap(d,{box.right()-16,box.y+4,13,13},"A");
         d.center({box.x+2,top+picture+1,box.w-4,13},names[kind],unlocked?TextInk:Quiet);
         const Rect price{box.x+5,top+picture+14,box.w-10,12};
         if (unlocked) {
@@ -1030,6 +1059,9 @@ struct App {
         d.center({p.x-15,y+1,30,13},label,DeepShade,10);
         d.center({p.x-15,y,30,13},label,rgb(0xffd188),10);
     }
+    Text paused_hint() const {
+        return pad?"经营已暂停，按 Start 继续":"经营已暂停，点右上角继续";
+    }
     void cave_trail(Draw& d) {
         const auto& t=game.s.trip;
         const int base=cave_length(t.floor,t.route), length=cave_distance(t);
@@ -1043,7 +1075,7 @@ struct App {
         const int species=patrol_species(t);
         const auto encounter=fmt("%s挡路 · %d/%d",Quests[species].monster,t.patrol_hp,current_patrol_health(t));
         const auto progress=fmt("%s探索 · 已走 %d%%",side?"侧洞":"矿道",int(t.distance)*100/length);
-        const Text status=fork?"队伍在岔路等你决定":!speed?"经营已暂停，点右上角继续":!inside_cave?"队伍正赶往洞口":
+        const Text status=fork?"队伍在岔路等你决定":!speed?paused_hint():!inside_cave?"队伍正赶往洞口":
             t.patrol_hp?Text(encounter):cache?(opened_this_trip?"已开启宝箱":"此处宝箱已开启"):Text(progress);
         heading(d,fmt("%dF  %s · %s",t.floor+1,Quests[t.floor].name,
                       fork?"岔路":side?"侧洞":t.route==Route::Depths?"险境":"矿道"),status);
@@ -1133,7 +1165,7 @@ struct App {
             const int left=walker.length-walker.next+int(walker.walk_beats>0);
             if (left>remaining) {last_member=id; remaining=left;}
         }
-        heading(d,"讨伐队前往南岭",!speed?Text("经营已暂停，点右上角继续"):
+        heading(d,"讨伐队前往南岭",!speed?paused_hint():
                 Text(fmt("距集结处还有 %d 格",std::max(0,remaining))));
         const Rect stage{card.x+8,card.y+49,card.w-16,card.h-77};
         const auto interpolation=simulation_interpolation();
@@ -1156,7 +1188,7 @@ struct App {
         const auto fighting=fmt("第 %d 回合  %s %d/%d%s",std::max(1,int(t.round)),outdoors?"首领":"守卫",guardian_hp,maximum,
                                 !t.result && heavy_round(t.floor,t.route,t.round+1)?"  下轮重击":"");
         const Text status=t.phase==Idle?(t.result==1?"远征成功，奖励已入账":"队伍已返回小镇"):
-                          speed==0?"经营已暂停，点右上角继续":in_combat?Text(fighting):
+                          speed==0?paused_hint():in_combat?Text(fighting):
                           t.result==1?(outdoors?"首领已击败，队伍正在返程":"寻宝成功，队伍正在返程"):
                           "队伍撤回镇里休整";
         heading(d,outdoors?fmt("%s · %s",q.name,q.monster):
@@ -1494,7 +1526,7 @@ struct App {
     void render(Draw& d) {
         layout(d);
         button_count=0;
-        if (screen==Screen::Title) {title(d); focus=std::clamp(focus,0,std::max(0,button_count-1)); return;}
+        if (screen==Screen::Title) {title(d); update_focus(); return;}
         const Rect all=d.clip;
         if (screen==Screen::Help && help_back==Screen::Title) {
             d.fill(all,Ink);
@@ -1541,7 +1573,7 @@ struct App {
                 const char* intro[]{"建设临街铺面，让旅人消费和休息。",
                                     "组一至三人队伍，寻回矿洞六层的秘宝。",
                                     "提升声望，从驿站经营到五星名城。",
-                                    "触摸操作；或用方向键、A确认、B返回。"};
+                                    pad?"方向键选项，A 确认，B 返回。":"点按按钮，拖动可游览地图。"};
                 for (int i=0;i<4;++i)
                     d.text(card.x+10,card.y+37+17*i,intro[i],TextInk,12,card.w-20);
                 const auto r=actions_area();
@@ -1552,16 +1584,28 @@ struct App {
         default: break;
         }
         if (screen==Screen::Town && followed>=0) tracking_banner(d);
+        if (screen==Screen::Town && pad && map_focus) {
+            const Text hint=placing?"方向键移动   A 建造   B 取消":"方向键移动   A 查看   B 退出";
+            const int w=std::min(safe.w-12,Draw::measure(hint)+16);
+            message(d,{safe.x+6,viewport.y+4,w,18},hint);
+        }
         town_bar(d);
         if (screen!=Screen::Town && dock_tab()<0 && toast_until) {
             const int width=std::min(safe.w-14,Draw::measure(toast)+15);
             message(d,{safe.x+7,viewport.bottom()+10,width,18},toast);
         }
-        focus=std::clamp(focus,0,std::max(0,button_count-1));
+        update_focus();
     }
 
     void show(Screen value) {
-        screen=value; page=0; focus=0; button_count=0; dirty=true;
+        int return_focus=0;
+        if (value==Screen::Town) {
+            constexpr std::array tabs{Screen::Build,Screen::Roster,Screen::Quests,Screen::Ledger};
+            constexpr int actions[]{OpenBuild,OpenRoster,OpenQuests,OpenLedger};
+            const auto tab=std::find(tabs.begin(),tabs.end(),screen);
+            if (tab!=tabs.end()) return_focus=actions[tab-tabs.begin()];
+        } else map_focus=false;
+        screen=value; page=0; focus=return_focus; button_count=0; repeat_at=0; dirty=true;
     }
     void inspect_hero(int id,Screen back) {
         hero_id=id;
@@ -1577,10 +1621,11 @@ struct App {
         if (pad) track_selection();
     }
     void track_selection() {
+        if (!inside(selection)) selection=hit_tile(game,camera);
         if (!inside(selection)) selection=Square;
         const auto p=tile_center(game,selection);
         const int x=std::max(10,viewport.w/2-44);
-        const int y=std::max(10,viewport.h/2-34);
+        const int y=std::max(10,viewport.h/2-46);
         camera.x=std::clamp(camera.x,p.x-x,p.x+x);
         camera.y=std::clamp(camera.y,p.y-y,p.y+y);
         clamp_camera();
@@ -1595,7 +1640,7 @@ struct App {
         case Screen::Town:
             if (followed>=0) {followed=-1; dirty=true; return;}
             if (placing || map_focus) {
-                placing=false; map_focus=false; selection={-1,-1}; dirty=true;
+                placing=false; map_focus=false; selection={-1,-1}; repeat_at=0; dirty=true;
                 return;
             }
             if (existing) schedule_save();
@@ -1864,6 +1909,7 @@ struct App {
             break;
         case MapFocus:
             followed=-1;
+            repeat_at=0;
             if (pad) {
                 map_focus=!map_focus;
                 if (map_focus) track_selection();
@@ -1996,6 +2042,12 @@ struct App {
         if (walker>=0) {inspect_hero(walker,Screen::Town); return;}
         examine(at,front);
     }
+    void use_touch() {
+        if (pad || map_focus) dirty=true;
+        pad=false;
+        map_focus=false;
+        repeat_at=0;
+    }
     void pointer(const pxa::ui::CanvasPointer& e) {
         using pxa::input::PointerPhase;
         const auto phase=e.action();
@@ -2003,7 +2055,7 @@ struct App {
                       (pxa::ui::canvas_to_surface_coordinate(e.y,display)-image_y)/scale};
         if (phase==PointerPhase::down) {
             if (!capture.try_capture(e)) return;
-            pad=false; map_focus=false; dirty=true;
+            use_touch();
             down=last=p; panning=false;
             down_map=screen==Screen::Town && viewport.contains(p);
             return;
@@ -2012,45 +2064,69 @@ struct App {
         const auto motion=p-down;
         if (phase==PointerPhase::move && down_map) {
             panning|=std::abs(motion.x)+std::abs(motion.y)>5;
-            if (panning) {followed=-1; camera=camera+last-p; clamp_camera(); dirty=true;}
+            if (panning) {use_touch(); followed=-1; camera=camera+last-p; clamp_camera(); dirty=true;}
             last=p;
         }
         if (e.ended()) {
             capture.release(e);
-            if (phase==PointerPhase::up && !panning && std::abs(motion.x)+std::abs(motion.y)<13) tap(p);
+            if (phase==PointerPhase::up && !panning && std::abs(motion.x)+std::abs(motion.y)<13) {
+                use_touch();
+                tap(p);
+            }
+        }
+    }
+    const Button* focused_button() const {
+        for (int i=0;i<button_count;++i)
+            if (buttons[i].navigable && buttons[i].action==focus) return &buttons[i];
+        return nullptr;
+    }
+    void update_focus() {
+        if (focused_button()) return;
+        const int preferred=screen==Screen::Town?OpenBuild:screen==Screen::Title?Begin:
+                            screen==Screen::Battle?(waiting_at_fork(game.s.trip)?TakeMainPath:Close):0;
+        focus=0;
+        for (int i=0;i<button_count;++i) {
+            const auto& button=buttons[i];
+            if (!button.navigable) continue;
+            if (button.action==preferred) {focus=preferred; return;}
+            if (!focus || ((focus==Speed || focus==MapFocus) && button.action!=Speed && button.action!=MapFocus))
+                focus=button.action;
         }
     }
     void move_focus(Point vector) {
+        if (!vector.x && !vector.y) return;
         if (screen==Screen::Town && map_focus) {
             const auto p=selection+vector;
-            if (inside(p)) selection=p;
+            selection={std::clamp(p.x,0,Width-1),std::clamp(p.y,0,Height-1)};
             track_selection(); dirty=true; return;
         }
-        if (button_count<2) return;
-        const int anchor=std::clamp(focus,0,button_count-1);
-        const auto p=buttons[anchor].box.center();
+        const auto* anchor=focused_button();
+        if (!anchor) return;
+        const auto p=anchor->box.center();
         int best=-1,score=99999;
         for (int i=0;i<button_count;++i) {
-            if (i==anchor) continue;
-            const auto delta=buttons[i].box.center()-p;
+            const auto& candidate=buttons[i];
+            if (!candidate.navigable || &candidate==anchor) continue;
+            const auto delta=candidate.box.center()-p;
             const int forward=delta.x*vector.x+delta.y*vector.y;
             if (forward<=0) continue;
             const int test=forward+3*std::abs(delta.x*vector.y-delta.y*vector.x);
             if (test<score) {best=i; score=test;}
         }
-        if (best>=0) focus=best;
-        dirty=true;
+        if (best>=0) {focus=buttons[best].action; dirty=true;}
     }
     void on_controller(pxa::Context&,const pxa::input::ControllerState& state) {
         using namespace pxa::input;
-        if (!controller.update(state) ||
-            !controller.pressed(controller_up | controller_down | controller_left | controller_right |
-                                controller_a | controller_b | controller_y | controller_start)) return;
+        if (!controller.update(state)) return;
+        if (!controller.connected()) {use_touch(); return;}
+        if (!controller.down(DirectionButtons)) repeat_at=0;
+        if (!controller.pressed(controller_button_mask)) return;
+        if (!pad && screen==Screen::Town && placing) {
+            map_focus=true;
+            if (!inside(selection)) selection={7,11};
+            track_selection();
+        }
         pad=true; dirty=true;
-        if (controller.pressed(controller_up)) move_focus({0,-1});
-        if (controller.pressed(controller_down)) move_focus({0,1});
-        if (controller.pressed(controller_left)) move_focus({-1,0});
-        if (controller.pressed(controller_right)) move_focus({1,0});
         if (controller.pressed(controller_b)) {close_screen(); return;}
         if (screen==Screen::Town && controller.pressed(controller_y)) {
             activate(MapFocus);
@@ -2059,6 +2135,10 @@ struct App {
         if ((screen==Screen::Town || screen==Screen::Battle) && controller.pressed(controller_start)) {
             activate(Speed);
             return;
+        }
+        if (controller.pressed(DirectionButtons)) {
+            move_focus({controller.horizontal(),controller.vertical()});
+            repeat_at=now+330;
         }
         if (!controller.pressed(controller_a)) return;
         if (screen==Screen::Town && map_focus) {
@@ -2069,7 +2149,7 @@ struct App {
                 map_focus=false;
                 examine(selection);
             }
-        } else if (button_count) activate(buttons[std::clamp(focus,0,button_count-1)].action);
+        } else if (const auto* button=focused_button()) activate(button->action);
     }
 };
 

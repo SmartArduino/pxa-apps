@@ -1,5 +1,6 @@
 #include "ui.hpp"
 #include "effects.hpp"
+#include "duel.hpp"
 
 #include <cstdio>
 #include <string_view>
@@ -82,10 +83,85 @@ inline void panel(Canvas& d,Rect r,Color edge,int alpha=27) {
     d.fill({r.x,r.y,std::min(11,r.w),1},edge);
     d.fill({r.x,r.y,1,std::min(7,r.h)},edge);
 }
-inline void button(Canvas& d,Rect r,std::string_view label,Color color=hud_cream,bool active=false) {
+inline void button(Canvas& d,Rect r,std::string_view label,Color color=hud_cream,bool active=false,
+                   std::string_view key={}) {
     panel(d,r,color,active ? 32 : 24);
     if (active) d.frame(r,color);
-    centered(d,r.x+r.w/2,r.y+(r.h-12)/2,label,color);
+    const int center=r.x+r.w/2;
+    if (key.empty()) {
+        centered(d,center,r.y+(r.h-12)/2,label,color);
+    } else if (r.h<23) {
+        const int x=center-(text_width(label)+4+text_width(key))/2;
+        const int y=r.y+(r.h-12)/2;
+        text(d,x,y,label,color);
+        text(d,x+text_width(label)+4,y,key,color==quiet ? quiet : mint);
+    } else {
+        const int y=r.y+(r.h-23)/2;
+        centered(d,center,y,label,color);
+        centered(d,center,y+11,key,color==quiet ? quiet : mint);
+    }
+}
+
+struct Buttons {
+    Canvas& canvas;
+    bool controller;
+    void operator()(Rect box,std::string_view label,std::string_view key,Color color=hud_cream,
+                    bool active=false) const {
+        button(canvas,box,label,color,active,controller ? key : std::string_view{});
+    }
+};
+
+void lobby_overlay(Canvas& d,const Layout& l,const Lobby& lobby,bool controller_hints) {
+    const Buttons control{d,controller_hints};
+    const LobbyLayout geometry(l);
+    const auto box=geometry.panel;
+    const int cx=box.x+box.w/2;
+    panel(d,box,mint,32);
+    centered(d,cx,box.y+5,lobby.invalid ? "IPv4 地址无效" : "局域网对战",lobby.invalid ? ember : mint);
+    control(geometry.back(),"返回","B");
+
+    if (lobby.stage==LinkStage::idle) {
+        centered(d,cx,box.y+21,"双人空战",quiet);
+        constexpr std::string_view options[]{"创建房间","搜索房间","输入地址"};
+        for (unsigned i=0;i<3;++i) {
+            const bool selected=controller_hints && lobby.focus==i;
+            control(geometry.row(i),options[i],selected ? "A" : "",mint,selected);
+        }
+        return;
+    }
+    if (lobby.stage==LinkStage::browsing && lobby.typing) {
+        const std::string_view address(lobby.address.data(),lobby.address_size);
+        const auto label=address.empty() ? std::string_view("输入房主的 IP") : address;
+        centered(d,cx,box.y+21,label,lobby.invalid ? ember : hud_cream);
+        constexpr std::string_view keys="123456789.0<";
+        for (unsigned i=0;i<keys.size();++i) {
+            const bool selected=controller_hints && i==lobby.focus;
+            control(geometry.key(i),keys.substr(i,1),selected ? "A" : "",mint,selected);
+        }
+        control(geometry.right(),"加入","START",mint,true);
+        return;
+    }
+    centered(d,cx,box.y+21,lobby.message,lobby.stage==LinkStage::error ? ember : quiet);
+    char address[24];
+    if (lobby.stage==LinkStage::hosting) {
+        if (lobby.local[0]) {
+            std::snprintf(address,sizeof address,"%u.%u.%u.%u",
+                          unsigned(lobby.local[0]),unsigned(lobby.local[1]),unsigned(lobby.local[2]),unsigned(lobby.local[3]));
+            centered(d,cx,box.y+55,address,mint);
+        } else centered(d,cx,box.y+55,"在系统网络中查看 IP",mint);
+    }
+    if (lobby.stage==LinkStage::browsing) {
+        const unsigned focus=std::min(lobby.focus,lobby.room_count);
+        for (unsigned i=0;i<lobby.room_count;++i) {
+            const auto& room=lobby.rooms[i];
+            std::snprintf(address,sizeof address,"%u.%u.%u.%u",
+                          unsigned(room[0]),unsigned(room[1]),unsigned(room[2]),unsigned(room[3]));
+            const bool selected=controller_hints && i==focus;
+            control(geometry.row(i),address,selected ? "A" : "",mint,selected);
+        }
+        const bool manual=controller_hints && focus==lobby.room_count;
+        control(geometry.right(),"输入 IP",manual ? "A" : "",mint,manual);
+    }
 }
 inline void stick(Canvas& d,const Layout& l,Input input) {
     d.disk(l.stick,l.radius,hud_dark,23);
@@ -177,7 +253,8 @@ inline void sights(Canvas& d,const Game& g,const Layout& l,View view,int locked,
     const bool compact=l.compact();
     const auto cam=flight_camera(g,d.width,d.height,0,compact,view);
     const auto pose=attitude(g.player.yaw,g.player.pitch);
-    const auto aim=cam.project(cam.local(g.player.pos+pose.front*(cam.overhead ? 31.f : 730.f)));
+    const auto direction=cam.local(g.player.pos+pose.front*(cam.overhead ? 31.f : 730.f));
+    const auto aim=direction.z>Scene::near ? cam.project(direction) : Vec{-100,-100,0};
     const bool cockpit=view==View::cockpit;
     const auto bank=cockpit ? CanopyBank::project(g.player.bank,d.width,d.height) : CanopyBank{};
     const float eye_y=d.height*CanopyBank::eye_line;
@@ -187,8 +264,8 @@ inline void sights(Canvas& d,const Game& g,const Layout& l,View view,int locked,
     const int bottom=cockpit ? cockpit_deck_y(l,d.height)-7 : d.height-13;
     if (cockpit) {
         const auto track=attitude(g.player.yaw+g.side_slip,g.flight_path).front;
-        const Vec direction=cam.local(g.player.pos+track*730.f);
-        const Vec path=bank.to_screen(cam.project(direction),cam.cx,eye_y);
+        const Vec course=cam.local(g.player.pos+track*730.f);
+        const Vec path=course.z>Scene::near ? bank.to_screen(cam.project(course),cam.cx,eye_y) : Vec{-100,-100,0};
         const int x=int(path.x),y=int(path.y);
         if (x>=l.safe.x+13 && x<l.safe.x+l.safe.w-13 && y>=top+12 && y<bottom-7 &&
             (std::abs(x-a.x)>8 || std::abs(y-a.y)>9)) {
@@ -200,7 +277,7 @@ inline void sights(Canvas& d,const Game& g,const Layout& l,View view,int locked,
             d.line({x,y-6},{x,y-4},mint);
         }
     }
-    if (a.y>=top) {
+    if (a.x>=0 && a.x<d.width && a.y>=top && a.y<bottom) {
         d.line({a.x-12,a.y},{a.x-5,a.y},hud_cream);
         d.line({a.x+5,a.y},{a.x+12,a.y},hud_cream);
         d.line({a.x,a.y+5},{a.x,a.y+10},hud_cream);
@@ -321,19 +398,22 @@ int cockpit_deck_y(const Layout& l,int height) {
     return std::max(height/2+14,std::min(height*67/100,l.eject.y-32));
 }
 
+int cockpit_meter_y(const Layout& l,int height) {
+    return std::min(cockpit_deck_y(l,height)+12,l.eject.y-29);
+}
+
 void attitude_instrument(Canvas& d,Rect box,const Craft& craft) {
     const int radius=std::max(5,std::min(box.w,box.h)/2-4);
     const Point c{box.x+box.w/2,box.y+box.h/2};
-    const float sine=std::sin(craft.bank),cosine=std::cos(craft.bank);
-    const float pitch=radius*std::clamp(craft.pitch*1.3f,-.83f,.83f);
+    const auto pose=attitude(craft.yaw,craft.pitch,craft.bank);
     constexpr Color blue=rgb(0x326a85),earth=rgb(0x9a6d49);
     for (int y=-radius;y<=radius;++y) {
         for (int x=-radius;x<=radius;++x) {
             const int r=x*x+y*y;
             if (r>radius*radius) continue;
-            const float relative=y*cosine-x*sine-pitch;
+            const float relative=radius*pose.front.y*1.25f+x*pose.right.y-y*pose.up.y;
             const Color color=r>(radius-1)*(radius-1) ? quiet :
-                              std::abs(relative)<.8f ? hud_cream : relative<0 ? blue : earth;
+                              std::abs(relative)<.8f ? hud_cream : relative>0 ? blue : earth;
             d.pixel(c.x+x,c.y+y,color);
         }
     }
@@ -386,7 +466,7 @@ void cockpit_instruments(Canvas& d,const Layout& l,const Game& g) {
     d.fill({shoulder/2,deck+2,d.width-shoulder,4},shadow);
 
     const int left=l.roll.x+l.roll.w+6,right=l.safe.x+l.safe.w-2;
-    const int y=std::min(deck+12,l.eject.y-29),height=std::clamp(l.eject.y-y-3,25,39);
+    const int y=cockpit_meter_y(l,d.height),height=std::clamp(l.eject.y-y-3,25,39);
     const int spacing=(right-left)/4;
     char number[12];
     for (int i=0;i<4;++i) {
@@ -407,22 +487,27 @@ void cockpit_instruments(Canvas& d,const Layout& l,const Game& g) {
     }
 }
 
-inline void hud(Canvas& d,const Layout& l,const Game& g,Input input,bool lock_failed,View view) {
+inline void hud(Canvas& d,const Layout& l,const Game& g,Input input,bool lock_failed,bool loop_denied,
+                View view,bool controller_hints) {
+    const Buttons control{d,controller_hints};
     const int x=l.safe.x,y=l.safe.y,bottom=y+l.safe.h;
     const bool compact=l.compact();
-    button(d,l.pause,"暂停",hud_cream);
+    control(l.pause,"暂停","START");
     const View next=next_view(g.phase,view);
-    button(d,l.camera,next==View::overhead ? "俯视" : next==View::cockpit ? "机内" : "追尾",mint);
+    control(l.camera,next==View::overhead ? "俯视" : next==View::cockpit ? "机内" : "追尾","R",mint);
     char info[36];
     if (g.phase==Phase::flight) {
         const bool escort=g.sortie==Sortie::escort;
         const bool fleet=g.sortie==Sortie::fleet;
+        const bool duel=g.sortie==Sortie::duel;
         const auto deck=g.fleet.deck.phase;
         const bool in_deck_operation=deck!=DeckPhase::free;
-        panel(d,{x,y,std::min(106,l.safe.w-42),escort || fleet ? 47 : compact ? 30 : 35},mint);
+        panel(d,{x,y,std::min(106,l.safe.w-42),escort || fleet || duel ? 47 : compact ? 30 : 35},mint);
         if (escort)
             std::snprintf(info,sizeof info,"护航 %02d%%",int(g.convoy.progress*100));
         else if (fleet) std::snprintf(info,sizeof info,"目标 %d/3",3-g.fleet.remaining());
+        else if (duel) std::snprintf(info,sizeof info,"%u:%u  %02u:%02u",g.score,g.duel.opponent_score,
+                                   g.duel.seconds/60,g.duel.seconds%60);
         else std::snprintf(info,sizeof info,"波次%u/3 击落%02u",g.wave,g.score);
         text(d,x+6,y+4,info);
         if (escort) {
@@ -434,40 +519,59 @@ inline void hud(Canvas& d,const Layout& l,const Game& g,Input input,bool lock_fa
             const auto& ship=g.fleet.units[0];
             std::snprintf(info,sizeof info,"友舰 %02d/10",ship.hull);
             text(d,x+6,y+17,info,ship.hull<=4 || ship.flash>0 ? ember : mint);
+        } else if (duel) {
+            std::snprintf(info,sizeof info,"对手机体 %u",g.duel.opponent_hull);
+            text(d,x+6,y+17,info,ember);
         }
-        const int hull_y=y+(escort || fleet ? 30 : 17);
+        const int hull_y=y+(escort || fleet || duel ? 30 : 17);
         text(d,x+6,hull_y,"机体",quiet);
-        for (unsigned i=0;i<5;++i)
+        for (unsigned i=0;i<(duel ? duel_health : 5u);++i)
             d.fill({x+34+int(i)*11,hull_y+3,8,5},i<g.hull ? (g.hull<3 ? ember : mint) : hud_line);
         if (!compact) radar(d,l,g);
         const int surface=fleet && !in_deck_operation ? g.surface_lock() : -1;
         const int locked=surface<0 && !in_deck_operation ? g.target(.74f,930) : -1;
         if (!in_deck_operation) sights(d,g,l,view,locked,surface);
-        button(d,l.fire,"机炮",in_deck_operation ? quiet : hud_cream,input.fire && !in_deck_operation);
+        control(l.fire,"机炮",in_deck_operation ? "" : "A",in_deck_operation ? quiet : hud_cream,
+                input.fire && !in_deck_operation);
         std::snprintf(info,sizeof info,"导弹 %u",g.rockets);
-        button(d,l.missile,info,!in_deck_operation && (locked>=0 || surface>=0 || g.surface_aim()) && g.rockets ? mint : quiet);
-        button(d,l.boost,"加速",mint,input.boost);
+        control(l.missile,info,in_deck_operation ? "" : "B",
+                !in_deck_operation && (locked>=0 || surface>=0 || g.surface_aim()) && g.rockets ? mint : quiet);
+        control(l.boost,"加速","X",mint,input.boost);
         const auto b=l.boost;
         d.fill({b.x+3,b.y+b.h-4,int((b.w-6)*g.energy),2},mint);
-        button(d,l.eject,"弹射",ember);
-        button(d,l.roll,"ROLL",input.roll ? ember : quiet,input.roll);
+        if (!duel) control(l.eject,"弹射","Y",ember);
+        control(l.roll,"横滚","L",input.roll ? ember : quiet,input.roll);
+        const int instrument_top=view==View::cockpit ? cockpit_meter_y(l,d.height) : 0;
+        control(l.loop_button(Loop::up,instrument_top),"上筋斗","↑+L",
+               g.can_loop(Loop::up) || g.player.loop==Loop::up ? mint : quiet,
+               g.player.loop==Loop::up);
+        control(l.loop_button(Loop::down,instrument_top),"下筋斗","↓+L",
+               g.can_loop(Loop::down) || g.player.loop==Loop::down ? mint : quiet,
+               g.player.loop==Loop::down);
         const bool ready_to_land=fleet && g.can_approach_deck();
         if (fleet) {
             const char* action=deck==DeckPhase::parked ? "起飞" : deck==DeckPhase::approach ? "取消" : "着舰";
-            button(d,l.deck,action,ready_to_land || deck==DeckPhase::parked ? mint : quiet,
-                   ready_to_land || deck==DeckPhase::parked);
+            control(l.deck,action,deck==DeckPhase::parked ? "A" : "SELECT",
+                    ready_to_land || deck==DeckPhase::parked ? mint : quiet,
+                    ready_to_land || deck==DeckPhase::parked);
         }
         const bool low_altitude=g.player.pos.y-g.world.ground(g.player.pos)<27;
-        if (in_deck_operation) {
+        const char* duel_status=!duel ? nullptr : g.duel.waiting ? "等待网络同步" :
+            g.duel.paused ? "对战暂停" : !g.hull ? "重返空域" : g.elapsed<2.8f ? "先得 3 分" : nullptr;
+        if (duel_status) {
+            const int cx=x+l.safe.w/2;
+            panel(d,{cx-49,y+52,98,20},mint);
+            centered(d,cx,y+56,duel_status,mint);
+        } else if (in_deck_operation) {
             const int cx=x+l.safe.w/2;
             const char* status=deck==DeckPhase::approach ? "着舰进场" : deck==DeckPhase::arrest ? "甲板制动" :
                                deck==DeckPhase::parked ? "已停稳" : "甲板起飞";
             panel(d,{cx-43,y+52,86,20},mint);
             centered(d,cx,y+56,status,mint);
-        } else if (low_altitude || lock_failed) {
+        } else if (low_altitude || lock_failed || loop_denied) {
             const int cx=x+l.safe.w/2;
             panel(d,{cx-49,y+45,98,21},ember);
-            centered(d,cx,y+49,low_altitude ? "低空 拉升" : "未锁定目标",ember);
+            centered(d,cx,y+49,low_altitude ? "低空 拉升" : loop_denied ? "筋斗条件不足" : "未锁定目标",ember);
         } else if (g.hull<=1) {
             const int cx=x+l.safe.w/2;
             panel(d,{cx-41,y+46,82,20},ember);
@@ -492,7 +596,7 @@ inline void hud(Canvas& d,const Layout& l,const Game& g,Input input,bool lock_fa
         const char* message=g.phase==Phase::pickup ? "救援机接收" :
             g.phase==Phase::parachute ? (g.rescue_visible ? "救援机接近" : "降落伞已展开") : "飞行员已弹射";
         text(d,x+6,y+6,message,g.phase==Phase::ejection ? ember : mint);
-        if (g.phase==Phase::ejection) button(d,l.fire,"开伞",ember);
+        if (g.phase==Phase::ejection) control(l.fire,"开伞","A",ember);
     }
     if (g.phase==Phase::flight || g.phase==Phase::parachute) stick(d,l,input);
     if (view==View::cockpit) return;
@@ -510,8 +614,24 @@ inline void hud(Canvas& d,const Layout& l,const Game& g,Input input,bool lock_fa
     centered(d,tape_x+tape_w/2,tape_y+16,info);
 }
 
-void overlays(Canvas& d,const Layout& l,const Game& g,Menu menu,Input input,bool failed,View view) {
+void overlays(Canvas& d,const Layout& l,const Game& g,Menu menu,Input input,bool failed,bool loop_denied,View view,
+              const FlightAudio& audio,bool controller_hints,Action title_selection) {
+    const Buttons control{d,controller_hints};
     view=active_view(g.phase,view);
+    const bool duel=g.sortie==Sortie::duel;
+    if (duel && g.duel.result) {
+        const LobbyLayout geometry(l);
+        const auto box=geometry.panel;
+        const int cx=box.x+box.w/2;
+        panel(d,{box.x,box.y,box.w,70},mint,32);
+        const char* title=g.duel.result==1 ? "对战胜利" : g.duel.result==2 ? "对战落败" : "双方平局";
+        centered(d,cx,box.y+12,title,g.duel.result==2 ? ember : mint,2);
+        char score[26];
+        std::snprintf(score,sizeof score,"最终比分 %u:%u",g.score,g.duel.opponent_score);
+        centered(d,cx,box.y+48,score);
+        control(l.primary,"返回大厅","A",mint,true);
+        return;
+    }
     if (view==View::cockpit) {
         cockpit_instruments(d,l,g);
         if (g.player.damage.body || g.hull<=2) {
@@ -542,47 +662,61 @@ void overlays(Canvas& d,const Layout& l,const Game& g,Menu menu,Input input,bool
                 }
             }
         }
-        hud(d,l,g,input,failed,view);
+        hud(d,l,g,input,failed,loop_denied,view,controller_hints);
         return;
     }
     const auto b=l.safe;
     const int cx=b.x+b.w/2;
     const int panel_width=std::min(198,b.w+10);
     const Rect card{cx-panel_width/2,b.y+std::max(12,b.h/9),panel_width,66};
+    const bool title=g.phase==Phase::title && menu==Menu::none;
+    const auto sound_mode=audio.mode();
+    const char* sound=audio.unavailable() ? "声音不可用" : sound_mode==AudioMode::all ? "声音 开" :
+                      sound_mode==AudioMode::effects ? "仅音效" : "静音";
     if (menu==Menu::help) {
         const bool roomy=b.h>=182;
         Rect help{cx-panel_width/2,b.y+3,panel_width,roomy ? 137 : 123};
         panel(d,help,mint,31);
         centered(d,cx,help.y+6,"飞行操作",hud_cream);
-        text(d,help.x+9,help.y+21,"摇杆或方向键转向与升降",mint);
-        text(d,help.x+9,help.y+35,"机炮 A   导弹 B");
-        text(d,help.x+9,help.y+49,"加速 X   弹射 Y");
-        text(d,help.x+9,help.y+63,"暂停 START  视角 R");
-        text(d,help.x+9,help.y+77,"开伞 A 或自动");
-        text(d,help.x+9,help.y+91,"ROLL / L   转向键",mint);
-        text(d,help.x+9,help.y+105,roomy ? "L/R 机型   Y 护航" : "SEL 舰队  Y 护航");
-        if (roomy) text(d,help.x+9,help.y+119,"SELECT 舰队 / 着舰");
-        button(d,l.primary,"返回",mint);
+        const std::string_view pad_help[]{
+            "方向键转向与升降", "机炮 A   导弹 B", "加速 X   弹射 Y", "暂停 START  视角 R",
+            "开伞 A 或自动", "L 横滚  ↑/↓+L 筋斗",
+            g.phase==Phase::title ? "方向键选择  A 确认" : "SELECT 切换声音", "SELECT 舰队 / 着舰"};
+        const std::string_view touch_help[]{
+            "拖动摇杆转向与升降", "按住机炮或加速", "对准目标后发射导弹", "点右上角切换视角",
+            "弹射后可手动开伞", "横滚与筋斗是独立动作", "从舰尾进入着舰区", "停稳后可从甲板起飞"};
+        const auto* lines=controller_hints ? pad_help : touch_help;
+        for (int i=0;i<(roomy ? 8 : 7);++i) text(d,help.x+9,help.y+21+i*14,lines[i],i==0 ? mint : hud_cream);
+        control(l.primary,"返回","B",mint);
         return;
     }
-    if (g.phase==Phase::title && menu==Menu::none) {
+    if (title) {
         title_logo(d,b);
+        const auto option=[&](Action action,Rect box,std::string_view label,std::string_view shortcut,
+                              Color color=hud_cream) {
+            const bool focused=controller_hints && action==title_selection;
+            control(box,label,focused ? "A" : shortcut,color,focused || (!controller_hints && action==Action::start));
+        };
+        option(Action::sound,l.sound,sound,"",sound_mode==AudioMode::all && !audio.unavailable() ? mint : quiet);
         const auto& model=airframe(g.player.type);
         char selection[24];
         std::snprintf(selection,sizeof selection,"%s %s >",model.code,model.role);
-        button(d,l.aircraft,selection,mint);
-        button(d,l.escort,"海峡护航",mint);
-        button(d,l.fleet,"舰队突袭",hud_cream);
-        button(d,l.primary,"开始巡航",mint,true);
-        button(d,l.secondary,"操作");
+        option(Action::aircraft,l.aircraft,selection,"L / R",mint);
+        option(Action::escort,l.escort,"海峡护航","Y",mint);
+        option(Action::fleet,l.fleet,"舰队突袭","SELECT");
+        option(Action::lan,l.lan,"局域网对战","X",mint);
+        option(Action::start,l.primary,"开始巡航","START",mint);
+        option(Action::help,l.secondary,"操作","B");
         return;
     }
     panel(d,card,mint);
     if (menu==Menu::paused) {
         centered(d,cx,card.y+15,"飞行暂停",hud_cream,2);
-        button(d,l.primary,"继续飞行",mint,true);
-        button(d,l.secondary,"操作");
-        button(d,l.home,"返回标题");
+        control(l.sound,sound,audio.unavailable() ? "" : "SELECT",
+                sound_mode==AudioMode::all && !audio.unavailable() ? mint : quiet);
+        control(l.primary,"继续飞行","A",mint,true);
+        if (!duel) control(l.secondary,"操作","B");
+        control(l.home,duel ? "离开对战" : "返回标题","Y");
     } else {
         const bool escort=g.sortie==Sortie::escort;
         const bool fleet=g.sortie==Sortie::fleet;
@@ -599,8 +733,8 @@ void overlays(Canvas& d,const Layout& l,const Game& g,Menu menu,Input input,bool
             std::snprintf(summary,sizeof summary,"击落 %02u   友机 %02u",g.score,g.wingman_score);
         else std::snprintf(summary,sizeof summary,"击落 %02u   波次 %u/3",g.score,g.wave);
         centered(d,cx,card.y+44,summary,mint);
-        button(d,l.primary,"再次出击",mint,true);
-        button(d,l.secondary,"返回");
+        control(l.primary,"再次出击","A",mint,true);
+        control(l.secondary,"返回","Y");
     }
 }
 

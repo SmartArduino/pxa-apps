@@ -12,7 +12,7 @@
     "手柄"
   ],
   "description": "从矿区到外海，八章战役使用不同地形和部署位置。你要占领电台、护送补给车，或在守住灯塔的同时给撤离船引航。第七章在雾港选的路线，会决定第八章从哪里进攻。\n\n选择兵营、工厂、船坞或机坪生产部队，采矿并维持供电。在无尽守备中可操控北境联军或灰塔守备军。两方拥有不同的步兵、装甲、飞机和基地设施。\n\n支持触屏框选、编队和手柄操作，大小屏会调整指令栏布局。战斗会在暂停、切到后台和定时检查点保存。运行需要 PXA Core 2.1 和 4 MiB Guest 线性内存。\n\n应用、原创精灵和字体许可随源码提供。",
-  "changelog": "新增第八章《白石灯塔》。雾港的路线选择会改变新章的登陆点与检修桥。重写前七章简报、通信和任务提示。北境联军与灰塔守备军可在无尽守备中切换，拥有各自的陆空部队和设施。加入登陆艇、分路增援与小屏抽屉、大屏侧栏，兼容旧存档。\n\nAdds Chapter 8, White Island Lighthouse. The previous harbor decision changes the starting route. Rewrites earlier briefings, radio dialogue and objectives. Endless Defense lets players choose between two factions with distinct units and structures. Includes landing craft, split reinforcement routes, adaptive HUD panels and legacy save support.",
+  "changelog": "手柄可操作菜单、移动镜头、框选部队、下令和建造。键位提示在首次手柄输入后出现，触屏操作或手柄断开时自动收起。新增局域网双人合作守备，可选河谷前哨、礁湾海防和石岭矿场。优化 ESPP4-A 的地图拖动，并减少水面、迷雾和矿区变化时的重绘。\n\nAdds controller navigation, camera movement, box selection, orders, and construction. Button hints appear after controller input and hide on touch or disconnect. Adds two-player LAN co-op defense across three maps. Improves camera panning on ESPP4-A and reduces redraws for water, fog, and ore updates.",
   "icon": "assets/icon.png",
   "screenshots": [],
   "cover": "art/generated/store-cover-v1.png"

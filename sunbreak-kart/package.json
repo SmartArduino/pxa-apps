@@ -1,0 +1,110 @@
+{
+  "format": "pxa-package-source-0.2",
+  "min_sdk": [
+    2,
+    1
+  ],
+  "target_sdk": [
+    2,
+    1
+  ],
+  "compile_sdk": [
+    2,
+    1
+  ],
+  "id": "pxa-sunbreak-kart",
+  "version": "0.7.5",
+  "name": "晴湾卡丁车",
+  "description": "在四条赛道完成杯赛、计时和特技挑战，解锁四款各有驾驶手感的赛车。支持触屏虚拟摇杆、双摇杆手柄和三级漂移加速。",
+  "publisher": {
+    "handle": "lucinhu",
+    "display_name": "lucinhu"
+  },
+  "release_sequence": 28,
+  "build": {
+    "system": "cmake",
+    "source_dir": ".",
+    "linear_memory": {
+      "maximum_bytes": 2097152,
+      "pinned": true
+    }
+  },
+  "components": [
+    {
+      "id": "main",
+      "kind": "ui",
+      "cmake_target": "pxa_main",
+      "execution_model": "main-loop",
+      "artifact": "aot",
+      "services": [
+        "surface",
+        "clock",
+        "window",
+        {
+          "name": "ui",
+          "min_version": [
+            0,
+            6
+          ]
+        },
+        "log",
+        "storage",
+        "permission",
+        {
+          "name": "audio",
+          "min_version": [
+            0,
+            10
+          ]
+        }
+      ],
+      "wasi": {
+        "version": "preview1",
+        "libc": "wasi-libc",
+        "features": [
+          "monotonic-clock",
+          "random",
+          "wall-clock"
+        ]
+      }
+    }
+  ],
+  "permissions": [
+    {
+      "name": "audio.playback",
+      "required": false,
+      "scope": "media"
+    }
+  ],
+  "icon": "assets/icon.png",
+  "interaction": {
+    "schema": "pxa-app-interaction-1",
+    "profiles": [
+      {
+        "id": "touch",
+        "kind": "touch",
+        "complete": true,
+        "contacts": 1,
+        "requires": {
+          "tap": "tap"
+        }
+      },
+      {
+        "id": "gamepad",
+        "kind": "controller",
+        "complete": true,
+        "requires": {
+          "up": "tap",
+          "down": "tap",
+          "left": "tap",
+          "right": "tap",
+          "a": "tap",
+          "b": "tap",
+          "start": "tap",
+          "x": "tap",
+          "y": "tap"
+        }
+      }
+    ]
+  }
+}

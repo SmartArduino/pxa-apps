@@ -73,7 +73,7 @@ struct Camera {
     Vec pos;
     Basis axes;
     float focal, cx, horizon;
-    bool overhead=false;
+    bool overhead=false,pitched=false;
     Vec local(Vec p) const {
         const auto d=p-pos;
         return {dot(d,axes.right),dot(d,axes.up),dot(d,axes.front)};
@@ -142,9 +142,69 @@ struct Scene {
         }
     }
 
+    // During a cockpit loop, perspective rays share a vertical component per
+    // row. Probe the height band with a fixed number of incremental scans.
+    void terrain_pitched(const World& world,float time,const auto& shadow) {
+        const float inverse=1/camera.focal;
+        const auto across=camera.axes.right*inverse;
+        const auto left=camera.axes.front+across*(.5f-camera.cx);
+        const auto waves=WaterMotion::at(time);
+        constexpr float far=3420.f;
+        constexpr unsigned layers=5;
+        for (int y=0;y<out.height;++y) {
+            const auto ray=left+camera.axes.up*((camera.horizon-y-.5f)*inverse);
+            const float down=-ray.y;
+            auto* row=out.pixels+y*out.stride;
+            auto* depths=out.depth+y*out.width;
+            const float sky_lift=saturate((ray.y+.04f)*1.25f);
+            const auto sky=blend(rgb(0xd2e4dc),rgb(0x3c80b5),int(sky_lift*32.f));
+            if (down<=0 || camera.pos.y-World::highest_land>=down*far) {
+                std::fill_n(row,out.width,sky);
+                std::fill_n(depths,out.width,std::uint16_t(65535));
+                continue;
+            }
+
+            const float near_land=std::max(near,(camera.pos.y-World::highest_land)/down);
+            const float sea=camera.pos.y/down;
+            const float step=(std::min(sea,far)-near_land)/(layers-1);
+            const auto scan_at=[&](float z) { return GroundScan(camera.pos+ray*z,across*z); };
+            std::array scans{scan_at(near_land),scan_at(near_land+step),
+                             scan_at(near_land+2*step),scan_at(near_land+3*step),scan_at(near_land+4*step)};
+            const int detail=int(32*saturate((1350.f-near_land)/560.f));
+            for (int x=0;x<out.width;++x) {
+                row[x]=sky;
+                depths[x]=65535;
+                for (unsigned i=0;i<scans.size();++i) {
+                    const auto& scan=scans[i];
+                    const int u=scan.u(),v=scan.v(),coast=World::coast_index(u,v);
+                    const int level=world.relief_map[coast];
+                    const auto surface=world.sample(u,v,coast,level);
+                    const float z=near_land+float(i)*step;
+                    const float surface_depth=(camera.pos.y-surface.height())/down;
+                    if (surface_depth>z+.03f) continue;
+                    const float depth=std::clamp(surface_depth,std::max(near,z-step),z);
+                    auto color=surface.inland() ? world.inland_texel(u,v,surface,waves,detail) :
+                        surface.altitude ? world.surface_color(u,v,surface.height(),land_detail(depth)) :
+                        detail ? world.water_texel(u,v,coast,level,waves,6) : world.distant_water(level);
+                    const int shade=depth<1750 ? shadow.sample(scan.x,surface.altitude,scan.z) : 0;
+                    if (shade) color=blend(color,rgb(0x193957),shade);
+                    const int haze=int(saturate((depth-430)/3020.f)*29);
+                    row[x]=haze ? blend(color,fog,haze) : color;
+                    depths[x]=std::uint16_t(depth*8);
+                    break;
+                }
+                for (auto& scan:scans) scan.advance();
+            }
+        }
+    }
+
     void terrain(const World& world,float time,const auto& shadow) {
         if (camera.overhead) {
             terrain_overhead(world,time,shadow);
+            return;
+        }
+        if (camera.pitched) {
+            terrain_pitched(world,time,shadow);
             return;
         }
         std::fill_n(out.depth,out.width*out.height,std::uint16_t(65535));

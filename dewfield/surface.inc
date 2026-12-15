@@ -3,9 +3,32 @@
 // resample into bounded output buffers, and let the Host apply only its exact
 // integer 1x/2x/4x scale. All origins below are physical display coordinates.
 pocket_ui::Viewport viewport;
+dewfield_screen::Axis ui_x, ui_y;
 uint32_t frame_bytes;
 bool surface_inflight;
 int surface_display_w, surface_display_h;
+int surface_divisor() {
+  int divisor = 1;
+  while ((display_w / divisor > 480 || display_h / divisor > 480) &&
+         divisor < 4)
+    divisor *= 2;
+  if (low_resolution_scene && !circular_display)
+    while (divisor < 4 && display_w / (divisor * 2) >= 240 &&
+           display_h / (divisor * 2) >= 240)
+      divisor *= 2;
+  return divisor;
+}
+void fit_canvas() {
+  const auto plan = dewfield_screen::fit(viewport.width, viewport.height,
+                                         viewport.host_scale, pointer_density,
+                                         circular_display);
+  WIDTH = plan.ui.w;
+  HEIGHT = plan.ui.h;
+  ui_x.fit(WIDTH, viewport.width);
+  ui_y.fit(HEIGHT, viewport.height);
+  camera_width = plan.scene.w;
+  camera_height = plan.scene.h;
+}
 int request_surface() {
   surface_ready = false;
   prepared = false;
@@ -19,22 +42,12 @@ int request_surface() {
   // Full-bleed surface. Expand the logical scene instead of letterboxing or
   // stretching its character sprites. Rounded display corners are host masks.
   viewport = {};
-  int divisor = 1;
-  while ((display_w / divisor > 480 || display_h / divisor > 480) &&
-         divisor < 4)
-    divisor *= 2;
-  if (low_resolution_scene)
-    while (divisor < 4 && display_w / (divisor * 2) >= 240 &&
-           display_h / (divisor * 2) >= 240)
-      divisor *= 2;
+  const int divisor = surface_divisor();
   viewport.width = std::clamp(display_w / divisor, 1, 480);
   viewport.height = std::clamp(display_h / divisor, 1, 480);
   viewport.host_scale = divisor;
   viewport.x = viewport.y = 0;
-  int scene_scale =
-      std::max(1, std::min(viewport.width / 240, viewport.height / 240));
-  WIDTH = viewport.width / scene_scale;
-  HEIGHT = viewport.height / scene_scale;
+  fit_canvas();
   surface_display_w = display_w;
   surface_display_h = display_h;
   frame_bytes = viewport.pixels() * 2;
@@ -86,7 +99,8 @@ int32_t handle_surface(const pxa_event_t &e) {
     surface_inflight = false;
     // Resize notifications may arrive during asynchronous creation. Finish
     // the outstanding exchange before reusing its token and buffer memory.
-    if (surface_display_w != display_w || surface_display_h != display_h) {
+    if (surface_display_w != display_w || surface_display_h != display_h ||
+        viewport.host_scale != surface_divisor()) {
       status = request_surface();
       return status ? status : PXA_EVENT_HANDLED;
     }
@@ -95,9 +109,10 @@ int32_t handle_surface(const pxa_event_t &e) {
     char message[176];
     snprintf(
         message, sizeof(message),
-        "Pocket: viewport canvas=%dx%d origin=%d,%d size=%dx%d display=%dx%d",
+        "Pocket: viewport canvas=%dx%d origin=%d,%d size=%dx%d display=%dx%d scene=%dx%d density=%lu",
         WIDTH, HEIGHT, viewport.x, viewport.y, viewport.physical_width(),
-        viewport.physical_height(), display_w, display_h);
+        viewport.physical_height(), display_w, display_h, camera_width, camera_height,
+        static_cast<unsigned long>(pointer_density));
     pxa_log_write(2, message);
     return PXA_EVENT_HANDLED;
   }

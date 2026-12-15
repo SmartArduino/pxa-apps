@@ -1,10 +1,12 @@
 #include "ui.hpp"
 #include "clouds.hpp"
+#include "link.hpp"
 
 #include <pxa/app.hpp>
 #include <pxa/ui_geometry.hpp>
 #include <bit>
 #include <chrono>
+#include <cstdio>
 #include <optional>
 
 namespace sky {
@@ -23,16 +25,19 @@ public:
         if (auto value=pxa::ui::decode_start_display(config)) display=*value;
         world.generate();
         game.reset(Phase::title);
-        return ctx.window().configure({
+        auto configured=ctx.window().configure({
             .edge_to_edge=true,
             .status_bar_mode=pxa::WindowBarMode::hidden,
             .navigation_bar_mode=pxa::WindowBarMode::hidden});
+        if (configured) (void)ctx.tasks().start(audio.open(ctx));
+        return configured;
     }
     void on_window_changed(const pxa::WindowMetrics& metrics) {
         if (metrics.revision<window.revision) return;
         if (window.focused && !metrics.focused) {
             if (game.in_air() && menu==Menu::none) menu=Menu::paused;
             clear_input();
+            audio.suspend();
         }
         window=metrics;
         dirty=true;
@@ -41,9 +46,13 @@ public:
     void on_background(pxa::Context&) {
         if (game.in_air() && menu==Menu::none) menu=Menu::paused;
         clear_input();
+        foreground=false;
+        audio.suspend();
         dirty=true;
     }
+    void on_foreground(pxa::Context&) { foreground=true; }
     pxa::Result<bool> on_event(pxa::Context&,const pxa::Event& e) {
+        if (audio.event(e)) { dirty=true; return true; }
         if (e.service!=3 || e.opcode!=0x8002 || e.token) return false;
         auto next=pxa::ui::decode_display_metrics(e);
         if (!next) return std::unexpected(next.error());
@@ -53,7 +62,9 @@ public:
         return true;
     }
     pxa::BackAction on_back() {
-        if (menu==Menu::help) activate(Action::help);
+        if (menu==Menu::lan) lobby_back();
+        else if (duel_active && game.duel.result) leave_duel();
+        else if (menu==Menu::help) activate(Action::help);
         else if (game.in_air()) activate(Action::pause);
         else if (game.phase!=Phase::title) activate(Action::home);
         else return pxa::BackAction::close;
@@ -62,6 +73,36 @@ public:
     void on_controller(pxa::Context&,const pxa::input::ControllerState& e) {
         using namespace pxa::input;
         if (!controller.update(e)) return;
+        if (!controller.connected()) { show_controller_hints(false); return; }
+        if (!controller.pressed(controller_button_mask)) return;
+        show_controller_hints(true);
+        if (menu==Menu::lan) { lobby_controller(); return; }
+        if (menu==Menu::paused && controller.pressed(controller_select)) { activate(Action::sound); return; }
+        if (duel_active) {
+            if (game.duel.result && menu==Menu::none) {
+                if (controller.pressed(controller_a) || controller.pressed(controller_start) ||
+                    controller.pressed(controller_b)) leave_duel();
+            } else if (menu==Menu::paused) {
+                if (controller.pressed(controller_a) || controller.pressed(controller_start)) activate(Action::pause);
+                if (controller.pressed(controller_y) || controller.pressed(controller_b)) leave_duel();
+            } else {
+                if (controller.pressed(controller_b)) activate(Action::missile);
+                if (controller.pressed(controller_r)) activate(Action::camera);
+                if (controller.pressed(controller_l)) activate(flight_shoulder_action());
+                if (controller.pressed(controller_start)) activate(Action::pause);
+            }
+            return;
+        }
+        if (game.phase==Phase::title && menu==Menu::none) {
+            if (controller.pressed(controller_x)) { activate(Action::lan); return; }
+            const int horizontal=int(controller.pressed(controller_right))-int(controller.pressed(controller_left));
+            const int vertical=int(controller.pressed(controller_down))-int(controller.pressed(controller_up));
+            if (horizontal || vertical) {
+                title_selection.move(horizontal,vertical);
+                dirty=true;
+            }
+            if (controller.pressed(controller_a)) { activate(title_selection.action()); return; }
+        }
         if (menu==Menu::none && controller.pressed(controller_select)) {
             if (game.phase==Phase::title) { activate(Action::fleet); return; }
             if (game.phase==Phase::flight && game.sortie==Sortie::fleet) { activate(Action::deck); return; }
@@ -91,7 +132,7 @@ public:
         }
         if (menu==Menu::none && controller.pressed(controller_l)) {
             if (game.phase==Phase::title) activate(Action::aircraft);
-            else if (game.phase==Phase::flight) activate(Action::roll);
+            else if (game.phase==Phase::flight) activate(flight_shoulder_action());
         }
         if (menu==Menu::none && controller.pressed(controller_r)) {
             if (game.phase==Phase::title) activate(Action::aircraft);
@@ -99,10 +140,15 @@ public:
         }
     }
     void on_update(pxa::Context&,std::uint32_t delta_us) {
-        if (!surface || menu!=Menu::none) return;
+        if (!surface) return;
         const float dt=delta_us*.000001f;
+        if (network_update(dt) || menu!=Menu::none) {
+            update_audio(dt);
+            return;
+        }
         display_time+=dt;
         lock_notice=std::max(0.f,lock_notice-dt);
+        loop_notice=std::max(0.f,loop_notice-dt);
         const Phase old=game.phase;
         const unsigned score=game.score;
         const unsigned allied=game.wingman_score;
@@ -114,7 +160,10 @@ public:
         const bool carrier_supplied=game.fleet.supplied;
         const unsigned deck_sorties=game.fleet.launched;
         const auto deck_phase=game.fleet.deck.phase;
+        const auto maneuver=game.player.loop;
         game.update(input(),dt);
+        if (maneuver!=Loop::none && game.player.loop==Loop::none && game.phase==Phase::flight)
+            report("Loop completed");
         if (game.score!=score) report("Enemy down");
         if (game.wingman_score!=allied) report("Wingman scored");
         if (game.hull<hull) report("Airframe hit");
@@ -130,6 +179,7 @@ public:
         }
         if (old!=game.phase) { report_phase(); dirty=true; }
         if (!game.in_air() && old!=game.phase) clear_contacts();
+        update_audio(dt);
     }
     void on_frame(pxa::Context& ctx,pxa::game::FrameTick tick) {
         if (!surface || display_w!=int(window.pixel_width) || display_h!=int(window.pixel_height)) {
@@ -165,7 +215,9 @@ public:
                       int(surface->width()),int(surface->height()),int(stride/sizeof(Color))};
         const auto start=std::chrono::steady_clock::now();
         draw(canvas);
-        overlays(canvas,layout,game,menu,input(),lock_notice>0,view_mode);
+        if (menu==Menu::lan) lobby_overlay(canvas,layout,link.lobby,controller_hints);
+        else overlays(canvas,layout,game,menu,input(),lock_notice>0,loop_notice>0,view_mode,audio,
+                      controller_hints,title_selection.action());
         const bool submitted=bool(frame->present(next_frame));
         if (submitted) { ++next_frame; dirty=false; }
         const auto spent=std::chrono::duration_cast<std::chrono::microseconds>(
@@ -183,17 +235,25 @@ private:
     pxa::ui::DisplayMetrics display{};
     World world;
     Game game{world};
+    FlightAudio audio;
+    bool foreground=true;
+    DuelMatch duel_match{world};
+    DuelLink link;
+    std::uint8_t duel_missile=0,duel_loop=0;
+    bool duel_active=false;
     CloudField clouds;
     std::array<std::uint16_t,Canvas::max_pixels> depth{};
     std::array<Color,Canvas::max_pixels/4+1024> low_pixels{};
     std::optional<pxa::Surface> surface;
     pxa::input::Controller controller;
+    bool controller_hints=false;
+    TitleSelection title_selection;
     Layout layout{{}};
     struct Contact { pxa::input::PointerCapture capture; Action action=Action::none; Point point; };
     std::array<Contact,3> contacts{};
     Menu menu=Menu::none, menu_back=Menu::none;
     View view_mode=View::chase;
-    float display_time=0,lock_notice=0;
+    float display_time=0,lock_notice=0,loop_notice=0;
     int display_w=0,display_h=0,scale=1,offset_x=0,offset_y=0;
     std::uint64_t next_frame=1,retry_at=0,last_present=0;
     std::optional<std::uint32_t> cloud_seed;
@@ -201,6 +261,12 @@ private:
     RenderScale scene_scale=RenderScale::half;
     int slow_frames=0,fast_frames=0;
     bool opening=false,dirty=true,roll_mode=false;
+
+    void update_audio(float dt) {
+        const bool paused=!foreground || !window.focused || menu==Menu::paused ||
+            (menu==Menu::help && game.in_air()) || (duel_active && (game.duel.waiting || game.duel.paused));
+        audio.tick(game,paused,dt);
+    }
 
     void draw(Canvas& canvas) {
         const View view=active_view(game.phase,view_mode);
@@ -392,13 +458,230 @@ private:
         game.open_chute();
         if (game.phase==Phase::parachute) report_phase();
     }
+
+    static std::uint32_t clock_ms() {
+        return std::uint32_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+    }
+
+    void open_link(bool hosting,bool discovery) {
+        const auto now=clock_ms();
+        const auto seed=hash(now,std::uint32_t(std::chrono::steady_clock::now().time_since_epoch().count()));
+        const auto task=context->tasks().start(link.open(*context,hosting,game.player.type,seed,discovery));
+        if (!task) {
+            link.lobby.stage=LinkStage::error;
+            link.lobby.message="网络连接不可用";
+        }
+        clear_contacts();
+        dirty=true;
+    }
+
+    void begin_duel() {
+        duel_active=true;
+        duel_missile=duel_loop=0;
+        if (link.host) duel_match.start(game.player.type,link.remote_type,0);
+        game.reset(Phase::flight,Sortie::duel);
+        menu=Menu::none;
+        view_mode=View::chase;
+        roll_mode=false;
+        lock_notice=loop_notice=0;
+        clear_input();
+        report("LAN match started");
+        dirty=true;
+    }
+
+    void leave_duel() {
+        link.leave();
+        duel_active=false;
+        const auto selected=solo_type;
+        game.player.type=selected;
+        game.reset(Phase::title);
+        menu=Menu::lan;
+        view_mode=View::chase;
+        clear_contacts();
+        dirty=true;
+    }
+
+    bool network_update(float dt) {
+        link.poll(clock_ms());
+        if (!link.linked()) {
+            if (duel_active) {
+                duel_active=false;
+                game.player.type=solo_type;
+                game.reset(Phase::title);
+                menu=Menu::lan;
+                view_mode=View::chase;
+                clear_input();
+            }
+            if (menu==Menu::lan) dirty=true;
+            return menu==Menu::lan;
+        }
+        const bool was_active=duel_active;
+        if (!duel_active && (link.host || link.has_snapshot)) begin_duel();
+        const bool paused=duel_active && menu!=Menu::none;
+        DuelControls control{duel_active && !paused ? input() : Input{},duel_missile,paused,link.waiting(),duel_loop};
+        if (!link.host) link.send_controls(control);
+        if (!duel_active) return true;
+
+        loop_notice=std::max(0.f,loop_notice-dt);
+        const auto maneuver=game.player.loop;
+        const auto remote_maneuver=game.enemies[0].craft.loop;
+        const unsigned mark=game.score,other_mark=game.duel.opponent_score;
+        const unsigned life=game.hull,other_life=game.duel.opponent_hull;
+        const unsigned result=game.duel.result;
+        const bool waiting=game.duel.waiting;
+        if (link.host) {
+            auto other=link.remote;
+            duel_match.step(control,other,dt);
+            auto snapshot=duel_match.snapshot();
+            snapshot.waiting=control.waiting || other.waiting;
+            snapshot.paused=control.paused || other.paused;
+            link.send_state(snapshot);
+            show_duel(game,snapshot,0,dt,!was_active);
+        } else {
+            auto snapshot=link.received;
+            snapshot.waiting=snapshot.waiting || link.waiting();
+            show_duel(game,snapshot,1,dt,!was_active);
+        }
+        if (was_active && (game.hull<life || game.duel.opponent_hull<other_life)) report("LAN damage synced");
+        if (game.score!=mark || game.duel.opponent_score!=other_mark) {
+            char score[42];
+            std::snprintf(score,sizeof score,"LAN score %u:%u",game.score,game.duel.opponent_score);
+            report(score);
+        }
+        if (!result && game.duel.result) report("LAN match finished");
+        if (game.player.loop!=maneuver)
+            report(game.player.loop==Loop::up ? "Loop up" : game.player.loop==Loop::down ? "Loop down" : "Loop completed");
+        if (game.enemies[0].craft.loop!=remote_maneuver)
+            report(game.enemies[0].craft.loop==Loop::up ? "LAN rival loop up" :
+                   game.enemies[0].craft.loop==Loop::down ? "LAN rival loop down" : "LAN rival loop ended");
+        if (waiting!=game.duel.waiting) report(game.duel.waiting ? "LAN sync waiting" : "LAN sync resumed");
+        display_time+=dt;
+        dirty=true;
+        return true;
+    }
+
+    Airframe solo_type=Airframe::patrol;
+    void lobby_back() {
+        auto& lobby=link.lobby;
+        if (lobby.typing && lobby.stage==LinkStage::browsing) {
+            lobby.typing=false;
+            lobby.invalid=false;
+            lobby.focus=0;
+        } else if (lobby.stage==LinkStage::idle) {
+            menu=Menu::none;
+        } else link.leave();
+        clear_contacts();
+        dirty=true;
+    }
+
+    void lobby_key(unsigned key) {
+        auto& lobby=link.lobby;
+        constexpr std::string_view digits="123456789.0<";
+        lobby.invalid=false;
+        if (key<11 && lobby.address_size+1<lobby.address.size())
+            lobby.address[lobby.address_size++]=digits[key];
+        else if (key==11 && lobby.address_size) --lobby.address_size;
+        lobby.address[lobby.address_size]=0;
+    }
+
+    void join_address() {
+        auto& lobby=link.lobby;
+        LocalAddress address{};
+        if (!parse_local_address({lobby.address.data(),lobby.address_size},address) || !link.join(address))
+            lobby.invalid=true;
+    }
+
+    void lobby_select(unsigned row) {
+        auto& lobby=link.lobby;
+        if (lobby.stage==LinkStage::idle) {
+            if (row==0) open_link(true,true);
+            else if (row==1) open_link(false,true);
+            else if (row==2) open_link(false,false);
+        } else if (lobby.stage==LinkStage::browsing) {
+            if (row<lobby.room_count) link.join(lobby.rooms[row]);
+            else if (row==3) { lobby.typing=true; lobby.focus=0; }
+        }
+        dirty=true;
+    }
+
+    void lobby_controller() {
+        using namespace pxa::input;
+        auto& lobby=link.lobby;
+        if (controller.pressed(controller_b)) { lobby_back(); return; }
+        if (lobby.typing && lobby.stage==LinkStage::browsing) {
+            if (controller.pressed(controller_left)) lobby.focus=(lobby.focus+11)%12;
+            if (controller.pressed(controller_right)) lobby.focus=(lobby.focus+1)%12;
+            if (controller.pressed(controller_up)) lobby.focus=(lobby.focus+9)%12;
+            if (controller.pressed(controller_down)) lobby.focus=(lobby.focus+3)%12;
+            if (controller.pressed(controller_start)) join_address();
+            if (controller.pressed(controller_a)) lobby_key(lobby.focus);
+        } else {
+            const bool browsing=lobby.stage==LinkStage::browsing;
+            if (!browsing && lobby.stage!=LinkStage::idle) return;
+            const auto size=browsing ? lobby.room_count+1 : 3u;
+            lobby.focus=std::min(lobby.focus,size-1);
+            if (controller.pressed(controller_up)) lobby.focus=(lobby.focus+size-1)%size;
+            if (controller.pressed(controller_down)) lobby.focus=(lobby.focus+1)%size;
+            if (controller.pressed(controller_a))
+                lobby_select(browsing && lobby.focus==lobby.room_count ? 3u : lobby.focus);
+        }
+        dirty=true;
+    }
+
+    void lobby_touch(Point point) {
+        const LobbyLayout geometry(layout);
+        auto& lobby=link.lobby;
+        const auto inside=[&](Rect box){return box.contains(point.x,point.y);};
+        if (inside(geometry.back())) { lobby_back(); return; }
+        if (lobby.typing && lobby.stage==LinkStage::browsing) {
+            for (unsigned i=0;i<12;++i) if (inside(geometry.key(i))) { lobby_key(i); return; }
+            if (inside(geometry.right())) join_address();
+        } else {
+            for (unsigned i=0;i<3;++i) if (inside(geometry.row(i))) { lobby_select(i); return; }
+            if (inside(geometry.right())) lobby_select(3);
+        }
+        dirty=true;
+    }
+
+    Action flight_shoulder_action() const {
+        const auto vertical=controller.vertical();
+        return vertical<0 ? Action::loop_up : vertical>0 ? Action::loop_down : Action::roll;
+    }
+
+    void request_loop(Loop direction) {
+        if (menu!=Menu::none || game.phase!=Phase::flight ||
+            (duel_active && (game.duel.waiting || game.duel.paused || game.duel.result))) return;
+        if (duel_active ? !game.can_loop(direction) : !game.begin_loop(direction)) {
+            if (game.player.loop==Loop::none) loop_notice=1.1f;
+            return;
+        }
+        loop_notice=0;
+        if (duel_active) duel_loop=next_loop_command(duel_loop,direction);
+        else report(direction==Loop::up ? "Loop up" : "Loop down");
+    }
+
     void activate(Action action) {
         dirty=true;
+        if (action==Action::sound) { if (!audio.unavailable()) audio.toggle(); return; }
+        if (action==Action::loop_up || action==Action::loop_down) {
+            request_loop(action==Action::loop_up ? Loop::up : Loop::down);
+            return;
+        }
+        if (duel_active) {
+            if (action==Action::home) { leave_duel(); return; }
+            if (action==Action::missile) {
+                if (menu==Menu::none && !game.duel.result && !game.duel.waiting && !game.duel.paused)
+                    ++duel_missile;
+                return;
+            }
+            if (action!=Action::pause && action!=Action::camera && action!=Action::roll) return;
+        }
         switch (action) {
         case Action::start:
         case Action::escort:
         case Action::fleet:
-            clear_contacts(); menu=Menu::none; lock_notice=0;
+            clear_contacts(); menu=Menu::none; lock_notice=loop_notice=0;
             roll_mode=false;
             game.reset(Phase::flight,action==Action::fleet ? Sortie::fleet :
                        action==Action::escort ? Sortie::escort : game.sortie);
@@ -409,6 +692,7 @@ private:
             report(menu==Menu::paused ? "Paused" : "Resumed"); break;
         case Action::home:
             clear_contacts(); menu=Menu::none;
+            title_selection={};
             view_mode=View::chase; game.reset(Phase::title); break;
         case Action::help:
             clear_contacts();
@@ -441,12 +725,23 @@ private:
                 report_deck();
             }
             break;
+        case Action::lan:
+            solo_type=game.player.type;
+            link.leave();
+            menu=Menu::lan;
+            clear_contacts();
+            break;
         default: break;
         }
     }
 
     void clear_contacts() {
         for (auto& c:contacts) c.capture.reset();
+    }
+    void show_controller_hints(bool shown) {
+        if (controller_hints==shown) return;
+        controller_hints=shown;
+        dirty=true;
     }
     void clear_input() {
         clear_contacts();
@@ -477,14 +772,25 @@ private:
         const int px=pxa::ui::canvas_to_surface_coordinate(e.x,display)-offset_x;
         const int py=pxa::ui::canvas_to_surface_coordinate(e.y,display)-offset_y;
         const Point p{px>=0 ? px/scale : -1,py>=0 ? py/scale : -1};
+        if (e.action()==PointerPhase::down && p.x>=0 && p.x<surface->width() && p.y>=0 && p.y<surface->height())
+            show_controller_hints(false);
+        if (menu==Menu::lan || (duel_active && game.duel.result && menu==Menu::none)) {
+            if (e.action()==PointerPhase::up) {
+                if (menu==Menu::lan) lobby_touch(p);
+                else if (layout.primary.contains(p.x,p.y)) leave_duel();
+            }
+            return;
+        }
+        const int instrument_top=active_view(game.phase,view_mode)==View::cockpit
+            ? cockpit_meter_y(layout,surface->height()) : 0;
+        const auto action=layout.action(game.phase,menu,p.x,p.y,game.sortie==Sortie::fleet,instrument_top);
         if (e.action()==PointerPhase::down) {
             if (p.x<0 || p.x>=surface->width() || p.y<0 || p.y>=surface->height()) return;
-            const auto action=layout.action(game.phase,menu,p.x,p.y,game.sortie==Sortie::fleet);
             if (action==Action::none) return;
             for (auto& c:contacts) {
                 if (!c.capture.try_capture(e)) continue;
                 c.action=action; c.point=p;
-                if (action==Action::cannon && game.phase==Phase::flight) game.shoot();
+                if (action==Action::cannon && game.phase==Phase::flight && !duel_active) game.shoot();
                 return;
             }
         } else for (auto& c:contacts) {
@@ -492,8 +798,7 @@ private:
             c.point=p;
             if (e.ended()) {
                 c.capture.release(e);
-                if (e.action()==PointerPhase::up &&
-                    c.action==layout.action(game.phase,menu,p.x,p.y,game.sortie==Sortie::fleet)) {
+                if (e.action()==PointerPhase::up && c.action==action) {
                     if (c.action==Action::cannon && game.phase==Phase::ejection) deploy();
                     else activate(c.action);
                 }

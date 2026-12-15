@@ -476,6 +476,43 @@ void flight_energy(const World& world) {
     assert(climb.player.pos.y>shortly_after_pull && climb.player.pitch>0);
 }
 
+void vertical_loops(const World& world) {
+    Game game(world);
+    for (auto type:{Airframe::patrol,Airframe::dart,Airframe::maritime}) {
+        for (auto direction:{Loop::up,Loop::down}) {
+            game.player.type=type;
+            game.reset(Phase::flight,Sortie::duel);
+            game.player.pos.y=195.f;
+            const auto start=game.player.pos;
+            assert(game.begin_loop(direction) && !game.begin_loop(direction));
+            float extreme=start.y;
+            bool saw_inverted=false;
+            for (int i=0;i<400 && game.player.loop!=Loop::none;++i) {
+                game.update({},step);
+                const auto orientation=attitude(game.player.yaw,game.player.pitch,game.player.bank);
+                saw_inverted|=orientation.up.y<-.92f;
+                extreme=direction==Loop::up ? std::max(extreme,game.player.pos.y) : std::min(extreme,game.player.pos.y);
+            }
+            assert(saw_inverted && game.player.loop==Loop::none && game.phase==Phase::flight);
+            assert(std::abs(extreme-start.y)>70.f);
+            assert(norm2(game.player.pos-start)<.01f && std::abs(game.player.pitch)<.01f);
+            forward(game,.3f,{.climb=.5f});
+            assert(game.player.pitch>.06f);
+        }
+    }
+    game.reset(Phase::flight,Sortie::fleet);
+    game.player.pos.y=200.f;
+    game.fleet.deck.phase=DeckPhase::parked;
+    assert(!game.begin_loop(Loop::up));
+    game.reset(Phase::flight);
+    game.player.pos.y=71.f;
+    assert(!game.begin_loop(Loop::down) && game.can_loop(Loop::up));
+    game.player.pos.y=397.f;
+    assert(!game.begin_loop(Loop::up) && game.can_loop(Loop::down));
+    game.speed=42.f;
+    assert(!game.begin_loop(Loop::down));
+}
+
 void ocean(const World& world) {
     const auto still=WaterMotion::at(0),moving=WaterMotion::at(.75f);
     assert(moving.swell_x>0 && moving.cross_x<0 && moving.cross_z>moving.swell_z);
@@ -525,4 +562,5 @@ int main() {
     carrier_deck(world);
     aircraft_controls(world);
     flight_energy(world);
+    vertical_loops(world);
 }

@@ -27,7 +27,7 @@
   for(int n=0;n<5;++n){
    int k=production_card(tab==1,n);if(k<0)continue;
    auto a=l.card(n);auto state=production_state(k);
-   if(button_count<int(buttons.size()))buttons[button_count++]={a,produce0+k};
+   if(button_count<int(buttons.size())&&!guest())buttons[button_count++]={a,produce0+k,true};
    Skin::card_frame(r,a,state.active);
    std::snprintf(text,sizeof text,"%d",world.spec(k).cost);
    const char* price=state.text?state.text:text;

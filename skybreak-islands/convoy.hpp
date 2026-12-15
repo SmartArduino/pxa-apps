@@ -3,7 +3,7 @@
 
 namespace sky {
 
-enum class Sortie { patrol, escort, fleet };
+enum class Sortie { patrol, escort, fleet, duel };
 
 struct Convoy {
     static constexpr unsigned max_hull=8;

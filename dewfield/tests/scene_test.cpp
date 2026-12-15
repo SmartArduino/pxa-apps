@@ -54,6 +54,10 @@ static void overlap(Kind kind, int x, int y, int depth, int id = 0) {
   (void)object;
 }
 int main() {
+  for(int dir:{1,3}) {
+    int feet=12*farm::Tile+8;
+    assert(Queue::action_depth(feet,dir,200,2,{152,feet,true})==12*farm::Tile+soil::RootY);
+  }
   for (int tool : {4, 5}) {
     int feet = 12 * farm::Tile + 8;
     art::tool_anim::Target contact{152, feet - art::tool_anim::surface_offset(tool), true};
@@ -76,6 +80,7 @@ int main() {
   overlap(Kind::House, 64, 48, 109);
   overlap(Kind::Fence, 160, 128, 143);
   overlap(Kind::Rock, 168, 220, 220);
+  overlap(Kind::Grass, 168, 220, 220);
   overlap(Kind::Crop, 168, 204, 204, 30);
   overlap(Kind::Sprinkler, 168, 159, 159);
   farm::State s;
@@ -116,6 +121,18 @@ int main() {
   s.py = 154;
   Entry tree{Kind::Tree, 168, 157, 157, 0, 0, true};
   assert(faded(tree, s));
+  for (auto kind : {Kind::Tree, Kind::WildTree}) {
+    auto small = tree;
+    small.kind = kind;
+    for (int growth : {0, 3}) {
+      small.growth = growth;
+      assert(!faded(small, s));
+    }
+  }
+  const auto crown = placement(tree);
+  s.px = crown.x - crown.sprite->anchor_x - 6;
+  assert(!faded(tree, s));
+  s.px = tree.x;
   subject.fill(0x8c51);
   actor = subject;
   r.p = subject.data();

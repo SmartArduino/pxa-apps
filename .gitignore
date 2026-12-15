@@ -16,3 +16,6 @@ __pycache__/
 
 # Owned game archives are external media, never package assets.
 /.game-data/
+
+# Per-app package output and build receipts.
+/*/dist/

@@ -8,7 +8,7 @@
 - SD 卡通常使用 `/sdcard/PXA/media/lucinhu/pxa-snes/`；空游戏库的 SD 提示中显示系统返回的实际目录。
 - Flash 使用本 App 私有目录中的 `roms/`。在游戏库中用左右方向键切换来源，Y 刷新目录。
 - 电池存档按平台与 ROM CRC32 分开保存；切换游戏、暂停和退出时写入临时文件并原子替换。
-- 范围：8 MiB（另允许 512 字节复制头）；大 ROM 使用有界缓存，支持 LoROM/HiROM 及扩展映射。支持普通 LoROM/HiROM、DSP、C4、OBC1、S-RTC；当前不支持 SA-1、Super FX、S-DD1、SPC7110、SETA。
+- 范围：8 MiB（另允许 512 字节复制头）；ESP32-S31 固定使用 6 MiB 线性内存，其他目标为 7 MiB。超过 2 MiB 加 512 字节或直接加载空间不足时使用 512 KiB 分页缓存，支持 LoROM/HiROM 及扩展映射。支持普通 LoROM/HiROM、DSP、C4、OBC1、S-RTC；当前不支持 SA-1、Super FX、S-DD1、SPC7110、SETA。
 
 ## 操作与画面
 

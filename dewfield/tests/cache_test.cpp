@@ -2,6 +2,29 @@
 #define main original_ui_fixture
 #include "ui_test.cpp"
 #undef main
+// Reference the uncached full-map pass. Dynamic shadows crossing a cached
+// contact must produce exactly the same pixels in daylight and at night.
+static void verify_casts() {
+  auto tone=ambient_light(state);
+  std::vector<uint16_t> lit(std::size(base));
+  for(unsigned i=0;i<lit.size();++i)lit[i]=apply_light(unlit_base[i],tone);
+  auto reference=lit;
+  art::Raster all{reference.data(),WorldPixelsW,WorldPixelsH};
+  shadow_source(all);
+  all.shadow_ground=lit.data();
+  all.shadow_source_unlit=false;
+  if(tone.key())all.tint=&light_palette;
+  farm_scene::Queue q;
+  farm_scene::View view{};view.season=season();
+  q.build(state,view,{0,0,WorldPixelsW,WorldPixelsH});
+  q.shadows(all,state,view);
+  std::vector<uint16_t> cached(base,base+std::size(base));
+  art::Raster dynamic{cached.data(),WorldPixelsW,WorldPixelsH};
+  shadow_source(dynamic);
+  dynamic.tint=all.tint;
+  q.shadows(dynamic,state,view,ShadowPass::Live);
+  assert(cached==reference);
+}
 static void verify_plot_refresh() {
   for (int minute : {720, 1260}) {
     state.minute = minute;
@@ -18,6 +41,7 @@ static void verify_plot_refresh() {
       state.plots[neighbor+1].growth = 0;
       scene();
       assert(!plots_changed());
+      verify_casts();
       std::vector<uint16_t> lit(base, base + std::size(base));
       std::vector<uint16_t> raw(unlit_base, unlit_base + std::size(unlit_base));
       draw_base();
@@ -79,12 +103,40 @@ int main() {
     art::LightPalette table;
     table.build([light](uint16_t color) { return apply_light(color,light); });
     for(unsigned color=0;color<65536;++color) assert(table[color]==apply_light(color,light));
-    for(unsigned i=0;i<ground.size();++i)assert(base[i]==apply_light(ground[i],light));
+    verify_casts();
   }
   state.minute=1260;state.plots[11]={1,2,1,1};scene();
   const std::vector<uint16_t> partial(base,base+WorldPixelsW*WorldPixelsH);
   base_dirty=true;scene();assert(std::equal(partial.begin(),partial.end(),base));
   verify_plot_refresh();
+  for(auto region:{farm::Region::Farm,farm::Region::Forest}) {
+    state.region=unsigned(region);base_dirty=true;
+    for(int n:{5,6,7,3,5}) {
+      state.wild_age[4]=n;
+      state.tree_age[7]=n>=6?(n-6)*2:n;
+      state.cleared[7]=n>=6;
+      state.plots[24]={1,4,uint8_t(n-3),1};
+      state.sprinklers[3]^=1;
+      state.rain=n==3;
+      scene();
+      verify_casts();
+    }
+  }
   verify_pond();
+  // Decorative sprites are sorted once per map and never carried indoors.
+  farm::fresh(state);
+  for(auto region : {Region::Farm,Region::Town,Region::Forest,Region::Lake,Region::Orchard}) {
+    for(int season = 0; season < 4; ++season) {
+      state.region = unsigned(region);
+      state.day = 1 + season * farm::SeasonDays;
+      draw_base();
+      assert(low_scenery.count && low_scenery.count < art::LowScenery::Capacity);
+      for(unsigned i = 1; i < low_scenery.count; ++i)
+        assert(low_scenery.pieces[i-1].feet <= low_scenery.pieces[i].feet);
+    }
+  }
+  state.region = unsigned(Region::Home);
+  draw_base();
+  assert(!low_scenery.count);
   puts("PASS: cached ground survives daylight changes, exact RGB565 relighting, partial wet-soil refresh matches complete redraw and geometry cache is reused");
 }

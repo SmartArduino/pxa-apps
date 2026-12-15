@@ -6,15 +6,54 @@ inline const sprites::Sprite &building_shape(int kind){return building_image(kin
 inline void village_house(Raster&r,int x,int y,int kind) {
   const auto &image=building_image(kind);const auto &s=image.shape;
   int left=x+40-s.anchor_x-r.ox,top=y+61-s.anchor_y-r.oy;
+  uint16_t lit[16];
+  const auto* palette=image.palette;
+  if(r.tint) {
+    for(int i=0;i<16;++i)lit[i]=r.tint[palette[i]];
+    palette=lit;
+  }
   // Fixed 4-bit colour lookup within opaque spans: no image allocation, PNG
   // decoding, per-pixel clipping, or recolouring of a reused cottage model.
   for(unsigned i=0;i<s.count;++i) {
     const auto &span=s.spans[i];int yy=top+span.y;if(yy<0||yy>=r.h)continue;
     int begin=std::max(0,left+span.x),end=std::min(r.w,left+span.x+span.count);
+    if(begin>=end)continue;
     unsigned at=span.offset+begin-left-span.x;
-    for(int xx=begin;xx<end;++xx,++at) {
-      auto packed=image.indices[at/2];auto c=image.palette[(packed>>((at&1)*4))&15];
-      r.p[yy*r.w+xx]=r.tint?r.tint[c]:c;
+    auto* row=r.p+yy*r.w;
+    if(at&1)row[begin++]=palette[image.indices[at++/2]>>4];
+    for(;begin+1<end;begin+=2,at+=2) {
+      auto packed=image.indices[at/2];
+      row[begin]=palette[packed&15];
+      row[begin+1]=palette[packed>>4];
+    }
+    if(begin<end)row[begin]=palette[image.indices[at/2]&15];
+  }
+}
+// Centres measured against the door-registered 84px facades. Small pools
+// of warm light cross the sill, but the frames and shutters stay dark.
+inline void lit_windows(Raster& r,int x,int y,int kind,int light) {
+  struct Pane { int8_t x,y; };
+  constexpr Pane panes[6][4]={
+    {{20,39},{62,39},{24,12},{56,15}},
+    {{55,39},{35,43}},
+    {{13,36},{69,36},{16,14},{64,14}},
+    {{17,36},{37,12}},
+    {{17,34},{60,34},{40,5}},
+    {{22,30},{59,41}}};
+  if(!light || unsigned(kind)>=6)return;
+  for(auto pane:panes[kind]) {
+    if(!pane.x)break;
+    int cx=x+pane.x,cy=y+pane.y;
+    fx::glow(r,cx,cy,11,rgb(255,148,46),light+2);
+    for(int j=-3;j<=3;++j) {
+      int yy=cy+j-r.oy;
+      if(!j || unsigned(yy)>=unsigned(r.h))continue;
+      for(int i=-3;i<=3;++i) {
+        int xx=cx+i-r.ox;
+        if(!i || unsigned(xx)>=unsigned(r.w))continue;
+        auto& c=r.p[yy*r.w+xx];
+        c=blend(c,j<0?rgb(255,233,139):rgb(255,182,73),light);
+      }
     }
   }
 }
@@ -112,7 +151,35 @@ inline void lily(Raster &ground, int left, int top, bool blossom) {
   ground.rect(left+1,top-2,2,1,Cream);
   ground.rect(left,top-2,1,1,Gold);
 }
-inline void meadow(Raster &ground, int season) {
+// Ground art is cached, but raised clumps must be able to hide shoes. Keep
+// their foot order across frames and merge it with actors at draw time.
+struct LowScenery {
+  struct Piece {
+    const sprites::Sprite *image;
+    int16_t left, feet;
+  };
+  static constexpr unsigned Capacity = 64;
+  Piece pieces[Capacity];
+  unsigned count = 0;
+
+  void add(const sprites::Sprite &image, int center, int feet) {
+    if (count == Capacity) __builtin_trap();
+    unsigned at = count++;
+    while (at && pieces[at - 1].feet > feet) {
+      pieces[at] = pieces[at - 1];
+      --at;
+    }
+    pieces[at] = {&image, int16_t(center - image.w / 2), int16_t(feet)};
+  }
+
+  void draw_through(Raster &r, unsigned &next, int depth) const {
+    while (next < count && pieces[next].feet <= depth) {
+      const auto &p = pieces[next++];
+      sprite(r, *p.image, p.left, p.feet - p.image->h);
+    }
+  }
+};
+inline void meadow(Raster &ground, int season, LowScenery &low) {
   if (season == 3) return;
   for (auto center : {farm::Point{58,50}, farm::Point{127,228}, farm::Point{448,65},
                       farm::Point{51,195}, farm::Point{132,169}, farm::Point{53,277},
@@ -131,11 +198,11 @@ inline void meadow(Raster &ground, int season) {
       }
     }
     if (season != 2)
-      grounded(ground,hash(center.x,center.y)%2?sprites::clover:sprites::herbs,center.x,center.y+5);
+      low.add(hash(center.x,center.y)%2?sprites::clover:sprites::herbs,center.x,center.y+5);
   }
 }
-inline void pond_garden(Raster &ground, int season) {
-  meadow(ground,season);
+inline void pond_garden(Raster &ground, int season, LowScenery &low) {
+  meadow(ground,season,low);
   pier(ground,(farm::PierStart+farm::PierEnd+1)*farm::Tile/2,
        farm::PierRow*farm::Tile+farm::Tile/2);
   if (season != 3) {
@@ -145,10 +212,10 @@ inline void pond_garden(Raster &ground, int season) {
     lily(ground,409,319,season<2);
     lily(ground,469,295,false);
   }
-  grounded(ground,sprites::cattails,403,230);
-  grounded(ground,sprites::cattails,473,257);
-  grounded(ground,sprites::cattails,386,316);
-  grounded(ground,sprites::cattails,461,336);
+  low.add(sprites::cattails,403,230);
+  low.add(sprites::cattails,473,257);
+  low.add(sprites::cattails,386,316);
+  low.add(sprites::cattails,461,336);
   for (auto tuft : {farm::Point{382,233}, farm::Point{430,224}, farm::Point{461,227},
                     farm::Point{477,275}, farm::Point{388,326}, farm::Point{436,335}}) {
     for (int blade = -3; blade <= 3; ++blade) {
@@ -212,13 +279,17 @@ inline void wash_line(Raster &r,int x,int y) {
     for(int i : {1,7})r.rect(left+i,top-2,1,3,farm_palette::WoodDark);
   }
 }
-inline void district_details(Raster &ground,const farm::State &state) {
+inline void district_details(Raster &ground,const farm::State &state,LowScenery &low) {
   using namespace sprites;
   int season=farm::season_of(state.day);
   auto prop=[&](const Sprite &picture,int center,int feet) {
-    if (&picture!=&boat && &picture!=&lotus && &picture!=&shoal)
-      soft_ground_shadow(ground,center,feet,picture.w-4,3);
-    sprite(ground,picture,center-picture.w/2,feet-picture.h);
+    if (&picture==&boat || &picture==&lotus || &picture==&shoal) {
+      sprite(ground,picture,center-picture.w/2,feet-picture.h);
+      return;
+    }
+    // Keep the cast shadow in the terrain cache, never the raised sprite.
+    soft_ground_shadow(ground,center,feet,picture.w-4,3);
+    low.add(picture,center,feet);
   };
   auto flowerbed=[&](int center,int feet) {
     if (season!=3) prop(season==2?hedge:tulips,center,feet);
@@ -292,7 +363,7 @@ inline void district_details(Raster &ground,const farm::State &state) {
   case farm::Region::Forest:
     for(int i=0;i<6;++i) {
       int x=304+i*22, y=33+int(hash(4,i)%9);
-      grounded(ground,rock_sprite(x,y),x,y);
+      low.add(rock_sprite(x,y),x,y);
       if(i!=2&&i!=3)prop(moss,x+3,y+6);
     }
     for(auto p:{farm::Point{33,124}, {145,64}, {216,113}, {440,167},
@@ -389,8 +460,8 @@ inline void district_details(Raster &ground,const farm::State &state) {
   default:break;
   }
 }
-inline void settlement_ground(Raster&r,const farm::State&s) {
-  district_details(r,s);
+inline void settlement_ground(Raster&r,const farm::State&s,LowScenery &low) {
+  district_details(r,s,low);
   if(s.region==unsigned(farm::Region::Town))paving(r,paving_sprites::Plaza,194,146);
   if(s.region==unsigned(farm::Region::Farm)) {
     // Loose stepping flags follow the actual narrow path, not a 3-column grid

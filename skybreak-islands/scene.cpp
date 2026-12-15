@@ -71,6 +71,8 @@ Camera flight_camera(const Game& game,int w,int h,float orbit,bool compact,View 
         const Vec eye=subject+pose.apply({0,3.7f,2.5f});
         const auto bank=CanopyBank::project(aircraft.bank,w,h);
         const float lens=std::min(w,h)*.85f/bank.extent;
+        if (aircraft.loop!=Loop::none)
+            return {eye,attitude(aircraft.yaw,aircraft.pitch),lens,w*.5f,h*CanopyBank::eye_line,false,true};
         return {eye,axes,lens,w*.5f,h*CanopyBank::eye_line+lens*std::tan(aircraft.pitch)};
     }
     if (view==View::overhead) {
@@ -79,7 +81,8 @@ Camera flight_camera(const Game& game,int w,int h,float orbit,bool compact,View 
         return {pos,down,std::min(w,h)/(pilot ? 220.f : 320.f),w*.5f,h*.59f,true};
     }
     const bool composing=game.phase==Phase::flight;
-    const float climb=composing ? aircraft.pitch : 0;
+    const float climb=!composing ? 0.f :
+        aircraft.loop!=Loop::none ? .82f*std::sin(aircraft.pitch) : aircraft.pitch;
     const float height=pilot ? 15.f : (compact ? 19.f : 30.f)-climb*22.f;
     const float back=pilot ? 48.f : 76.f;
     auto pos=subject-axes.front*back+axes.right*(pilot ? 0 : 3.f)+Vec{0,height,0};
@@ -98,7 +101,8 @@ void render_scene(Canvas& canvas,const Game& game,const CloudField& sky,float di
     const float wind_time=game.elapsed+display_time*.18f;
     const GroundLight shadow{sky.shadows,wind_time*4,wind_time*1.5f};
     scene.terrain(game.world,game.elapsed+display_time*.3f,shadow);
-    const bool player_visible=game.phase==Phase::flight || game.phase==Phase::title ||
+    const bool player_visible=(game.phase==Phase::flight && (game.sortie!=Sortie::duel || game.hull)) ||
+                              game.phase==Phase::title ||
                               game.phase==Phase::victory || game.wreck_time>0;
     const bool rescue_visible=game.rescue_visible &&
         (game.phase==Phase::parachute || game.phase==Phase::pickup || game.airlift);

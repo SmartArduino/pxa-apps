@@ -497,6 +497,10 @@ inline void draw_world(Draw& d,const Game& game,Rect viewport,Point camera,unsig
         const bool valid=!placing || game.placement(selection,kind)==Placement::Good;
         const Rect source{valid?0:TileWidth,0,TileWidth,TileHeight};
         d.blit(art::markers,source,p+Point{-East.x,-East.y});
+        if (!placing) {
+            d.skin({p.x-8,p.y-24,16,16},TealButton);
+            icon(d,Compass,p.x-5,p.y-21);
+        }
         if (placing && earthwork(kind) && valid) {
             const Point peak=p+Point{0,-East.y+(kind==RaiseGround?-Lift:Lift)};
             if (kind==RaiseGround) cliff_faces(d,peak,1,1);

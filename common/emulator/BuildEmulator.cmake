@@ -116,7 +116,13 @@ else()
     target_include_directories(pxa_main PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${EMU_COMMON}" "${CMAKE_CURRENT_BINARY_DIR}" ${EMU_ENGINE_INCLUDES})
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/package.json" EMU_PACKAGE_JSON)
     string(JSON EMU_VERSION GET "${EMU_PACKAGE_JSON}" version)
-    string(JSON EMU_MEMORY_BYTES GET "${EMU_PACKAGE_JSON}" build linear_memory maximum_bytes)
+    # The packager has already resolved any per-architecture override.
+    # Pin the same number of pages in the Wasm import and the signed AOT.
+    if(PXA_LINEAR_MEMORY_MAXIMUM)
+        set(EMU_MEMORY_BYTES "${PXA_LINEAR_MEMORY_MAXIMUM}")
+    else()
+        string(JSON EMU_MEMORY_BYTES GET "${EMU_PACKAGE_JSON}" build linear_memory maximum_bytes)
+    endif()
     target_compile_definitions(pxa_main PRIVATE ${EMU_ENGINE_DEFINITIONS} PXA_GUEST)
     # Version strings belong to the frontend. Updating package metadata must
     # not invalidate every object in large third-party CPU/PPU cores.

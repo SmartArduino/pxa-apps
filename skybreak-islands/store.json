@@ -13,5 +13,5 @@
   ],
   "icon": "assets/icon-store.png",
   "cover": "store/cover.jpg",
-  "changelog": "航母甲板扩至约 260 × 80 米，加入真实模型停机位、辅助着舰、减速停稳和甲板起飞。新增舰队突袭、僚机和分阶段机体破坏。地图增加湖泊、河流和入海河口，并更新载具、飞行员和水面的像素画面。\n\nCarriers now have a roughly 260 × 80 m deck with full-size parked aircraft, assisted landing, a braking rollout and deck launches. Added Fleet Strike, wingmen and progressive aircraft damage. Added lakes and rivers and refreshed vehicle, pilot and water visuals."
+  "changelog": "新增标题和出击时播放的两首循环配乐，以及机炮、导弹、命中、爆炸、加速、弹射、开伞、水花和陆地命中的九种音效。标题与暂停界面可切换音乐和音效、仅音效或静音。音频随游戏包安装，可离线播放。\n\nAdded two looping music tracks for the title screen and flight, plus nine effects for the cannon, missile, hit, explosion, boost, ejection, parachute, water impact and land impact. The title and pause screens let you choose music and effects, effects only, or mute. All audio plays offline."
 }

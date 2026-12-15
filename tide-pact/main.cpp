@@ -121,8 +121,13 @@ float scale_at_zoom(std::span<const float> scales, float level) {
 
 float zoom_at_scale(std::span<const float> scales, float scale) {
     if (scale<=scales.front()) return 0.f;
-    for (std::size_t i=1;i<scales.size();++i)
-        if (scale<=scales[i]) return float(i-1)+(scale-scales[i-1])/(scales[i]-scales[i-1]);
+    for (std::size_t i=1;i<scales.size();++i) {
+        if (scale>scales[i]) continue;
+        const float level=float(i-1)+(scale-scales[i-1])/(scales[i]-scales[i-1]);
+        // A reversed pinch should restore the exact level used by map detail thresholds.
+        const float nearest=std::round(level);
+        return std::abs(level-nearest)<0.00001f?nearest:level;
+    }
     return float(scales.size()-1);
 }
 
@@ -240,7 +245,7 @@ struct VoyageApp {
     Point previous_helm{};
     int press_x=0, press_y=0, last_x=0, last_y=0;
     bool panning=false, follow=true, pad_focus=false, intel_from_preflight=false;
-    MapView drawn_map=MapView::None, pointer_map=MapView::None;
+    MapView drawn_map=MapView::None, press_view=MapView::None, pointer_map=MapView::None;
     struct MapPinch {
         Point second;
         float span, scale, anchor_x, anchor_y;
@@ -7098,7 +7103,9 @@ struct VoyageApp {
         pointer_capture.reset();
         second_pointer.reset();
         pinch.reset();
+        press_view=MapView::None;
         pointer_map=MapView::None;
+        panning=false;
     }
 
     void begin_pinch(Point second) {
@@ -7142,33 +7149,46 @@ struct VoyageApp {
         };
         const Point p{(device_pixel(e.x)-surface_x)/scale,
                       (device_pixel(e.y)-surface_y)/scale};
-        const bool same_map=pointer_map!=MapView::None && pointer_map==drawn_map && pointer_map==map_view();
+        const MapView view=drawn_map==map_view()?drawn_map:MapView::None;
+        const bool same_map=pointer_map!=MapView::None && pointer_map==view;
         if (pinch) {
             const bool primary=pointer_capture.owns(e);
             auto& touch=primary?pointer_capture:second_pointer;
             if (!touch.owns(e)) return;
             // Both contacts belong to this gesture until both are lifted or cancelled.
-            if (e.ended()) {
-                touch.release(e);
-                if (!pointer_capture.active() && !second_pointer.active()) reset_pointers();
-            } else if (e.action()==PointerPhase::move && same_map &&
-                       pointer_capture.active() && second_pointer.active()) {
+            const Point previous=primary?Point{last_x,last_y}:pinch->second;
+            if ((e.action()==PointerPhase::move || e.action()==PointerPhase::up) && same_map &&
+                pointer_capture.active() && second_pointer.active() &&
+                (p.x!=previous.x || p.y!=previous.y)) {
                 if (primary) { last_x=p.x; last_y=p.y; }
                 else pinch->second=p;
                 move_pinch();
             }
+            if (e.ended()) {
+                touch.release(e);
+                if (!pointer_capture.active() && !second_pointer.active()) {
+                    reset_pointers();
+                    dirty=true;
+                }
+            }
             return;
         }
         if (e.action()==PointerPhase::down) {
-            if (pointer_capture.active() && same_map && !pointer_capture.owns(e) &&
-                map.contains({last_x,last_y}) && map.contains(p) && second_pointer.try_capture(e)) {
+            // On a small chart, a vertical pinch often straddles the toolbar.
+            // Its midpoint is the map anchor regardless of which finger landed first.
+            if (pointer_capture.active() && view!=MapView::None && press_view==view &&
+                !pointer_capture.owns(e) && map.contains({(last_x+p.x)/2,(last_y+p.y)/2}) &&
+                second_pointer.try_capture(e)) {
+                pointer_map=view;
                 begin_pinch(p);
+                dirty=true;
                 return;
             }
             if (!pointer_capture.try_capture(e)) return;
             pad_focus=false;
             press_x=last_x=p.x; press_y=last_y=p.y;
-            pointer_map=drawn_map==map_view() && map.contains(p)?drawn_map:MapView::None;
+            press_view=view;
+            pointer_map=map.contains(p)?view:MapView::None;
             panning=false;
             dirty=true;
         } else if (pointer_capture.owns(e)) {
@@ -7194,10 +7214,10 @@ struct VoyageApp {
                 dirty=true;
             }
             if (e.ended()) {
-                const bool can_tap=pointer_map==MapView::None || same_map;
+                const bool can_tap=!panning && (pointer_map==MapView::None || same_map);
                 reset_pointers();
                 dirty=true;
-                if (e.action()==PointerPhase::up && can_tap && !panning &&
+                if (e.action()==PointerPhase::up && can_tap &&
                     std::abs(p.x-press_x)+std::abs(p.y-press_y)<14) tap(p);
             }
         }

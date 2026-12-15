@@ -376,12 +376,31 @@ int main(int argc, char **argv) {
     f = std::fopen(argv[3], "w"); assert(f); std::fclose(f);
     return 0;
   }
-  Kind kind;
+  Kind kind = Kind::Grass;
+  const sprites::Sprite *decoration = nullptr;
   // A clear summer day keeps the layer reference free of airborne petals.
   s.day=29;
   farm::select_slot(s,-1);
   int x, y, depth, id = 0, actorx;
-  if (std::strstr(argv[1], "chest")) {
+  if (std::strstr(argv[1], "hedge")) {
+    decoration = &sprites::hedge;
+    x = actorx = 136;
+    y = depth = 294;
+  } else if (std::strstr(argv[1], "flowers")) {
+    decoration = &sprites::tulips;
+    x = actorx = 150;
+    y = depth = 132;
+  } else if (std::strstr(argv[1], "rock") || std::strstr(argv[1], "grass") ||
+             std::strstr(argv[1], "seedling")) {
+    id = std::strstr(argv[1], "rock") ? 1 : std::strstr(argv[1], "grass") ? 2 : 0;
+    kind = id == 1 ? Kind::Rock : id == 2 ? Kind::Grass : Kind::Tree;
+    const auto &site = farm::Obstacles[id];
+    s.cleared[id] = 0;
+    s.tree_age[id] = 0;
+    x = site.x * 16 + 8;
+    y = depth = site.y * 16 + (id ? 12 : 13);
+    actorx = x + (id ? 9 : 0);
+  } else if (std::strstr(argv[1], "chest")) {
     kind = Kind::Chest;
     x = farm::ShippingX*16+8;
     y = depth = farm::ShippingY*16+12;
@@ -437,7 +456,7 @@ int main(int argc, char **argv) {
   View v{};
   v.held_item = 0;
   v.tool = s.tool;
-  q.add(kind, x, y, depth, id,false,0);
+  if (!decoration) q.add(kind, x, y, depth, id,false,0);
   art::Raster r{prop, 512, 384};
   Queue actor;
   actor.add(Kind::Player, s.px, s.py, s.py);
@@ -456,7 +475,10 @@ int main(int argc, char **argv) {
     seen[pose]=true;
     v.animation=tick;
     std::memset(prop,0,sizeof prop);std::memset(person,0,sizeof person);
-    r.p=prop;q.objects(r,s,v);
+    r.p=prop;
+    if (decoration)
+      art::sprite(r,*decoration,x-decoration->w/2,y-decoration->h);
+    else q.objects(r,s,v);
     r.p=person;actor.objects(r,s,v);
     int count=0;
     for(int yy=s.py-30;yy<=s.py;++yy)for(int xx=s.px-12;xx<s.px+12;++xx) {

@@ -1,0 +1,33 @@
+{
+  "music": {
+    "breakwater": {
+      "seed": 735918,
+      "bpm": 144,
+      "duration": 32,
+      "loop_bars": 8,
+      "loop_source_start_seconds": 6.73225,
+      "loop_frames_12000hz": 161898,
+      "loop_crossfade_ms": 25,
+      "encoding": "IMA ADPCM WAV, mono 12000 Hz, generated from the loop master",
+      "prompt": "Instrumental original sunny seaside arcade kart race theme at 144 BPM, D major. Start directly with a confident six-note steel-pan hook answered by a syncopated muted trumpet and clean electric guitar, melodic electric bass, tight breakbeat and a little tambourine. Upbeat 1990s console racing band, warm and playful, no vocals or speech, strong downbeats, consistent groove, loop-friendly repeated eight-bar phrases, clean uncluttered mix."
+    }
+  },
+  "effects": {
+    "bumper": {
+      "seed": 27319,
+      "prompt": "One short dry rubber go kart bumper hitting a wooden track barrier at low speed: a rounded mechanical thunk with a very short softly rattling metal tail, close-up arcade game hit sound, silence before and after, no crash debris or music or speech."
+    },
+    "skid": {
+      "seed": 27320,
+      "prompt": "A single quick rubber tyre chirp into a bright rising turbo whoosh from a little racing kart, snappy arcade boost sound effect lasting less than a second, clean dry close perspective, no voice, no music, silence either side."
+    },
+    "green": {
+      "seed": 27321,
+      "prompt": "Single bright green-light race-start electronic chime, energetic upward major interval, clean arcade timing beep with a tiny bell tail, dry isolated sound, no crowd, no speech or music."
+    }
+  },
+  "models": {
+    "music": "ACE-Step 1.5 Turbo",
+    "effects": "Stable Audio 3 Small SFX"
+  }
+}

@@ -13,6 +13,7 @@ bool held_keys[4]{};
 int shade_calls, saves, redraw_calls;
 int clock_resets;
 std::vector<const sprites::Sprite *> ui_sprites;
+std::vector<dewfield_audio::Sfx> tool_sounds;
 uint16_t hud_scratch[480*96];
 dewfield_hud::Backdrop hud_backdrop{hud_scratch,480*96};
 } // namespace
@@ -31,7 +32,9 @@ void scene_surface(bool) {}
 void switch_language() { set_english(!english()); }
 void music_enabled(bool) {}
 void effects_enabled(bool) {}
-void sound(dewfield_audio::Sfx) {}
+void sound(dewfield_audio::Sfx effect) {
+  if(dewfield_audio::sounds[unsigned(effect)].track==2)tool_sounds.push_back(effect);
+}
 void soundscape(int,int,int) {}
 void cover_background(const uint16_t *source, int width, int height) {
   dewfield_raster::cover(source, width, height, pixels + 16, WIDTH, HEIGHT);
@@ -104,7 +107,7 @@ static void tap(int x, int y) {
 static void cached_cultivation() {
   draw_base();
   assert(!plots_changed());
-  const std::vector<uint16_t> original(base, base + WorldPixelsW * WorldPixelsH);
+  const std::vector<uint16_t> original(unlit_base, unlit_base + WorldPixelsW * WorldPixelsH);
   for (farm::Plot plot : {farm::Plot{1, 0, 0, 0}, {1, 0, 0, 1},
                           {1, 3, 0, 1}, {1, 0, 0, 1}, {}}) {
     state.plots[11] = plot;
@@ -117,7 +120,7 @@ static void cached_cultivation() {
         expected[y * WorldPixelsW + x] = terrain_map.pixel(x, y, season());
     art::Raster r{expected.data(), WorldPixelsW, WorldPixelsH};
     terrain::plots(r, state);
-    assert(std::equal(expected.begin(), expected.end(), base));
+    assert(std::equal(expected.begin(), expected.end(), unlit_base));
   }
   state.plots[11] = {1, 2, 0, 1};
   draw_plots(true);
@@ -141,6 +144,18 @@ int main() {
   auto enter=round.title_enter();
   assert(enter.y+enter.h<=round.height-round.navigation_bottom-4);
   assert(round.title_caption_y()+12<round.height);
+  for(int size : {320,336,360,412,460}) {
+    farm_ui::Layout watch{size,size,0,0,20,false,true};
+    auto visible=[&](farm_ui::Rect box) {
+      int r=size/2;
+      for(int x:{box.x,box.x+box.w-1})for(int y:{box.y,box.y+box.h-1})
+        assert((x-r)*(x-r)+(y-r)*(y-r)<r*r);
+    };
+    visible(watch.calendar());visible(watch.region_label());visible(watch.vitals());
+    visible(watch.title_logo());visible(watch.title_enter());visible(watch.belt());
+    visible(watch.joystick());visible(watch.action());
+    for(int i=0;i<3;++i)visible(watch.header_button(i));
+  }
   game::init();
   cached_cultivation();
   game::init();

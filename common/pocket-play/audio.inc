@@ -78,7 +78,14 @@ int32_t handle_sound(const pxa_event_t &e) {
         if (!pxa_permission_parse_acquire(&e, SOUND_PERMISSION, &r)) return PXA_STATUS_INTERNAL;
         if (!r.status) {
             sound_permission = r.handle;
+#ifdef PXA_POCKET_BUFFERED_MUSIC
+            if (pxa_audio_open_pcm_buffered(SOUND_OPEN, r.handle, SOUND_RATE, 1) < 0)
+                pxa_audio_open_media(SOUND_LEGACY, r.handle);
+#elif defined(PXA_POCKET_RECORDED_AUDIO)
+            pxa_audio_open_media(SOUND_LEGACY, r.handle);
+#else
             pxa_audio_open_pcm(SOUND_OPEN, r.handle, SOUND_RATE, 1);
+#endif
         } else pxa_log_write(2, "Pocket: optional audio denied; continuing silently");
         return PXA_EVENT_HANDLED;
     }
@@ -92,7 +99,11 @@ int32_t handle_sound(const pxa_event_t &e) {
     }
     if (e.service == PXA_AUDIO_SERVICE && e.token == SOUND_OPEN) {
         pxa_audio_pcm_result_t r;
+#ifdef PXA_POCKET_BUFFERED_MUSIC
+        if (!pxa_audio_parse_pcm_buffered(&e, SOUND_OPEN, &r)) return PXA_STATUS_INTERNAL;
+#else
         if (!pxa_audio_parse_pcm(&e, SOUND_OPEN, &r)) return PXA_STATUS_INTERNAL;
+#endif
         if (!r.source.status && r.source.sample_rate == SOUND_RATE && r.source.channels == 1) {
             sound_pending_handle = r.source.handle;
             pxa_audio_commit_gain(SOUND_GRAPH, sound_pending_handle, 0);

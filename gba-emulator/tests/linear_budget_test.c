@@ -1,4 +1,4 @@
-/* GPL-2.0-or-later. Run under a fixed seven-MiB WASI memory as well as native.
+/* GPL-2.0-or-later. Run under a fixed-size WASI memory as well as native.
  * Include the frontend so its static data is part of the measured budget. */
 #include "../../common/emulator/main.c"
 #include <assert.h>
@@ -17,13 +17,17 @@ static int read_cartridge(void *context,uint64_t offset,void *out,size_t size) {
     }
     return 0;
 }
+/* Escape the reservations so an optimized Wasm build cannot elide
+ * otherwise unused calloc/free pairs from the measured peak. */
+static void *volatile reservations[3];
 int main(int argc,char **argv) {
     assert(argc==2);FILE *f=fopen(argv[1],"rb");assert(f);
     uint8_t *rom=malloc(32768);assert(rom && fread(rom,1,32768,f)==32768);fclose(f);
-    /* Two 800x480 surfaces, a scaled menu, and room for library names. */
-    void *display=calloc(1,800u*480u*2u*2u+64);
-    void *menu=calloc(1,400u*240u*2u);
+    /* Two surfaces, a scaled menu, and room for library names. */
+    void *display=calloc(1,TEST_WIDTH*TEST_HEIGHT*2u*2u+64);
+    void *menu=calloc(1,(TEST_WIDTH>400?400:TEST_WIDTH)*240u*2u);
     void *names_reserve=calloc(1,128u*1024u);
+    reservations[0]=display;reservations[1]=menu;reservations[2]=names_reserve;
     assert(display && menu && names_reserve);
     uint8_t *read_payload=pxa_rom_packet(&rom_file)+PXA_FS_READ_AT_HEADER_BYTES;
     assert((uintptr_t)read_payload%PXA_ROM_READ_ALIGNMENT==0);
@@ -37,9 +41,10 @@ int main(int argc,char **argv) {
     rom_source_t source={rom,read_cartridge,32u*1024u*1024u,0x12345678};
     uint8_t *prefix=aligned_alloc(PXA_ROM_READ_ALIGNMENT,EMU_ROM_CACHE_PREFIX_BYTES);
     assert(prefix && !read_cartridge(rom,0,prefix,EMU_ROM_CACHE_PREFIX_BYTES));
-    assert(!emu_core_load_verified_source(&source,EMU_ROM_CACHE_BUDGET,prefix));
+    const size_t budget=EMU_ROM_DISPLAY_BUDGET(TEST_WIDTH*TEST_HEIGHT*2u);
+    assert(!emu_core_load_verified_source(&source,budget,prefix));
     const rom_cache_t *cache=emu_core_rom_cache();
-    assert((size_t)cache->count*cache->page_size==2u*1024u*1024u && !cache->bytes);
+    assert((size_t)cache->count*cache->page_size==TEST_CACHE_MB*1024u*1024u && !cache->bytes);
     size_t battery_bytes=emu_core_save_size(),state_bytes=emu_state_size();
     uint8_t *battery=malloc(battery_bytes),*state=malloc(state_bytes);
     assert(battery && state && emu_core_save_export(battery,battery_bytes));
@@ -52,5 +57,6 @@ int main(int argc,char **argv) {
     assert(!cache->error);
     free(battery);free(state);emu_core_close();close_rom_source();
     free(names_reserve);free(menu);free(display);free(rom);
-    puts("PASS: 32-MiB paged ROM, 2-MiB cache, 800x480 buffers, battery and snapshot rollback fit");
+    printf("PASS: 32-MiB ROM, %d-MiB cache, %dx%d buffers, battery and snapshot rollback fit\n",
+           TEST_CACHE_MB, TEST_WIDTH, TEST_HEIGHT);
 }

@@ -41,17 +41,23 @@ endif()
 if(EMU_NATIVE_TEST AND EMU_GUEST_SDK_INCLUDE)
     set(budget_sources ${EMU_FRONTEND})
     list(REMOVE_ITEM budget_sources ${EMU_COMMON}/main.c)
-    add_executable(gba_linear_budget_test tests/linear_budget_test.c ${budget_sources})
-    target_link_libraries(gba_linear_budget_test PRIVATE emu_core)
-    target_include_directories(gba_linear_budget_test PRIVATE "${EMU_GUEST_SDK_INCLUDE}")
-    target_compile_definitions(gba_linear_budget_test PRIVATE EMU_APP_VERSION="test")
-    target_compile_options(gba_linear_budget_test PRIVATE -UNDEBUG -Wno-attributes)
-    pxa_add_translations(gba_linear_budget_test SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/i18n/messages.yaml" LANGUAGE c)
-    if(CMAKE_SYSTEM_NAME STREQUAL "WASI")
-        target_link_options(gba_linear_budget_test PRIVATE
-            "-Wl,--initial-memory=7340032" "-Wl,--max-memory=7340032"
-            "-Wl,--export=pxa_app_start" "-Wl,--export=pxa_app_on_event"
-            "-Wl,--export=pxa_app_stop" "-Wl,--export=__heap_base")
-    endif()
-    add_test(NAME gba_linear_budget COMMAND gba_linear_budget_test "${CMAKE_CURRENT_BINARY_DIR}/test.rom")
+    function(gba_budget_test name bytes width height cache_mb)
+        add_executable(${name} tests/linear_budget_test.c ${budget_sources})
+        target_link_libraries(${name} PRIVATE emu_core)
+        target_include_directories(${name} PRIVATE "${EMU_GUEST_SDK_INCLUDE}")
+        target_compile_definitions(${name} PRIVATE EMU_APP_VERSION="test" EMU_LINEAR_MEMORY=${bytes}
+            TEST_WIDTH=${width} TEST_HEIGHT=${height} TEST_CACHE_MB=${cache_mb})
+        target_compile_options(${name} PRIVATE -UNDEBUG -Wno-attributes)
+        pxa_add_translations(${name} SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/i18n/messages.yaml" LANGUAGE c)
+        if(CMAKE_SYSTEM_NAME STREQUAL "WASI" OR CMAKE_C_COMPILER_TARGET MATCHES "^wasm32-wasi")
+            target_link_options(${name} PRIVATE
+                "-Wl,--initial-memory=${bytes}" "-Wl,--max-memory=${bytes}"
+                "-Wl,--export=pxa_app_start" "-Wl,--export=pxa_app_on_event"
+                "-Wl,--export=pxa_app_stop" "-Wl,--export=__heap_base")
+        endif()
+        add_test(NAME ${name} COMMAND ${name} "${CMAKE_CURRENT_BINARY_DIR}/test.rom")
+    endfunction()
+    gba_budget_test(gba_linear_budget_test 7340032 800 480 2)
+    gba_budget_test(gba_gamekit_budget_test 6291456 320 240 2)
+    gba_budget_test(gba_large_s31_budget_test 6291456 800 480 1)
 endif()

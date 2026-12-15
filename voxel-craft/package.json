@@ -1,65 +1,82 @@
 {
-  "format": "pxa-package-source-0.1",
-  "min_sdk": [
-    2,
-    0
-  ],
-  "target_sdk": [
-    2,
-    0
-  ],
-  "compile_sdk": [
-    2,
-    0
-  ],
-  "id": "pxa-voxel-craft",
-  "publisher_lineage": "publisher-lineage.pxkl",
-  "version": "0.23.1",
-  "release_sequence": 53,
-  "name": "Voxel Craft",
-  "description": "第一人称体素沙盒。探索、挖掘、建造与合成，也可挑战有昼夜、生命与饱食度的生存模式。支持多指触摸、手柄、多个存档与原生分辨率的画质和视距设置。",
-  "build": {
-    "system": "cmake",
-    "source_dir": ".",
-    "linear_memory": {
-      "maximum_bytes": 2097152,
-      "pinned": false
-    }
-  },
-  "components": [
-    {
-      "id": "main",
-      "kind": "ui",
-      "cmake_target": "pxa_main",
-      "services": [
-        "window",
-        "log",
-        "clock",
-        "assets",
-        "game-render",
-        "ui",
-        {"name": "surface", "min_version": [0, 2]},
-        {"name": "fs", "min_version": [0, 6]},
-        "storage",
-        {"name": "audio", "min_version": [0, 16]}
-      ],
-      "wasi": {
-        "version": "preview1",
-        "libc": "wasi-libc",
-        "features": [
-          "monotonic-clock",
-          "random",
-          "wall-clock"
-        ]
-      }
-    }
-  ],
-  "permissions": [
-    {
-      "name": "audio.playback",
-      "scope": "media",
-      "required": false
-    }
-  ],
-  "icon": "assets/icon.png"
+    "format": "pxa-package-source-0.2",
+    "min_sdk": [
+        2,
+        1
+    ],
+    "target_sdk": [
+        2,
+        1
+    ],
+    "compile_sdk": [
+        2,
+        1
+    ],
+    "id": "pxa-voxel-craft",
+    "version": "0.23.1",
+    "release_sequence": 53,
+    "name": "Voxel Craft",
+    "description": "第一人称体素沙盒。探索、挖掘、建造与合成，也可挑战有昼夜、生命与饱食度的生存模式。支持多指触摸、手柄、多个存档与原生分辨率的画质和视距设置。",
+    "build": {
+        "system": "cmake",
+        "source_dir": ".",
+        "linear_memory": {
+            "maximum_bytes": 2097152,
+            "pinned": false
+        }
+    },
+    "components": [
+        {
+            "id": "main",
+            "kind": "ui",
+            "cmake_target": "pxa_main",
+            "services": [
+                "window",
+                "log",
+                "clock",
+                "assets",
+                "game-render",
+                "ui",
+                {
+                    "name": "surface",
+                    "min_version": [
+                        0,
+                        2
+                    ]
+                },
+                {
+                    "name": "fs",
+                    "min_version": [
+                        0,
+                        6
+                    ]
+                },
+                "storage",
+                {
+                    "name": "audio",
+                    "min_version": [
+                        0,
+                        16
+                    ]
+                }
+            ],
+            "wasi": {
+                "version": "preview1",
+                "libc": "wasi-libc",
+                "features": [
+                    "monotonic-clock",
+                    "random",
+                    "wall-clock"
+                ]
+            }
+        }
+    ],
+    "permissions": [
+        {
+            "name": "audio.playback",
+            "scope": "media",
+            "required": false
+        }
+    ],
+    "icon": "assets/icon.png"
 }

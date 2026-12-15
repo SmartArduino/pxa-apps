@@ -37,6 +37,10 @@ void log(const char *message);
 // Continuous controller state; false while paused/backgrounded. Touch is delivered
 // via pointer(), so games can combine their captured gesture with held(A).
 bool held(Key key);
+#ifdef PXA_POCKET_CONTROLLER_AXES
+struct Sticks { uint8_t present; int16_t left_x, left_y, right_x, right_y; };
+Sticks sticks();
+#endif
 bool portrait_display();
 // Convert display-independent pixels to this canvas's fitted logical units.
 int dp(int value);
@@ -50,6 +54,9 @@ uint16_t *framebuffer();
 // (millis()/1000); zero means now. At most 16 queued tones, duration <= 4 seconds.
 void tone(float frequency, float duration_seconds, float when_seconds = 0.0f);
 void silence();
+#ifdef PXA_POCKET_RECORDED_AUDIO
+uint64_t media_session(); // Ready, permission-scoped Host session, zero when unavailable.
+#endif
 }
 
 namespace game {
@@ -64,6 +71,11 @@ void key(pocket::Key key);
 // Captured first pointer, coordinates relative to the actual canvas. Outside
 // releases/cancels still arrive, with coordinates allowed outside the canvas.
 void pointer(pocket::Phase phase, int x, int y);
+#ifdef PXA_POCKET_MULTI_TOUCH
+bool multi_touch_active();
+void contact(pocket::Phase phase, uint32_t id, int x, int y);
+void cancel_contacts();
+#endif
 #ifdef PXA_POCKET_CALCULATOR
 // Keep calculator and its shared menu in the same input mode. Connections and
 // idle controller reports do not enable the navigation focus.

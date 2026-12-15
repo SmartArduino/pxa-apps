@@ -54,6 +54,7 @@ struct Raster {
   const uint8_t *shadow_materials=nullptr;
   int shadow_width=0,shadow_height=0,shadow_limit=3;
   bool shadow_diffuse=false;
+  bool shadow_source_unlit=false;
   void rect(int x, int y, int ww, int hh, uint16_t c) {
     x -= ox;
     y -= oy;
@@ -128,12 +129,13 @@ inline uint16_t blend(uint16_t a, uint16_t b, int alpha) {
   return uint16_t(rb | g);
 }
 inline void sprite(Raster &r, const sprites::Sprite &s, int x, int y,
-                   int alpha = 8, int first_row = 0, int last_row = 255) {
+                   int alpha = 8, int first_row = 0, int last_row = 255,
+                   int sway = 0) {
   x -= r.ox;
   y -= r.oy;
-  if (x >= r.w || y >= r.h || x + s.w <= 0 || y + s.h <= 0)
+  if (x+std::min(0,sway) >= r.w || y >= r.h || x+s.w+std::max(0,sway) <= 0 || y+s.h <= 0)
     return;
-  if (alpha == 8 && first_row <= 0 && last_row >= s.h &&
+  if (!sway && alpha == 8 && first_row <= 0 && last_row >= s.h &&
       x >= 0 && y >= 0 && x + s.w <= r.w && y + s.h <= r.h) {
     auto *origin = r.p + y * r.w + x;
     for (unsigned index = 0; index < s.count; ++index) {
@@ -148,19 +150,22 @@ inline void sprite(Raster &r, const sprites::Sprite &s, int x, int y,
     }
     return;
   }
+  int slope=sway?sway*256/s.h:0;
   for (unsigned i = 0; i < s.count; ++i) {
     const auto &span = s.spans[i];
     if (span.y < first_row)
       continue;
     if (span.y >= last_row)
       break;
-    int yy = y + span.y, xx = x + span.x;
-    if (yy < 0 || yy >= r.h)
-      continue;
+    int yy = y + span.y;
+    if (yy < 0)continue;
+    if (yy >= r.h)break;
+    // Root row stays registered to the ground as the canopy recoils.
+    int xx=x+span.x+(slope*(s.h-1-span.y))/256;
     int left = std::max(0, xx), right = std::min(r.w, xx + span.count);
     if (left >= right)
       continue;
-    const uint16_t *src = s.pixels + span.offset + left - xx;
+    const uint16_t *src = s.pixels + span.offset + (left - xx);
     uint16_t *dst = r.p + yy * r.w + left;
     if(r.tint) {
       for(int j=0;j<right-left;++j) dst[j]=alpha==8?r.tint[src[j]]:blend(dst[j],r.tint[src[j]],alpha);
@@ -188,7 +193,9 @@ inline void shadow_strip(Raster &r, int x, int y, int width, int alpha) {
       unsigned at=gy*r.shadow_width+xx+r.ox;
       // Water keeps its own animated reflections, never dry-land blobs.
       if(r.shadow_materials&&((r.shadow_materials[at/4]>>((at&3)*2))&3)==3)continue;
-      auto c=blend(r.shadow_ground[at],color,alpha);
+      auto source=r.shadow_ground[at];
+      if(r.shadow_source_unlit && r.tint)source=r.tint[source];
+      auto c=blend(source,color,alpha);
       row[xx]=std::min(row[xx],c);
     }
     return;
@@ -297,12 +304,17 @@ inline const sprites::Sprite &grass_sprite(int x,int y) {
   return *all[farm::scenery_variant(x/16,y/16)];
 }
 inline void tree(Raster &r, int x, int y, int variant = 0, int season = 0,
-                 int alpha = 8, bool draw_shadow = true, int stage = 2, int forced_kind = -1) {
+                 int alpha = 8, bool draw_shadow = true, int stage = 2, int forced_kind = -1,
+                 int sway = 0) {
   const auto &s=tree_sprite(x,y,season,stage,forced_kind);
   int trunk=std::max(3,int(s.h)/3);
   if(draw_shadow) contact_shadow(r,s,x,y);
-  sprite(r,s,x-s.anchor_x,y-s.anchor_y,alpha,0,s.h-trunk);
-  sprite(r,s,x-s.anchor_x,y-s.anchor_y,8,s.h-trunk,s.h);
+  if(alpha==8 && !sway) {
+    grounded(r,s,x,y);
+    return;
+  }
+  sprite(r,s,x-s.anchor_x,y-s.anchor_y,alpha,0,s.h-trunk,sway);
+  sprite(r,s,x-s.anchor_x,y-s.anchor_y,8,s.h-trunk,s.h,sway);
   (void)variant;
 }
 inline bool hit(const sprites::Sprite &s, int x, int y) {

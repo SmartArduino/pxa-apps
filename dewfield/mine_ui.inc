@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
-farm_ui::Rect mine_quick(int i){return {6+i*29,64,26,24};}
+farm_ui::Rect mine_quick(int i){
+  if(layout().round_hud())return {WIDTH/2-125+i*29,104,26,24};
+  return {6+i*29,64,26,24};
+}
 void mine_quick_action(int choice) {
  cancel_tool();stop_motion();
  if(choice==2){open_page(Page::MineJournal);return;}

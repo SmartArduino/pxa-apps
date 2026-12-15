@@ -27,6 +27,13 @@
 #include "../pocket-studio/studio.hpp"
 #endif
 
+#ifndef PXA_POCKET_TICK_LIMIT_MS
+#define PXA_POCKET_TICK_LIMIT_MS 100
+#endif
+#ifndef PXA_POCKET_TICK_INTERVAL_US
+#define PXA_POCKET_TICK_INTERVAL_US 20000
+#endif
+
 namespace {
 using namespace pocket;
 #if defined(PXA_POCKET_UTILITY) || defined(PXA_POCKET_FILL)
@@ -80,7 +87,21 @@ uint64_t foreground_us() {
 }
 // Optional audio is isolated from the game and storage state machines.
 #include "audio.inc"
+#ifdef PXA_POCKET_CONTROLLER_AXES
+constexpr uint64_t controller_axes_mask = UINT64_C(1) << 10;
+Sticks pad_sticks{};
+uint8_t stick_arrows;
+#else
+constexpr uint64_t controller_axes_mask = 0;
+#endif
 void cancel_input() {
+#ifdef PXA_POCKET_CONTROLLER_AXES
+    pad_sticks = {};
+    stick_arrows = 0;
+#endif
+#ifdef PXA_POCKET_MULTI_TOUCH
+    if (running) game::cancel_contacts();
+#endif
     blocked_buttons |= buttons; buttons = 0;
     clear_sound();
     memset(repeats, 0, sizeof(repeats));
@@ -104,6 +125,9 @@ void request_exit() {
     cancel_input(); paused = true; pocket::redraw(); pocket::save(); send_save(true);
 }
 void toggle_pause() {
+#ifdef PXA_POCKET_MULTI_TOUCH
+    game::cancel_contacts();
+#endif
     paused = !paused; menu_row = 0; pocket::redraw();
     if (pointer_active && !pointer_consumed) game::pointer(Phase::CANCEL, last_x, last_y);
     if (pointer_active) pointer_consumed = true;
@@ -150,6 +174,9 @@ constexpr uint32_t key_masks[] = {
 };
 void controller(const pxa_ui_controller_data_t &c) {
     if (c.controller) return;
+#ifdef PXA_POCKET_CONTROLLER_AXES
+    if (!c.connected) { pad_sticks = {}; stick_arrows = 0; }
+#endif
     uint32_t next = c.connected ? c.buttons : 0;
     blocked_buttons &= next;
     if (background || !running) return;
@@ -165,10 +192,47 @@ void controller(const pxa_ui_controller_data_t &c) {
     for (unsigned i = 0; i < sizeof(key_masks)/sizeof(key_masks[0]); ++i)
         if ((edges & key_masks[i]) && !(blocked_buttons & key_masks[i])) dispatch_key(Key(i));
 }
+#ifdef PXA_POCKET_CONTROLLER_AXES
+bool controller_axes(const pxa_event_t &event) {
+    pxa_ui_event_data_t e;
+    if (!pxa_ui_parse_event(&event, &e) || e.kind != 11 || e.data_size != 12)
+        return false;
+    if (e.data[0] != 0 || e.data[1] > 3 || background || !running || exit_requested) return true;
+    pad_sticks = {e.data[1], int16_t(pxa_read_u16(e.data + 4)), int16_t(pxa_read_u16(e.data + 6)),
+                  int16_t(pxa_read_u16(e.data + 8)), int16_t(pxa_read_u16(e.data + 10))};
+    const int values[4] = {-int(pad_sticks.left_y), pad_sticks.left_x,
+                           pad_sticks.left_y, -int(pad_sticks.left_x)};
+    const uint8_t previous = stick_arrows;
+    for (unsigned i = 0; i < 4; ++i) {
+        const unsigned bit = 1u << i;
+        const int threshold = previous & bit ? 11500 : 17500;
+        if ((pad_sticks.present & 1) && values[i] > threshold) stick_arrows |= bit;
+        else stick_arrows &= ~bit;
+    }
+    for (unsigned i = 0; i < 4; ++i)
+        if ((stick_arrows & ~previous & (1u << i)) && !(buttons & key_masks[i]))
+            dispatch_key(Key(i));
+    return true;
+}
+#endif
 void pointer(const pxa_ui_pointer_data_t &p) {
     if (background || !running || exit_requested) return;
     const int px = pocket_ui::pointer_pixel(p.x, pointer_density);
     const int py = pocket_ui::pointer_pixel(p.y, pointer_density);
+    Phase phase;
+    if (p.phase == PXA_POINTER_DOWN) phase = Phase::DOWN;
+    else if (p.phase == PXA_POINTER_MOVE) phase = Phase::MOVE;
+    else if (p.phase == PXA_POINTER_UP) phase = Phase::UP;
+    else phase = Phase::CANCEL;
+#ifdef PXA_POCKET_MULTI_TOUCH
+    if (!paused && game::multi_touch_active() && (!pointer_active || p.pointer_id != pointer_id)) {
+        if (!surface_ready || (phase == Phase::DOWN && !viewport.contains(px, py))) return;
+        const int x = content_viewport.map_x(px, WIDTH), y = content_viewport.map_y(py, HEIGHT);
+        if (phase == Phase::DOWN && game::menu_hit(x, y)) toggle_pause();
+        else game::contact(phase, p.pointer_id, x, y);
+        return;
+    }
+#endif
     if (p.phase == PXA_POINTER_DOWN && !pointer_active) {
         if (!surface_ready || !viewport.contains(px, py)) return;
 #ifdef PXA_POCKET_CALCULATOR
@@ -182,11 +246,6 @@ void pointer(const pxa_ui_pointer_data_t &p) {
 #else
     last_x = viewport.map_x(px, WIDTH); last_y = viewport.map_y(py, HEIGHT);
 #endif
-    Phase phase;
-    if (p.phase == PXA_POINTER_DOWN) phase = Phase::DOWN;
-    else if (p.phase == PXA_POINTER_MOVE) phase = Phase::MOVE;
-    else if (p.phase == PXA_POINTER_UP) phase = Phase::UP;
-    else phase = Phase::CANCEL;
     if (phase == Phase::DOWN &&
 #ifdef PXA_POCKET_CUSTOM_MENU
         game::menu_hit(last_x, last_y)
@@ -350,6 +409,9 @@ int32_t handle_event(const uint8_t *bytes, uint32_t length) {
     }
     pxa_ui_controller_data_t c;
     if (pxa_ui_parse_controller(&e, &c)) { controller(c); return PXA_EVENT_HANDLED; }
+#ifdef PXA_POCKET_CONTROLLER_AXES
+    if (controller_axes(e)) return PXA_EVENT_HANDLED;
+#endif
     pxa_ui_pointer_data_t touch;
     if (pxa_ui_parse_pointer(&e, &touch)) { pointer(touch); return PXA_EVENT_HANDLED; }
     if (pxa_window_is_back_requested(&e)) {
@@ -415,15 +477,22 @@ void run() {
         }
         if (background) { wait_event(exit_requested ? 20000 : 1000000); continue; }
         uint64_t now = now_us();
-        if (now - last_tick >= 20000) {
+        if (now - last_tick >= PXA_POCKET_TICK_INTERVAL_US) {
             uint32_t elapsed = uint32_t((now-last_tick)/1000);
+#if PXA_POCKET_TICK_INTERVAL_US != 20000
+            // Preserve fractional milliseconds when a game opts into a shorter interval.
+            last_tick += uint64_t(elapsed) * 1000;
+#else
             last_tick = now;
-            if (!paused) game::tick(elapsed > 100 ? 100 : elapsed);
+#endif
+            if (!paused) game::tick(std::min<uint32_t>(elapsed, PXA_POCKET_TICK_LIMIT_MS));
             for (unsigned i = 0; i < 4; ++i) if (repeats[i] && now >= repeats[i]) {
                 repeats[i] = now+110000; dispatch_key(Key(i));
             }
         }
+#ifndef PXA_POCKET_RECORDED_AUDIO
         service_sound();
+#endif
         present();
         uint64_t after = now_us();
         if (after - perf_at >= 10000000) {
@@ -433,7 +502,8 @@ void run() {
                 perf_frames ? uint32_t(perf_render_us/perf_frames) : 0);
             pxa_log_write(2, perf); perf_at=after; perf_frames=0; perf_render_us=0;
         }
-        if (!finished) wait_event(after < last_tick+20000 ? last_tick+20000-after : 0);
+        const uint64_t tick_due = last_tick + PXA_POCKET_TICK_INTERVAL_US;
+        if (!finished) wait_event(after < tick_due ? tick_due - after : 0);
     }
 }
 
@@ -446,6 +516,9 @@ void run() {
 #endif
 namespace pocket {
 void open_menu(){if(!paused&&!exit_requested)toggle_pause();}
+#ifdef PXA_POCKET_RECORDED_AUDIO
+uint64_t media_session(){return sound_handle;}
+#endif
 bool portrait_display(){return display_h>display_w;}
 void rect(int x, int y, int w, int h, uint16_t color) {
 #ifdef PXA_POCKET_STUDIO
@@ -488,6 +561,11 @@ bool held(Key key) {
     return i < sizeof(key_masks)/sizeof(key_masks[0]) && !background && !paused &&
         !exit_requested && (buttons & key_masks[i]);
 }
+#ifdef PXA_POCKET_CONTROLLER_AXES
+Sticks sticks() {
+    return background || paused || exit_requested ? Sticks{} : pad_sticks;
+}
+#endif
 uint16_t *framebuffer() { return canvas; }
 void pixel(int x, int y, uint16_t color) {
 #ifdef PXA_POCKET_STUDIO
@@ -539,7 +617,8 @@ extern "C" int32_t pxa_app_start(const uint8_t *config, uint32_t length) {
     if (!pxa_ui_transaction_begin(&tx, 1, PXA_UI_TRANSACTION_REPLACE_SURFACE, packet, sizeof(packet)) ||
         !pxa_ui_create(&tx, 1, 0, 0, PXA_UI_NODE_ROOT) ||
         !pxa_ui_set_rgba(&tx, 1, PXA_UI_PROPERTY_BACKGROUND, 0) ||
-        !pxa_ui_set_event_mask(&tx, 1, PXA_UI_EVENT_MASK_CONTROLLER_STATE | PXA_UI_EVENT_MASK_POINTER) ||
+        !pxa_ui_set_event_mask(&tx, 1, PXA_UI_EVENT_MASK_CONTROLLER_STATE | PXA_UI_EVENT_MASK_POINTER |
+                                     controller_axes_mask) ||
 
 #ifdef PXA_POCKET_STUDIO
         !studio_create(&tx) ||

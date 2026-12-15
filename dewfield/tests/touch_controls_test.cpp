@@ -11,6 +11,14 @@ static void touch_scene(int x=10,int y=18){
 }
 static void advance(int ms){for(int t=0;t<ms;t+=16){game::tick(std::min(16,ms-t));game::draw();}}
 int main(){
+ // A physical tap must hit the tile under the enlarged sprite, even when
+ // the HUD and the camera have different grids on a round display.
+ touch_scene(10,17);select_slot(state,0);
+ WIDTH=HEIGHT=336;camera_width=camera_height=206;camera();
+ int plot_x=10*Tile+8-camx,plot_y=16*Tile+8-camy;
+ tap((plot_x*WIDTH+205)/206,(plot_y*HEIGHT+205)/206);
+ assert(route && route_action && targetx==10 && targety==16);
+ camera_width=camera_height=0;
  // DOWN responds without waiting for release. A quick tap retains its original
  // world destination even if rendering scrolls the camera before UP.
  touch_scene();int wx=15*16+8,wy=18*16+8,x=wx-camx,y=wy-camy,start=state.px;

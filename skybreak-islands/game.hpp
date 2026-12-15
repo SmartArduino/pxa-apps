@@ -6,6 +6,7 @@
 namespace sky {
 
 enum class Phase { title, flight, ejection, parachute, pickup, rescued, lost, escort_lost, victory };
+enum class Loop : std::uint8_t { none, up, down };
 struct Input { float turn=0, climb=0; bool fire=false, boost=false, roll=false; };
 struct AirframeDamage {
     std::uint8_t port=0,starboard=0,body=0;
@@ -20,6 +21,7 @@ struct Craft {
     float elevator=0,rudder=0;
     AirframeDamage damage{};
     bool gear=false;
+    Loop loop=Loop::none;
 };
 struct Wingman {
     Craft craft;
@@ -55,6 +57,12 @@ struct Effect {
     float strength=1;
 };
 struct Wake { Vec left,right; float vapor=0; };
+struct DuelHud {
+    unsigned opponent_score=0,opponent_hull=0,seconds=180,result=0;
+    bool waiting=false,paused=false;
+    unsigned local_spawn=0,opponent_spawn=0;
+    unsigned opponent_missiles=0;
+};
 
 struct Game {
     const World& world;
@@ -62,6 +70,7 @@ struct Game {
     Sortie sortie=Sortie::patrol;
     Convoy convoy;
     Fleet fleet;
+    DuelHud duel;
     Craft player;
     Craft rescue_plane;
     Wingman wingman;
@@ -73,6 +82,7 @@ struct Game {
     float hatch=0;
     float exhaust_heat=0, hit_feedback=0, damage_feedback=0;
     float roll_rate=0,pitch_rate=0,yaw_rate=0,flight_path=0,side_slip=0;
+    float loop_remaining=0,loop_radius=0;
     bool boosted=false, wet=false, rescue_visible=false, airlift=false;
     std::array<Enemy,5> enemies{};
     std::array<Shot,32> shots{};
@@ -99,9 +109,11 @@ struct Game {
         sortie=mission;
         convoy={};
         fleet={};
+        duel={};
         elapsed=phase_time=shot_delay=missile_delay=invulnerable=wave_delay=wreck_time=0;
         speed=airframe(player.type).flight.cruise-2; energy=1; hull=5; rockets=4; score=wingman_score=0; wave=1;
         roll_rate=pitch_rate=yaw_rate=flight_path=side_slip=0;
+        loop_remaining=loop_radius=0;
         boosted=wet=rescue_visible=airlift=false;
         hatch=exhaust_heat=hit_feedback=damage_feedback=spray_timer=eject_smoke_timer=pilot_lean=0;
         effect_serial=0;
@@ -113,9 +125,11 @@ struct Game {
             enemies={};
             spawn_escort_wave();
         } else if (sortie==Sortie::fleet) reset_fleet();
+        else if (sortie==Sortie::duel) enemies={};
         else spawn_wave();
         const auto axes=attitude(player.yaw);
         wingman={};
+        if (sortie==Sortie::duel) wingman.hull=0;
         wingman.craft={player.pos-axes.right*31+axes.front*28+Vec{0,8,0},player.yaw,0,0,0,player.type};
         wingman.velocity=axes.front*speed;
     }
@@ -324,7 +338,8 @@ struct Game {
         shot_delay=.125f;
     }
     bool surface_aim() const {
-        return player.pitch<-.14f && player.pos.y < -player.pitch*880.f;
+        const float dive=-std::sin(player.pitch);
+        return dive>.14f && player.pos.y<dive*900.f;
     }
     bool launch_missile() {
         if (phase!=Phase::flight || !rockets || missile_delay>0 || fleet.deck.phase!=DeckPhase::free) return false;
@@ -441,6 +456,7 @@ struct Game {
         pilot_yaw=player.yaw;
         pilot_lean=0;
         wreck_velocity=attitude(player.yaw+side_slip,flight_path).front*speed;
+        player.loop=Loop::none;
         drift=wreck_velocity*.34f+Vec{0,40,0};
         wreck_time=7.2f;
         smoke_timer=0;
@@ -494,7 +510,60 @@ struct Game {
         }
     }
 
+    float planned_loop_radius() const {
+        return std::clamp(speed*.46f,36.f,74.f);
+    }
+
+    bool can_loop(Loop direction) const {
+        if (direction==Loop::none || phase!=Phase::flight || !hull || fleet.deck.phase!=DeckPhase::free ||
+            player.loop!=Loop::none || std::abs(player.pitch)>.48f || std::abs(player.bank)>.78f ||
+            speed<airframe(player.type).flight.cruise*.77f) return false;
+        const float excursion=2*planned_loop_radius();
+        constexpr float floor=World::highest_land+13.f;
+        constexpr float ceiling=412.f;
+        return direction==Loop::up ? player.pos.y>=floor && player.pos.y+excursion<=ceiling
+                                   : player.pos.y-excursion>=floor && player.pos.y<=ceiling;
+    }
+
+    bool begin_loop(Loop direction) {
+        if (!can_loop(direction)) return false;
+        player.loop=direction;
+        loop_radius=planned_loop_radius();
+        loop_remaining=2*pi;
+        side_slip=roll_rate=yaw_rate=pitch_rate=0;
+        return true;
+    }
+
+    void fly_loop(const FlightTuning& tuning,float dt) {
+        const float direction=player.loop==Loop::up ? 1.f : -1.f;
+        const float turn=std::min(loop_remaining,speed*dt/loop_radius);
+        const float half=direction*turn*.5f;
+        const auto tangent=attitude(player.yaw,flight_path+half).front;
+        player.pos+=tangent*(2*loop_radius*std::sin(turn*.5f));
+        flight_path=std::remainder(flight_path+2*half,2*pi);
+        const float deflection=std::min({1.f,(2*pi-loop_remaining+turn)*2.f,(loop_remaining-turn)*2.f});
+        const float target=flight_path+.055f*direction*deflection;
+        const float correction=std::remainder(target-player.pitch,2*pi);
+        player.pitch=std::remainder(player.pitch+correction*saturate(dt*18),2*pi);
+        player.bank=mix(player.bank,0.f,saturate(dt*6));
+        player.aileron=mix(player.aileron,0.f,saturate(dt*9));
+        player.rudder=mix(player.rudder,0.f,saturate(dt*9));
+        player.elevator=mix(player.elevator,direction*deflection,saturate(dt*12));
+        const float throttle=boosted ? tuning.boost : tuning.cruise;
+        speed=std::clamp(speed+dt*((throttle-speed)*1.16f-13.f*tangent.y-8.f),
+                         tuning.cruise*.67f,tuning.boost+9.f);
+        loop_remaining-=turn;
+        if (loop_remaining<=0) {
+            player.pitch=flight_path;
+            player.loop=Loop::none;
+        }
+    }
+
     void fly(Input in,const FlightTuning& tuning,float dt) {
+        if (player.loop!=Loop::none) {
+            fly_loop(tuning,dt);
+            return;
+        }
         const float ratio=speed/tuning.cruise;
         const int missing=player.damage.missing_tip;
         const float authority=mix(.39f,1.f,saturate((ratio-.47f)*1.95f))*(missing ? .86f : 1.f);

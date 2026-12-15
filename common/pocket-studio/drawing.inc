@@ -190,6 +190,36 @@ void raster(int x, int y, int w, int h, const uint16_t *p, int sw, int sh) {
             out[i] = row[columns[i]];
     }
 }
+#ifdef PXA_POCKET_FILL
+FrameSize frame_size() { return {viewport.width, viewport.height}; }
+void use_full_frame() { studio_background_filled = true; }
+void raster_backdrop(const uint16_t *pixels, int sw, int sh, int footer, uint16_t matte) {
+    if (!canvas || !pixels || sw <= 0 || sh <= 0) return;
+    const int w = viewport.width, h = viewport.height;
+    const int bottom = footer ? std::clamp(studio_y(HEIGHT - footer), 1, h) : h;
+    // A centered cover crop preserves the artwork's proportions across different screen shapes.
+    int src_w = footer ? std::clamp(sh * w / bottom, 1, sw) : sw;
+    int src_h = footer ? std::clamp(sw * bottom / w, 1, sh) : sh;
+    const int left = (sw - src_w) / 2, top = (sh - src_h) / 2;
+    int columns[pocket_ui::MAX_SURFACE_WIDTH];
+    for (int x = 0; x < w; ++x) columns[x] = left + x * src_w / w;
+    int previous = -1;
+    for (int y = 0; y < bottom; ++y) {
+        int sy = top + y * src_h / bottom;
+        uint16_t *row = canvas + y * w;
+        if (sy == previous) std::memcpy(row, row - w, w * sizeof(*row));
+        else if (!left && src_w == w) std::memcpy(row, pixels + sy * sw, w * sizeof(*row));
+        else {
+            const uint16_t *source = pixels + sy * sw;
+            for (int x = 0; x < w; ++x) row[x] = source[columns[x]];
+        }
+        previous = sy;
+    }
+    std::fill(canvas + bottom * w, canvas + h * w, matte);
+    studio_count = 0;
+    use_full_frame();
+}
+#endif
 void glow(int x, int y, int radius, uint16_t c, int intensity) {
     if (!canvas || radius < 1 || intensity < 1)
         return;

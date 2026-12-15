@@ -22,6 +22,10 @@ struct Lighting {
   uint8_t amount = 0; // 0..255, mixed against the original RGB565 palette.
   int key() const { return amount ? (int(color) << 8) | amount : 0; }
 };
+inline int sunset_minute(int season) {
+  constexpr int sunsets[]={1080,1140,1050,990};
+  return sunsets[season&3];
+}
 Lighting ambient_light(const State &s);
 uint16_t apply_light(uint16_t color, Lighting light);
 const char *calendar_event(int day, bool en=false);

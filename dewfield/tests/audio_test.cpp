@@ -24,7 +24,14 @@ extern "C" int32_t pxa_io(uint64_t,uint32_t op,uint8_t*data,uint32_t length){
 #include "../sound.inc"
 int main(){
  sound_ready=true;sound_session=0x100000001ull;
- play_effect(dewfield_audio::Sfx::Axe);assert(calls.size()==1&&calls.back().op==PXA_AUDIO_IO_PLAY_EFFECT&&calls.back().bytes[0]==2&&calls.back().bytes[1]==2);
+ for(auto effect:{dewfield_audio::Sfx::Swing,dewfield_audio::Sfx::Timber,dewfield_audio::Sfx::Pour,dewfield_audio::Sfx::Water,dewfield_audio::Sfx::Refill,dewfield_audio::Sfx::Crack}) {
+   play_effect(effect);
+   auto count=dewfield_audio::sounds[unsigned(effect)].count;
+   assert(calls.size()==1&&calls.back().op==PXA_AUDIO_IO_PLAY_EFFECT);
+   assert(calls.back().bytes[0]==count && calls.back().bytes.size()==4+14*count);
+   calls.clear();fake_now+=500000;
+ }
+ play_effect(dewfield_audio::Sfx::Axe);assert(calls.size()==1&&calls.back().op==PXA_AUDIO_IO_PLAY_EFFECT&&calls.back().bytes[0]==4&&calls.back().bytes[1]==2);
  play_effect(dewfield_audio::Sfx::Axe);assert(calls.size()==1);fake_now+=100000;
  legacy=true;play_effect(dewfield_audio::Sfx::Pick);assert(!effect_packets&&calls.size()==5);
  for(size_t i=2;i<calls.size();++i)assert(calls[i].op==PXA_AUDIO_IO_PLAY_TONE);

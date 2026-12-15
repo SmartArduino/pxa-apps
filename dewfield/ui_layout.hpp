@@ -25,26 +25,36 @@ struct Layout {
   int width, height;
   int navigation_left = 0, navigation_right = 0, navigation_bottom = 0;
   bool north_field = false;
-  int left_margin() const { return std::max(20, navigation_left + 6); }
-  int right_margin() const { return std::max(20, navigation_right + 6); }
-  int footer_margin() const { return std::max(14, navigation_bottom + 4); }
+  bool circular = false;
+  // The scene still fills the panel. Fit HUD rows to chords of the circle,
+  // keeping the same rectangles for drawing, hit testing and touch capture.
+  bool round_hud() const { return circular && std::min(width,height) >= 320; }
+  int left_margin() const { return std::max(round_hud()?36:20, navigation_left + 6); }
+  int right_margin() const { return std::max(round_hud()?36:20, navigation_right + 6); }
+  int footer_margin() const { return std::max(round_hud()?50:14, navigation_bottom + 4); }
   int tool_width() const {
     return std::min(32, (width - left_margin() - right_margin() - 4) / 7);
   }
-  Rect title_logo() const { return {(width - 174) / 2, 18, 174, 62}; }
+  Rect title_logo() const { return {(width - 174) / 2, round_hud()?34:18, 174, 62}; }
   int title_lift() const { return std::max(0,footer_margin()-24); }
   Rect title_enter() const {
     return {(width - 164) / 2, height - 54 - title_lift(), 164, 30};
   }
   int title_caption_y() const { return height - 18 - title_lift(); }
   Rect calendar() const {
+    if(round_hud())return {width/2-104,42,north_field?88:110,north_field?25:34};
     return north_field ? Rect{6, 5, std::min(88, width - 152), 25} : Rect{6, 5, 110, 34};
   }
   Rect header_button(int index) const {
+    if(round_hud())return {width/2+24+index*27,42,24,25};
     return {width - 84 + index * 27, 5, 24, 25};
   }
   Rect vitals() const {
+    if(round_hud())return {width/2+24,72,north_field?54:78,north_field?25:30};
     return north_field ? Rect{width - 142, 5, 54, 25} : Rect{width - 84, 35, 78, 30};
+  }
+  Rect region_label() const {
+    return round_hud()?Rect{width/2-104,80,112,18}:Rect{6,41,112,18};
   }
   Rect belt() const {
     int w = tool_width() * 7 + 4;

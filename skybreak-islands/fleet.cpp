@@ -55,7 +55,7 @@ void Game::reset_fleet() {
 bool Game::can_approach_deck() const {
     const auto& ship=fleet.units[0];
     if (phase!=Phase::flight || sortie!=Sortie::fleet || !ship.hull ||
-        fleet.deck.phase!=DeckPhase::free) return false;
+        fleet.deck.phase!=DeckPhase::free || player.loop!=Loop::none) return false;
     const Vec local=deck_local(ship,player.pos);
     return local.z>-615 && local.z<-138 && local.y>25 && local.y<185 &&
            std::abs(local.x-CarrierDeck::runway_x)<106 &&

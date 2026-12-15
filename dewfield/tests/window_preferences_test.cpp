@@ -5,12 +5,12 @@
 static int host_status;
 extern "C" int32_t pxa_call(uint32_t route,uint64_t token,const uint8_t *data,uint32_t size) {
   assert(route==(PXA_WINDOW_SERVICE|(PXA_WINDOW_CONFIGURE<<16))&&token==0);
-  assert(size==5&&pxa_load_u16(data)==0x8009&&pxa_load_u16(data+2)==1&&data[4]==2);
+  assert(size==5&&pxa_load_u16(data)==0x8009&&pxa_load_u16(data+2)==1&&data[4]==0);
   return host_status;
 }
 int main() {
-  dewfield_window::prefer_landscape();host_status=-3;
-  dewfield_window::prefer_landscape(); // Older Hosts ignore the optional preference.
+  dewfield_window::follow_system_orientation();host_status=-3;
+  dewfield_window::follow_system_orientation(); // Older Hosts ignore the optional preference.
   uint8_t bytes[124]{};size_t size;
   pxa_window_snapshot_t sample{};sample.revision=1;
   sample.logical_width=854;sample.logical_height=480;
@@ -35,5 +35,5 @@ int main() {
   event.opcode=PXA_WINDOW_METRICS_CHANGED;event.token=0;event.payload=bytes+4;event.payload_size=120;
   assert(dewfield_window::snapshot(event,77,result)&&result.logical_width==480&&result.system_bar_insets.bottom==24);
   event.service=9;assert(!dewfield_window::snapshot(event,77,result));
-  puts("PASS: optional landscape, rotated/square metrics and navigation insets with old and new SDKs");
+  puts("PASS: system orientation, rotated/square metrics and navigation insets with old and new SDKs");
 }

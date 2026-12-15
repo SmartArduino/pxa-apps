@@ -21,12 +21,38 @@ def native(image,size):
     assert bounds,'empty source sprite'
     return image.crop(bounds).resize(size,Image.Resampling.NEAREST)
 
-def held_tool(harvest,name,grade):
+def watering_frames(out,output,harvest):
+    # A can turns in depth. Keep the handle upright in the two foreshortened
+    # views and register the water to the outer edge of the brass rose.
+    # Each pose records (size, handle, outlet) on the original pixel grid.
+    poses={'hand': ((16,13),(6,1),(15,3)), 'tilt': ((16,14),(6,1),(15,5)),
+           'pour': ((16,14),(6,1),(15,8)),
+           'north': ((11,13),(5,6),(5,0)), 'south': ((11,13),(5,1),(5,12))}
+    for mirrored in (False,True):
+        frames=[]
+        for angle in range(16):
+            turn=(-angle if mirrored else angle)%16
+            name={0:'north',3:'tilt',4:'pour',8:'south'}.get(turn,'hand')
+            size,grip,tip=poses[name]
+            key='held_can0_'+('mirror_' if mirrored else '')+name
+            sign=-1 if mirrored else 1
+            if key not in output:
+                pose=Image.new('RGBA',(44,44))
+                image=pixel_art('can_'+name,size,harvest)
+                left=grip[0]
+                if mirrored:
+                    image=image.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                    left=size[0]-1-left
+                pose.paste(image,(22-left,22-grip[1]))
+                output[key]=compile_sprite(out,key,pose)
+            tx,ty=sign*(tip[0]-grip[0]),tip[1]-grip[1]
+            fx,fy=round(16*math.sin(angle*math.pi/8)),round(-16*math.cos(angle*math.pi/8))
+            frames.append(f'{{&{key},{tx},{ty},0,0,{fx},{fy}}}')
+        label='held_can0_'+('mirrors' if mirrored else 'frames')
+        out.write(f'inline constexpr HeldFrame {label}[]={{'+','.join(frames)+'};\n')
+
+def held_tool(name,grade):
     canvas=Image.new('RGBA',(44,44))
-    if name=='can':
-        can=pixel_art('can_hand',(18,14),harvest).transpose(Image.Transpose.ROTATE_90)
-        canvas.paste(can,(15,8))
-        return canvas,(20,8),(22,17),(0,-16)
 
     metal=[
         ('454453','68758a','a3b5c6','fff6dc'),
@@ -59,14 +85,20 @@ def held_tool(harvest,name,grade):
             '...##'])
         return canvas,(34,17),(25,18),(16,0)
     if name=='pick':
-        stamp(13,8,[
-            '.............dd','..........ddhbd','........ddhbsd',
-            '......ddhbbdd','....ddhbbssdd','...dhbbssddyg#',
-            '..dhbbssdd#gw#','.dhbdsdd..#ow#','.dbsdd...#lo#',
-            'dbsd.....#ow#','dsd......#ow#','dd.......#yg#',
-            '........#lo#','........#ow#','........#ow#',
-            '........#ow#','........#ww#','.........##'])
-        return canvas,(27,8),(24,17),(0,-16)
+        # The shaft passes through the centre of the arched head. The
+        # ferrule, end cap and both grips share column 22 at every grade.
+        stamp(13,5,[
+            '........###........',
+            '.....ddd#o#ddd.....',
+            '...ddhbbhhhbbhdd...',
+            '..dhbbbsdbdsbbbhd..',
+            '.dhbssddbsbddssbbd.',
+            'dbsddd.#dyd#.dddssd',
+            'dsd....#ygy#....dsd',
+            'dd......#l#......dd'])
+        stamp(21,13,['#lo#','#ow#','#lo#','#lo#','#ow#','#ow#',
+                     '#yg#','#ow#','#lo#','#lo#','#ow#','#ww#','.##'])
+        return canvas,(31,12),(22,16),(6,-15)
     stamp(20,9,[
         '..dddddddddd','.dhhhhhhhhbd','.dbbbbbbbbsd','..dsssssddd',
         '...dbsdd','...dbsd','...#yg#','...#gw#','..#lo#',
@@ -344,11 +376,13 @@ def main():
             im=pixel_art(name,size,harvest) if i<7 else native(cell,size)
             output[name]=compile_sprite(out,name,im)
             if name=='seeds':output['seed_handbag']=compile_sprite(out,'seed_handbag',pixel_art('seed_handbag',(10,11),harvest))
-            if name in ('hoe','axe','pick','can','rod'):
+            if name=='can':
+                watering_frames(out,output,harvest)
+            if name in ('hoe','axe','pick','rod'):
                 # All tools use the same real grip (22,22), with angle 0
                 # pointing north. Runtime never guesses an atlas-specific axis.
                 for grade in range(3 if name in ('axe','pick') else 1):
-                    canvas,tip,second,face=held_tool(harvest,name,grade)
+                    canvas,tip,second,face=held_tool(name,grade)
                     for mirror in (False,True):
                         keys=[];geometry=[]
                         for angle in range(16):

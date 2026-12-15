@@ -63,8 +63,7 @@ int movement_speed(const State &s) {
 Lighting ambient_light(const State &s) {
   if (indoors(s.region)) return {};
   struct Key { int minute, r, g, b, amount; };
-  constexpr int sunsets[] = {1080, 1140, 1050, 990};
-  int sunset = sunsets[season_of(s.day)];
+  int sunset = sunset_minute(season_of(s.day));
   const Key keys[] = {
       {0, 22, 30, 59, 160}, {300, 39, 48, 81, 115},
       {360, 209, 164, 131, 45}, {420, 236, 197, 143, 24},

@@ -34,14 +34,21 @@ void intro_next() {
   intro_elapsed=0;
   if(!intro_replay){state.intro=uint8_t(intro_scene);changed();}
 }
-farm_ui::Rect intro_next_button(){int bottom=HEIGHT-std::max(4,layout().navigation_bottom+4);return {WIDTH-116,bottom-28,102,22};}
-farm_ui::Rect intro_skip_button(){return {WIDTH>=400?6:WIDTH-66,6,60,24};}
+int intro_bottom(){auto ui=layout();return HEIGHT-std::max(ui.round_hud()?(HEIGHT < 336 ? 65 : 60):4,ui.navigation_bottom+4);}
+farm_ui::Rect intro_next_button(){
+  return {layout().round_hud()?WIDTH/2+17:WIDTH-116,intro_bottom()-28,102,22};
+}
+farm_ui::Rect intro_skip_button(){
+  if(layout().round_hud())return {WIDTH/2+48,60,60,24};
+  return {WIDTH>=400?6:WIDTH-66,6,60,24};
+}
 void draw_intro() {
-  int bottom=HEIGHT-std::max(4,layout().navigation_bottom+4);
-  bool landscape=WIDTH>=400;
+  int bottom=intro_bottom();
+  bool circle=layout().round_hud();
+  bool landscape=WIDTH>=400 && !circle;
   int dialogue_width=landscape?std::min(188,WIDTH*2/5):WIDTH;
   int image_w=landscape?WIDTH-dialogue_width:WIDTH;
-  int image_h=std::max(1,landscape?bottom+4:bottom-111);
+  int image_h=circle?HEIGHT:std::max(1,landscape?bottom+4:bottom-111);
   int source_w=opening_art::Width,source_h=opening_art::Height;
   bool wide=image_w*source_h>image_h*source_w;
   int crop_w=wide?source_w:source_h*image_w/image_h;
@@ -59,7 +66,13 @@ void draw_intro() {
   const auto &scene=Opening[intro_scene];
   const char *body=intro_skip?tr("Skip to your farm? Replay this story from the journal.","跳过演出，直接开始农场生活吗？以后可以在故事手册重看。"):
     english()?scene.en:scene.cn;
-  if(landscape) {
+  if(circle) {
+    int left=WIDTH/2-126;
+    panel(left+18,60,150,25);
+    fit_text(left+25,66,english()?scene.title_en:scene.title_cn,136,Sage);
+    panel(left,bottom-111,252,111);
+    paragraph(left+9,bottom-103,body,234,5,Text);
+  } else if(landscape) {
     panel(image_w+2,4,dialogue_width-6,bottom-4);
     paragraph(image_w+13,16,english()?scene.title_en:scene.title_cn,dialogue_width-26,2,Sage);
     line(image_w+13,46,WIDTH-14,46,Soft);
@@ -70,7 +83,7 @@ void draw_intro() {
     panel(4,image_h,WIDTH-8,111);
     paragraph(13,image_h+8,body,WIDTH-26,5,Text);
   }
-  int dots=landscape?image_w+14:14;
+  int dots=circle?WIDTH/2-110:landscape?image_w+14:14;
   for(int i=0;i<IntroScenes;++i)rounded_rect(dots+i*10,bottom-(landscape?43:16),5,5,i==intro_scene?Sage:Soft,1);
   auto next=intro_next_button();button(next.x,next.y,next.w,next.h,intro_skip?tr("CONFIRM SKIP","确认跳过"):intro_scene==IntroScenes-1?tr("WELCOME HOME","开始生活"):tr("NEXT / A","下一幕"));
 }

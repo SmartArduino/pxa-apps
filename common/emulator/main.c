@@ -853,7 +853,12 @@ static void finish_rom(void) {
 #ifdef EMU_ROM_CACHE_PREFIX_BYTES
         uint8_t *prefix = rom_cache_prefix;
         rom_cache_prefix = NULL;
-        error=emu_core_load_verified_source(&source,EMU_ROM_CACHE_BUDGET,prefix);
+#ifdef EMU_ROM_DISPLAY_BUDGET
+        const size_t cache_budget = EMU_ROM_DISPLAY_BUDGET(frame_bytes);
+#else
+        const size_t cache_budget = EMU_ROM_CACHE_BUDGET;
+#endif
+        error=emu_core_load_verified_source(&source,cache_budget,prefix);
 #else
         error=emu_core_load_source(&source,EMU_ROM_CACHE_BUDGET);
 #endif

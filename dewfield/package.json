@@ -13,14 +13,14 @@
     1
   ],
   "id": "pxa-dewfield",
-  "version": "0.23.6",
+  "version": "0.23.7",
   "name": "晴露农场 Dewfield",
   "description": "四人合作像素农场：局域网创建与发现、IP端口直连、网页加入，四季种植、村民故事和矿洞冒险。",
   "publisher": {
     "handle": "lucinhu",
     "display_name": "lucinhu"
   },
-  "release_sequence": 43,
+  "release_sequence": 44,
   "build": {
     "system": "cmake",
     "source_dir": ".",

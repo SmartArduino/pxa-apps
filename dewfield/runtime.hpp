@@ -9,6 +9,12 @@
 
 namespace pocket {
 inline int WIDTH = 240, HEIGHT = 240;
+// WIDTH/HEIGHT describe the UI. The camera can use a different pixel grid.
+inline int camera_width = 0, camera_height = 0;
+inline int world_width() { return camera_width ? camera_width : WIDTH; }
+inline int world_height() { return camera_height ? camera_height : HEIGHT; }
+inline int scene_x(int x) { return x * world_width() / WIDTH; }
+inline int scene_y(int y) { return y * world_height() / HEIGHT; }
 // PXA SDK 2.1's maximum single storage value; keep wire headers separate.
 constexpr size_t SAVE_CAPACITY = 2048;
 enum class Key : uint8_t {
@@ -54,6 +60,7 @@ void shade();
 bool using_controller();
 struct NavigationInsets {
   int left = 0, right = 0, bottom = 0;
+  bool circular = false;
 };
 NavigationInsets navigation_insets();
 void sprite(int x, int y, const sprites::Sprite &sprite);
