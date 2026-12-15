@@ -25,13 +25,30 @@ inline bool mine_floor(int depth,int x,int y) {
  if(depth<1||depth>MineFloors||unsigned(x)>=32||unsigned(y)>=24)return false;
  return bool(MineFloorRows[depth-1][y]&(1u<<x));
 }
-inline Point ore_tile(int i){constexpr int dx[]={-2,2,-1,2},dy[]={-1,1,2,-2};return {7+(i/4%3)*9+dx[i%4],(i/12?16:7)+dy[i%4]};}
-inline int ore_at(const State&s,int x,int y) {
- if(!in_mine(s)||!s.mine_depth)return -1;
- int col=x<12?0:x<21?1:2,row=y<12?0:1,dx=x-(7+col*9),dy=y-(row?16:7);
- int k=dx==-2&&dy==-1?0:dx==2&&dy==1?1:dx==-1&&dy==2?2:dx==2&&dy==-2?3:-1;
- if(k<0)return -1;int i=row*12+col*4+k;
- return s.mine_cleared[s.mine_depth-1]&(1u<<i)?-1:i;
+// Every pocket lies within the smallest chamber on every floor. Leave the
+// central axes free for travel and reserve (-2,1) for cave plants.
+inline Point ore_tile(int i, int depth) {
+  static constexpr Point pockets[][4] = {
+    {{-2,-1},{2,1},{-1,2},{2,-2}},
+    {{-2,-2},{-1,-2},{1,2},{3,-1}},
+    {{-3,-1},{2,-2},{-2,2},{1,-2}},
+    {{-1,-3},{2,1},{-1,2},{2,2}},
+    {{-2,-1},{1,3},{-2,2},{3,1}},
+    {{-3,1},{1,-2},{-2,-2},{2,-1}}
+  };
+  int room=i/4;
+  int pattern=(room*(depth%2?5:1)+depth+5+depth/6)%6;
+  Point p=pockets[pattern][i%4];
+  return {7+(room%3)*9+p.x,(room<3?7:16)+p.y};
+}
+inline int ore_at(const State &s,int x,int y) {
+  if(!in_mine(s)||!s.mine_depth)return -1;
+  int first=(y<12?0:12)+(x<12?0:x<21?4:8);
+  for(int i=first;i<first+4;++i) {
+    auto p=ore_tile(i,s.mine_depth);
+    if(x==p.x && y==p.y && !(s.mine_cleared[s.mine_depth-1]&(1u<<i)))return i;
+  }
+  return -1;
 }
 inline int ore_item(const State&s,int i) {
  unsigned h=mine_hash(s.mine_seed+s.mine_depth,i,91);
@@ -168,7 +185,10 @@ inline bool mine_tick(State&s,uint32_t elapsed) {
    continue;
   }
   m.cooldown=m.cooldown>elapsed?m.cooldown-elapsed:0;
-  if(dist<23&&!m.cooldown&&mine_line(s,m.x,m.y,s.px,s.py)){m.windup=400;continue;}
+  if(dist<23&&!m.cooldown&&mine_line(s,m.x,m.y,s.px,s.py)){
+    m.dir=std::abs(dx)>std::abs(dy)?(dx>0?1:3):(dy>0?2:0);
+    m.windup=400;continue;
+  }
   if(dist<=18||dist>128)continue;
   int speed=mob_type(s,i)==1?28:mob_type(s,i)==2?15:20;
   m.move_acc+=elapsed*speed;int amount=m.move_acc/1000;m.move_acc%=1000;

@@ -7,10 +7,10 @@
 namespace soil {
 constexpr int RootX = 8, RootY = 10;
 constexpr int root_x(int plot) {
-  return (farm::PlotX + plot % farm::PlotW) * farm::Tile + RootX;
+  return farm::plot_tile(plot).x * farm::Tile + RootX;
 }
 constexpr int root_y(int plot) {
-  return (farm::PlotY + plot / farm::PlotW) * farm::Tile + RootY;
+  return farm::plot_tile(plot).y * farm::Tile + RootY;
 }
 struct Colors {
   uint16_t tones[4], edge, lip, hole, clod;

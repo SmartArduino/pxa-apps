@@ -133,7 +133,7 @@ int main() {
   for (int y = 16; y < 20; ++y)
     for (int x = 25; x < 29; ++x)
       for (int xx = 0; xx < 16; ++xx)
-        assert(a.material(x * 16 + xx, y * 16) == Pond);
+        assert(a.material(x * 16 + xx, y * 16) == (farm::on_pier(x,y) ? Path : Pond));
   // Cleared objects never change the cached terrain material underneath.
   std::memset(s.cleared, 1, sizeof(s.cleared));
   b.build(s);
@@ -149,15 +149,11 @@ int main() {
   assert(corner.material(175, 175) == Pond);
   assert(corner.material(176, 176) == Pond);
   assert(corner.material(164, 164) == Grass);
-  const sprites::Sprite *actors[] = {
-      &sprites::south,  &sprites::south0, &sprites::south1, &sprites::south2,
-      &sprites::south3, &sprites::east,   &sprites::east0,  &sprites::east1,
-      &sprites::east2,  &sprites::east3,  &sprites::north,  &sprites::north0,
-      &sprites::north1, &sprites::north2, &sprites::north3, &sprites::west,
-      &sprites::west0,  &sprites::west1,  &sprites::west2,  &sprites::west3,
-  };
-  for (auto actor : actors)
-    joined(*actor);
+  for (int dir=0;dir<4;++dir) {
+    joined(art::person_sprite(dir));
+    joined(art::person_sprite(dir,true));
+    for (int id=0; id<4; ++id) joined(art::villager_sprite(id,dir));
+  }
   // Exercise the actual clipped blitter, shadows and poses with guarded
   // buffers.
   for (int width : {1, 7, 24, 67})

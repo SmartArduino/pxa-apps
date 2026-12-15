@@ -88,7 +88,309 @@ inline void paving(Raster&r,const paving_sprites::Image&image,int x,int y) {
     }
   }
 }
+inline void pier(Raster &ground, int center_x, int center_y) {
+  constexpr auto deep = rgb(41, 89, 101);
+  ground.rect(center_x-8,center_y+10,31,5,deep);
+  ground.rect(center_x+22,center_y-8,3,22,rgb(54,110,121));
+  for (int row : {-11,10}) {
+    ground.rect(center_x+19,center_y+row+3,9,1,rgb(114,175,161));
+    ground.rect(center_x+21,center_y+row+4,4,1,Cream);
+  }
+  grounded(ground,sprites::jetty,center_x,center_y);
+}
+inline void lily(Raster &ground, int left, int top, bool blossom) {
+  constexpr auto edge=rgb(41, 101, 92), leaf=rgb(107, 154, 73);
+  ground.rect(left-3,top+2,8,2,edge);
+  ground.rect(left-4,top,9,3,edge);
+  ground.rect(left-3,top-1,6,3,leaf);
+  ground.rect(left-2,top+1,6,1,leaf);
+  ground.rect(left-2,top-1,3,1,rgb(161,189,85));
+  if (!blossom) return;
+  ground.rect(left-2,top-3,5,3,rgb(202,108,110));
+  ground.rect(left-1,top-4,3,3,rgb(253,191,172));
+  ground.rect(left-2,top-3,1,2,Cream);
+  ground.rect(left+1,top-2,2,1,Cream);
+  ground.rect(left,top-2,1,1,Gold);
+}
+inline void meadow(Raster &ground, int season) {
+  if (season == 3) return;
+  for (auto center : {farm::Point{58,50}, farm::Point{127,228}, farm::Point{448,65},
+                      farm::Point{51,195}, farm::Point{132,169}, farm::Point{53,277},
+                      farm::Point{184,323}, farm::Point{311,322}, farm::Point{434,177}}) {
+    for (int stem=0;stem<22;++stem) {
+      auto seed=hash(center.x+stem,center.y);
+      int column=center.x+int(seed%37)-18;
+      int row=center.y+int((seed>>8)%17)-8;
+      int blade_height=2+(seed>>16)%3;
+      int side=stem%2?1:-1;
+      ground.line(column,row,column+side,row-blade_height,Green);
+      ground.rect(column-side,row-2,1,2,season==2?Gold:Leaf);
+      if (stem%6==0) {
+        ground.rect(column-1,row-4,3,2,seed%2 ? Cream : rgb(229,158,111));
+        ground.rect(column,row-4,1,1,Gold);
+      }
+    }
+    if (season != 2)
+      grounded(ground,hash(center.x,center.y)%2?sprites::clover:sprites::herbs,center.x,center.y+5);
+  }
+}
+inline void pond_garden(Raster &ground, int season) {
+  meadow(ground,season);
+  pier(ground,(farm::PierStart+farm::PierEnd+1)*farm::Tile/2,
+       farm::PierRow*farm::Tile+farm::Tile/2);
+  if (season != 3) {
+    lily(ground,446,240,season<2);
+    lily(ground,455,245,false);
+    lily(ground,419,315,false);
+    lily(ground,409,319,season<2);
+    lily(ground,469,295,false);
+  }
+  grounded(ground,sprites::cattails,403,230);
+  grounded(ground,sprites::cattails,473,257);
+  grounded(ground,sprites::cattails,386,316);
+  grounded(ground,sprites::cattails,461,336);
+  for (auto tuft : {farm::Point{382,233}, farm::Point{430,224}, farm::Point{461,227},
+                    farm::Point{477,275}, farm::Point{388,326}, farm::Point{436,335}}) {
+    for (int blade = -3; blade <= 3; ++blade) {
+      int height = 3 + hash(tuft.x+blade,tuft.y)%5;
+      ground.line(tuft.x+blade,tuft.y,tuft.x+blade*2,tuft.y-height,
+                  season==3 ? rgb(157,143,99) : blade%2 ? Green : Dark);
+      ground.rect(tuft.x+blade*2,tuft.y-height,1,2,season==3 ? Cream : Leaf);
+    }
+  }
+  if (season != 3) {
+    flower(ground,363,237,Cream);
+    flower(ground,358,240,Gold);
+    flower(ground,379,198,Cream);
+    flower(ground,373,201,rgb(238,157,119));
+  }
+  paving(ground,*paving_sprites::Stones[1],336,205);
+  paving(ground,*paving_sprites::Stones[2],345,215);
+  paving(ground,*paving_sprites::Stones[0],368,210);
+  paving(ground,*paving_sprites::Stones[3],344,260);
+  paving(ground,*paving_sprites::Stones[5],355,276);
+}
+// Place low details in groups. Leave the walkable gaps, the doorsteps and all
+// plantable cells clear, including the outer pixels of the sprite shadows.
+inline void garden_border(Raster &r,int x,int y,int length,int season) {
+  for (int n=0;n<length;++n) {
+    int left=x+n*9, height=5+int(hash(x+n,y)%3);
+    shadow_strip(r,left,y,10,2);
+    r.rect(left,y-height,9,height,Ink);
+    r.rect(left+1,y-height-1,7,height,rgb(116,89,61));
+    r.rect(left+1,y-height-1,6,2,rgb(222,184,118));
+    r.rect(left+1,y-height+1,4,2,rgb(174,141,95));
+    r.rect(left+5,y-2,2,1,rgb(145,118,81));
+    if(season==3) r.rect(left,y-height-2,7,2,rgb(224,233,220));
+    else if(n%3!=1) {
+      r.rect(left-1,y-height-2,4,3,rgb(67,98,41));
+      r.rect(left-1,y-height-2,2,2,Leaf);
+      r.rect(left+2,y-height-1,2,3,Green);
+      r.rect(left+3,y-height+2,1,2,Green);
+    }
+  }
+}
+inline void wash_line(Raster &r,int x,int y) {
+  for(int post : {x,x+47}) {
+    shadow_strip(r,post-2,y,7,2);
+    r.rect(post-1,y-23,4,23,Ink);
+    r.rect(post,y-22,2,21,farm_palette::Wood);
+    r.rect(post,y-21,1,11,Gold);
+    r.rect(post-2,y-21,5,2,farm_palette::WoodDark);
+  }
+  r.line(x+1,y-20,x+22,y-17,Ink);
+  r.line(x+23,y-17,x+47,y-20,Ink);
+  for(int n=0;n<3;++n) {
+    int left=x+6+n*13, top=y-19+(n==1);
+    auto cloth=n==0?rgb(250,224,176):n==1?rgb(133,196,194):rgb(215,111,82);
+    int height=n==1?13:9;
+    r.rect(left-1,top,11,height,rgb(123,79,59));
+    r.rect(left,top,9,height-1,cloth);
+    r.rect(left+1,top+1,1,height-3,blend(cloth,Cream,4));
+    r.rect(left+6,top,2,height-1,blend(cloth,Ink,2));
+    r.rect(left,top+height-3,9,1,n==0?Gold:Cream);
+    for(int i : {1,7})r.rect(left+i,top-2,1,3,farm_palette::WoodDark);
+  }
+}
+inline void district_details(Raster &ground,const farm::State &state) {
+  using namespace sprites;
+  int season=farm::season_of(state.day);
+  auto prop=[&](const Sprite &picture,int center,int feet) {
+    if (&picture!=&boat && &picture!=&lotus && &picture!=&shoal)
+      soft_ground_shadow(ground,center,feet,picture.w-4,3);
+    sprite(ground,picture,center-picture.w/2,feet-picture.h);
+  };
+  auto flowerbed=[&](int center,int feet) {
+    if (season!=3) prop(season==2?hedge:tulips,center,feet);
+  };
+  auto pool=[&](int center,int feet) {
+    if (season!=3) prop(lotus,center,feet);
+  };
+  switch (farm::Region(state.region)) {
+  case farm::Region::Farm:
+    wash_line(ground,34,153);
+    garden_border(ground,37,135,5,season);
+    garden_border(ground,423,98,5,season);
+    prop(hedge,27,166);
+    prop(fern,35,173);
+    prop(hedge,467,90);
+    prop(fern,419,92);
+    prop(hedge,136,294);
+    prop(fern,150,288);
+    prop(hedge,318,312);
+    prop(fern,302,315);
+    prop(hedge,361,342);
+    prop(fern,374,337);
+    prop(scarecrow,414,78);
+    prop(hay_bales,442,91);
+    prop(barrels,56,116);
+    flowerbed(54,130);
+    flowerbed(150,132);
+    flowerbed(330,133);
+    prop(fern,85,265);
+    prop(moss,51,240);
+    prop(hedge,442,141);
+    break;
+  case farm::Region::Town:
+    garden_border(ground,194,76,11,season);
+    garden_border(ground,43,244,5,season);
+    garden_border(ground,310,231,5,season);
+    prop(hedge,76,100);
+    prop(hedge,343,98);
+    prop(hedge,443,93);
+    prop(hedge,80,235);
+    prop(hedge,61,230);
+    prop(hedge,301,232);
+    prop(hedge,197,279);
+    prop(fern,188,285);
+    prop(fern,113,268);
+    prop(fern,319,97);
+    prop(fern,461,97);
+    prop(fern,443,283);
+    if(season!=3)wash_line(ground,266,295);
+    prop(barrels,459,253);
+    prop(violets,457,267);
+    prop(fruit_basket,64,111);
+    prop(hedge,157,192);
+    prop(hedge,184,192);
+    flowerbed(55,252);
+    flowerbed(75,253);
+    flowerbed(324,229);
+    flowerbed(338,225);
+    flowerbed(353,124);
+    prop(rushes,54,286);
+    pool(117,294);
+    prop(shoal,78,316);
+    prop(fern,146,308);
+    prop(hedge,450,146);
+    if (season!=3) {
+      prop(tulips,218,66);
+      prop(tulips,246,65);
+      prop(tulips,274,67);
+    }
+    break;
+  case farm::Region::Forest:
+    for(int i=0;i<6;++i) {
+      int x=304+i*22, y=33+int(hash(4,i)%9);
+      grounded(ground,rock_sprite(x,y),x,y);
+      if(i!=2&&i!=3)prop(moss,x+3,y+6);
+    }
+    for(auto p:{farm::Point{33,124}, {145,64}, {216,113}, {440,167},
+                {203,313}, {318,262}, {348,270}, {456,321}, {355,326}}) {
+      prop(hedge,p.x,p.y);
+      prop(fern,p.x-9,p.y+5);
+    }
+    prop(moss,297,54);
+    prop(hedge,323,50);
+    prop(fern,328,60);
+    prop(hedge,410,108);
+    prop(violets,433,177);
+    prop(toadstools,210,329);
+    prop(violets,352,284);
+    prop(fallen,125,254);
+    prop(toadstools,115,261);
+    prop(moss,147,316);
+    prop(moss,189,88);
+    prop(fern,200,94);
+    prop(fern,93,175);
+    prop(fern,150,172);
+    prop(fern,396,313);
+    prop(fern,334,102);
+    prop(fallen,435,251);
+    prop(fern,448,259);
+    prop(toadstools,413,256);
+    prop(rushes,169,139);
+    prop(shoal,94,138);
+    prop(shoal,49,273);
+    pool(181,114);
+    prop(barrels,404,64);
+    break;
+  case farm::Region::Lake:
+    prop(hedge,118,123);
+    prop(rushes,110,133);
+    prop(moss,108,288);
+    prop(rushes,131,312);
+    prop(rushes,302,150);
+    prop(hedge,316,296);
+    prop(fern,311,307);
+    prop(hedge,444,137);
+    garden_border(ground,438,145,4,season);
+    prop(fern,378,142);
+    // A mooring rope sags from the bow to the upstream post.
+    ground.line(322,149,331,170,rgb(97,65,42));
+    ground.line(331,170,343,179,rgb(97,65,42));
+    ground.line(323,149,332,170,rgb(233,184,116));
+    ground.line(332,170,344,179,rgb(233,184,116));
+    prop(boat,307,177);
+    prop(barrels,453,174);
+    prop(rushes,124,96);
+    prop(rushes,67,175);
+    prop(rushes,156,327);
+    prop(rushes,286,296);
+    prop(fern,186,43);
+    prop(moss,70,301);
+    prop(shoal,144,117);
+    prop(shoal,231,304);
+    prop(shoal,91,240);
+    pool(249,111);
+    pool(264,103);
+    pool(101,182);
+    pool(114,191);
+    pool(292,245);
+    pool(163,302);
+    flowerbed(371,261);
+    break;
+  case farm::Region::Orchard:
+    garden_border(ground,171,325,6,season);
+    garden_border(ground,318,150,4,season);
+    for(auto p:{farm::Point{49,78},{128,58},{183,316},{283,120},{334,144},
+                {414,307},{428,302},{376,262},{75,329}}) {
+      prop(hedge,p.x,p.y);
+      if(season==0)prop(violets,p.x+9,p.y+4);
+    }
+    prop(fruit_basket,177,315);
+    prop(hay_bales,202,311);
+    prop(fern,210,321);
+    prop(fern,362,150);
+    prop(scarecrow,114,293);
+    prop(hive,383,148);
+    prop(hive,410,148);
+    prop(fruit_basket,234,299);
+    prop(barrels,451,307);
+    prop(hedge,57,159);
+    prop(hedge,82,157);
+    prop(rushes,441,190);
+    pool(392,195);
+    flowerbed(380,233);
+    flowerbed(388,247);
+    flowerbed(178,78);
+    flowerbed(336,53);
+    break;
+  default:break;
+  }
+}
 inline void settlement_ground(Raster&r,const farm::State&s) {
+  district_details(r,s);
   if(s.region==unsigned(farm::Region::Town))paving(r,paving_sprites::Plaza,194,146);
   if(s.region==unsigned(farm::Region::Farm)) {
     // Loose stepping flags follow the actual narrow path, not a 3-column grid

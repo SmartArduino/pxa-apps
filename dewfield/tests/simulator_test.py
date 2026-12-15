@@ -11,6 +11,7 @@ import subprocess
 import time
 import zlib
 from PIL import Image
+from plot_save import plot_bytes
 
 p=argparse.ArgumentParser()
 p.add_argument('--package',type=Path,required=True)
@@ -21,6 +22,7 @@ p.add_argument('--title-only',action='store_true')
 p.add_argument('--valley-only',action='store_true')
 p.add_argument('--settlement-only',action='store_true')
 p.add_argument('--ground-art-only',action='store_true')
+p.add_argument('--fields-only',action='store_true')
 p.add_argument('--rooms-only',action='store_true')
 p.add_argument('--portals-only',action='store_true')
 p.add_argument('--animation-only',action='store_true')
@@ -148,14 +150,17 @@ def saved():
             if k=='dewfield.save.v1':values.append((gen,v))
     assert values,'No durable save'
     raw=max(values,key=lambda x:x[0])[1]
-    if len(raw)==960 and raw[:6]==b'DWF1\x0b\x00':
+    packed=plot_bytes(raw)
+    if packed:
         assert struct.unpack_from('<I',raw,956)[0]==fnv(raw[:956])
         expanded=bytearray(1280);expanded[:98]=raw[:98];expanded[4]=10
-        for i,v in enumerate(raw[98:178]):expanded[98+i*4:102+i*4]=bytes([v&1,(v>>1)&7,(v>>4)&7,v>>7])
-        expanded[418:1125]=raw[178:885];struct.pack_into('<I',expanded,1276,fnv(expanded[:1276]));raw=bytes(expanded)
+        for i,v in enumerate(packed[:80]):expanded[98+i*4:102+i*4]=bytes([v&1,(v>>1)&7,(v>>4)&7,v>>7])
+        tail=178 if raw[4]==11 else 242
+        expanded[418:1125]=raw[tail:tail+707];struct.pack_into('<I',expanded,1276,fnv(expanded[:1276]));raw=bytes(expanded)
     assert raw[:4]==b'DWF1' and len(raw) in (512,768,1280)
     result={k:struct.unpack_from(fmt,raw,offset)[0] for k,fmt,offset in [('day','<H',6),('energy','<B',10),('water','<B',11),('px','<H',18),('py','<H',20),('gold','<I',22),('shipping','<I',26),('earned','<I',30),('harvested','<I',34),('fish','<H',58),('wood','<H',60),('stone','<H',62)]}
     result.update(seeds=list(struct.unpack_from('<8H',raw,42))[::2],produce=list(struct.unpack_from('<8H',raw,42))[1::2],plots=[list(raw[98+i*4:102+i*4])for i in range(80)])
+    result['plots'].extend([v&1,(v>>1)&7,(v>>4)&7,v>>7] for v in packed[80:])
     if raw[4] >= 2:
         result.update(slots=list(raw[449:477]),active=raw[477],settings=raw[502],damage=list(raw[425:449]))
     if raw[4] >= 3:
@@ -300,17 +305,53 @@ try:
             fixture(mode);capture('walls-'+mode);stop()
         print('PASS: signed room-door navigation, lounge forecast, layout migration, wood doors open/half/closed, wall returns in six homes, cutaway and night lighting')
         raise SystemExit(0)
+    if args.fields_only:
+        assert args.fixture_tool
+        tap(cw//2,ch-38);key('Z')
+        for _ in range(5):time.sleep(.45);key('Z')
+        wait_for(lambda s:s['intro']==5,'opening complete');stop()
+        for mode,index in [('north',107),('woodland',139),('lakeside',159),('orchard',167)]:
+            raw=out/(mode+'.sav')
+            subprocess.run([str(args.fixture_tool.resolve()),'ground-till-'+mode,str(raw),str(out/'unused')],check=True)
+            replace_fixture(raw.read_bytes());start();tap(cw//2,ch-38)
+            initial=saved()
+            for tool in range(3):
+                if tool:tool_tap(tool)
+                world_tap(initial['px']//16-1,initial['py']//16)
+                time.sleep(.62)
+            capture('field-'+mode)
+            key('ENTER');time.sleep(.3)
+            final=saved()
+            assert final['plots'][index]==[1,1,0,1],(mode,final['plots'][index])
+            assert final['seeds'][0]==initial['seeds'][0]-1 and final['water']==initial['water']-1
+            stop();start();tap(cw//2,ch-38);key('ENTER');time.sleep(.3)
+            assert saved()['plots']==final['plots']
+            stop()
+        print('PASS: touch till/plant/water and restart on north, woodland, lake and orchard plots')
+        raise SystemExit(0)
     if args.ground_art_only:
         assert args.fixture_tool
         tap(cw//2,ch-38);key('Z')
         for _ in range(5):time.sleep(.45);key('Z')
         wait_for(lambda s:s['intro']==5,'opening complete');stop()
-        for mode in ('day','rain','night','town','lake','room'):
+        for mode in ('day','rain','night','pier','pier-night','pier-end','town','plaza','plaza-night','lake','room','north','woodland','lakeside','orchard'):
             raw=out/(mode+'.sav');meta=out/(mode+'.json')
             subprocess.run([str(args.fixture_tool.resolve()),'ground-'+mode,str(raw),str(meta)],check=True)
             replace_fixture(raw.read_bytes());start();tap(cw//2,ch-38);capture('ground-'+mode)
-            key('ENTER');time.sleep(.15);assert saved()['region']==json.loads(meta.read_text())['region'];stop()
-        print('PASS: signed PXA ground-art captures: populated crops/livestock, daylight, rain, night, plaza, lake and interior')
+            if mode=='plaza':
+                key('A');wait_for_panel('three-digit inventory');capture('bag-stacks')
+                key('W');capture('bag-stacks-page2');key('BACK')
+            key('ENTER');time.sleep(.15);snapshot=saved()
+            assert snapshot['region']==json.loads(meta.read_text())['region']
+            if mode in ('north','woodland','lakeside','orchard'):
+                assert len(snapshot['plots'])==176 and all(plot[1] for plot in snapshot['plots'][80:])
+            if mode.startswith('pier'):
+                expected_tile=(25,17) if mode=='pier-end' else (23,15)
+                assert (snapshot['px']//16,snapshot['py']//16)==expected_tile,mode
+            stop()
+        assert (out/'ground-pier.png').read_bytes()!=(out/'ground-pier-night.png').read_bytes()
+        assert (out/'ground-plaza.png').read_bytes()!=(out/'ground-plaza-night.png').read_bytes()
+        print('PASS: signed PXA farm, pier, daylight, rain, night, plaza, lake and interior')
         raise SystemExit(0)
     if args.settlement_only:
         assert args.fixture_tool
@@ -586,7 +627,7 @@ try:
             results[label]=v;stop()
         start();tap(cw//2,ch-38);v=persist();assert v['depth']==30 and v['best']==30 and v['sword_grade']==1 and v['mine_rewards']==1;stop()
         (out/'mines-report.json').write_text(json.dumps(results,ensure_ascii=False,indent=2)+'\n')
-        print('PASS: signed simulator wild chopping/restart, first mine entry, ore/forage, timed combat loot, confirmed descent, three biomes/journal and v10 restart')
+        print('PASS: signed simulator wild chopping/restart, first mine entry, ore/forage, timed combat loot, confirmed descent, three biomes/journal and restart')
         raise SystemExit(0)
     if args.actors_only:
         assert args.fixture_tool
@@ -709,9 +750,11 @@ try:
             if not run:
                 key('ENTER');tap(cw//2,(ch-180)//2+53+3*30)
                 mx,my=(cw-228)//2,(ch-210)//2
-                tap(mx+110,my+51+3*32);capture('auto-run-disabled');key('BACK')
+                tap(mx+110,my+47+3*23);capture('auto-run-disabled');key('BACK')
             key('ENTER');time.sleep(.2);before=saved();key('ENTER')
-            command('KEY_DOWN RIGHT');time.sleep(.8);command('KEY_UP RIGHT');time.sleep(.3)
+            # Measure over enough full tiles that finishing the current
+            # stride on key-up cannot dominate the speed ratio.
+            command('KEY_DOWN RIGHT');time.sleep(1.5);command('KEY_UP RIGHT');time.sleep(.3)
             key('ENTER');time.sleep(.2);after=saved();assert after['auto_run']==run
             assert after['energy']==before['energy'];distances.append(after['px']-before['px']);stop()
         assert distances[0]>distances[1]*1.4,(distances,samples)
@@ -724,14 +767,14 @@ try:
         key('ENTER');time.sleep(.4);saved();stop()
         raw=out/'npc.save';unused=out/'npc.csv'
         subprocess.run([str(args.fixture_tool.resolve()),'living-npc',str(raw),str(unused)],check=True)
-        replace_fixture(raw.read_bytes());start();tap(cw//2,ch-38,settle=0)
+        replace_fixture(raw.read_bytes());start();tap(cw//2,ch-38,settle=.25)
         images=[]
         for frame in range(12):
             capture('npc-walk-'+str(frame));images.append(Image.open(out/('npc-walk-'+str(frame)+'.png')).convert('RGB'));time.sleep(.005)
         # On the wide viewport this rectangle contains the moving village
         # elder, with no HUD, player or animated water in its bounds.
         assert args.width==800 and args.height==480
-        crops=[im.crop((150*scale,30*scale,250*scale,86*scale)).tobytes()for im in images]
+        crops=[im.crop((74*scale,72*scale,182*scale,107*scale)).tobytes()for im in images]
         assert len(set(crops))>=8,'Villager walking did not refresh smoothly'
         images[0].save(out/'villager-walk.gif',save_all=True,append_images=images[1:],duration=100,loop=0)
         stop();print('PASS: actual villager displacement and shared gait animate in the real simulator');raise SystemExit(0)
@@ -844,12 +887,13 @@ try:
             replace_fixture(raw.read_bytes());start();tap(cw//2,ch-38);time.sleep(2.4)
             key('RIGHT',.025)
             command('KEY_DOWN Z');time.sleep(.025);command('KEY_UP Z')
-            for i in range(7):
+            for i in range(12):
                 capture(f'tool-{label}-{i}');frames.append(Image.open(out/f'tool-{label}-{i}.png').convert('RGB'));time.sleep(.045)
             key('ENTER');time.sleep(.3);s=saved()
             if label!='rod':assert s['damage'][0 if label=='axe' else 1]==2,s
             stop()
         frames[0].save(out/'tool-actions.gif',save_all=True,append_images=frames[1:],duration=90,loop=0)
+        frames[0].save(out/'tool-actions.png',save_all=True,append_images=frames[1:],duration=80,loop=0)
         print('PASS: real simulator held copper axe/pick strikes, persistent damage and rod cast animation');raise SystemExit(0)
     if args.inventory_only:
         def persist():
@@ -877,7 +921,7 @@ try:
         # Pause row four opens the application's Settings page.
         tap(cw//2,(ch-180)//2+53+3*30)
         capture('settings')
-        for row in (0,1,2):tap(mx+110,my+51+row*32)
+        for row in (0,1,2):tap(mx+110,my+47+row*23)
         capture('settings-disabled');key('BACK')
         after=persist();assert after['settings']==0,after
         capture('controls-disabled')
@@ -915,7 +959,9 @@ try:
         time.sleep(.4);capture('cultivation-dry-wet')
         key('ENTER');time.sleep(.4)
         actual=saved()
-        assert all(p[0] for p in actual['plots'])
+        # This fixture tills only the original 10 x 8 field.
+        assert all(p[0] for p in actual['plots'][:80])
+        assert actual['plots'][80:]==[[0,0,0,0]]*96
         assert {p[1] for p in actual['plots']}=={0,1,2,3,4}
         assert {p[3] for p in actual['plots']}=={0,1}
         stop();print('PASS: actual simulator dry/wet cultivated soil, all crop species and growth stages');raise SystemExit(0)
@@ -924,7 +970,7 @@ try:
         for label in ['hoe','seeds','water']:
             if label!='hoe':key('W')
             command('KEY_DOWN Z');time.sleep(.035);command('KEY_UP Z')
-            for i in range(7):
+            for i in range(12):
                 capture(f'action-{label}-{i}')
                 frames.append(Image.open(out/f'action-{label}-{i}.png').convert('RGB'))
                 time.sleep(.04)
@@ -932,6 +978,7 @@ try:
         key('ENTER');time.sleep(.5);actual=saved()
         assert actual['seeds'][0]==11 and actual['water']==29 and actual['plots'][64][:2]==[1,1]
         frames[0].save(out/'planting-actions.gif',save_all=True,append_images=frames[1:],duration=70,loop=0)
+        frames[0].save(out/'planting-actions.png',save_all=True,append_images=frames[1:],duration=80,loop=0)
         stop();print('PASS: actual simulator hoe, planting and water animation captures with real state changes');raise SystemExit(0)
     if args.animation_only:
         all_frames=[]
@@ -960,14 +1007,17 @@ try:
                 replace_fixture(raw.read_bytes());start();tap(cw//2,ch-38);time.sleep(2.4);capture(label)
                 im=Image.open(out/(label+'.png')).convert('RGB');data=raw.read_bytes();px,py=struct.unpack_from('<HH',data,18)
                 camx=max(0,min(512-cw,px-cw//2));camy=max(0,min(384-ch,py-(ch-8)//2))
-                count=0
+                poses={}
                 for line in expected.read_text().splitlines():
-                    wx,wy,color=map(int,line.split(','));x,y=(wx-camx)*scale,(wy-camy)*scale
+                    tick,wx,wy,color=map(int,line.split(','));x,y=(wx-camx)*scale,(wy-camy)*scale
+                    errors=poses.setdefault(tick,[])
                     for dy in range(scale):
                         for dx in range(scale):
                             rr,gg,bb=im.getpixel((x+dx,y+dy));actual=((rr&248)<<8)|((gg&252)<<3)|(bb>>3)
-                            assert actual==color,(label,wx,wy,color,actual)
-                    count+=1
+                            if actual!=color:errors.append((wx,wy,color,actual))
+                best=min(poses,key=lambda t:len(poses[t]))
+                assert not poses[best],(label,best,poses[best][:4])
+                count=sum(line.startswith(f'{best},') for line in expected.read_text().splitlines())
                 checks.append(dict(scene=label,overlap_pixels=count));stop()
         (out/'layers.json').write_text(json.dumps(checks,indent=2)+'\n')
         print('PASS: real simulator foreground/background pixel checks for chest, well, house, villager, crops and sprinklers');raise SystemExit(0)

@@ -18,6 +18,12 @@ int main() {
   page=Page::Farm;state.px=23*16+8;state.py=15*16+8;farm::select_slot(state,6);dir=1;swing=0;
   int energy=state.energy,old_saves=saves;facing_action();
   assert(page==Page::Fishing&&state.energy==energy-4&&saves>old_saves);
+  int before_cast=shade_calls;
+  game::draw();
+  assert(shade_calls==before_cast&&swing);
+  game::tick(art::tool_anim::duration(6));
+  game::draw();
+  assert(shade_calls==before_cast+1&&!swing&&fishing.phase==farm::FishingSession::Phase::Waiting);
   facing_action();assert(fishing.phase==farm::FishingSession::Phase::Waiting);
   while(fishing.phase==farm::FishingSession::Phase::Waiting)game::tick(33);
   game::key(pocket::Key::A);assert(fishing.phase==farm::FishingSession::Phase::Reeling);

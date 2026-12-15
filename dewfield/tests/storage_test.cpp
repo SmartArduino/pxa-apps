@@ -8,7 +8,7 @@ using namespace farm;
 static void roundtrip(const State&s) {
  uint8_t canonical[SaveBytes],restored[SaveBytes],packed[StorageSaveBytes];State t;
  assert(encode(s,canonical,sizeof(canonical))==SaveBytes);
- assert(encode_storage(s,packed,sizeof(packed))==StorageSaveBytes&&packed[4]==11);
+ assert(encode_storage(s,packed,sizeof(packed))==StorageSaveBytes&&packed[4]==12);
  assert(decode(t,packed,sizeof(packed))&&encode(t,restored,sizeof(restored))==SaveBytes);
  assert(!std::memcmp(canonical,restored,sizeof(canonical)));
  assert(!encode_storage(s,packed,sizeof(packed)-1));

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Included inside game after the shared drawing helpers.
-farm_ui::Rect shipping_cell(int index) {auto m=layout().modal();return {m.x+12+(index%7)*29,m.y+64+(index/7)*26,27,24};}
+farm_ui::Rect shipping_cell(int index) {auto m=layout().modal();return {m.x+12+(index%7)*29,m.y+64+(index/7)*28,27,27};}
 farm_ui::Rect shipping_button(int index) {auto m=layout().modal();return {m.x+12+index*69,m.y+179,65,24};}
 void shipping_action(int choice) {
   int item=state.slots[shipping_selection];
@@ -22,9 +22,8 @@ void shipping_draw(int x,int y) {
     int slot=shipping_page*21+i;if(slot>=InventorySize)break;int item=state.slots[slot];auto r=shipping_cell(i);
     rounded_rect(r.x,r.y,r.w,r.h,slot==shipping_selection?Sage:farm_palette::Frame,3);
     rounded_rect(r.x+1,r.y+1,r.w-2,r.h-2,slot==shipping_selection?farm_palette::Selected:Soft,2);
-    if(item){item_icon(r.x+r.w/2,r.y+12,item);
-      if(item>=8){char count[8];std::snprintf(count,sizeof(count),"%u",item_count(state,item));int w=text_width(count);rect(r.x+r.w-w-1,r.y+12,w,12,Paper);text(r.x+r.w-w-1,r.y+12,count,Text);}if(!item_price(item))rect(r.x+3,r.y+r.h-3,r.w-6,1,Muted);}
-
+    inventory_item(r,item);
+    if(item&&!item_price(item))rect(r.x+2,r.y+r.h-4,4,1,Muted);
   }
   int item=state.slots[shipping_selection];char label[64];item_label(label,sizeof(label),item,false);
   std::snprintf(b,sizeof(b),"%s x%u / %uG",label,item_count(state,item),unsigned(item_price(item))*item_count(state,item));fit_text(x+12,y+149,b,202,Sage);
@@ -54,11 +53,11 @@ void shipping_tap(int px,int py) {
 struct FoodPreview {
   int x,y;
   void rect(int xx,int yy,int w,int h,uint16_t color){pocket::rect(x+xx*2,y+yy*2,w*2,h*2,color);}
-  void line(int x0,int y0,int x1,int y1,uint16_t color){int dx=std::abs(x1-x0),dy=-std::abs(y1-y0),sx=x0<x1?1:-1,sy=y0<y1?1:-1,error=dx+dy;for(;;){rect(x0,y0,1,1,color);if(x0==x1&&y0==y1)break;int e=error*2;if(e>=dy){error+=dy;x0+=sx;}if(e<=dx){error+=dx;y0+=sy;}}}
+
 };
 void food_preview(int x,int y,int item){
   rounded_rect(x-26,y-16,52,24,Border,8);rounded_rect(x-25,y-15,50,21,farm_palette::Brass,8);rounded_rect(x-22,y-13,44,16,Paper,7);
-  FoodPreview c{x,y};if(item>=12&&item<=15)art::produce(c,0,0,item-12);else art::food(c,0,0,item);
+  FoodPreview c{x,y};art::food(c,0,0,item);
 }
 void eat_action(bool confirm) {
   page=Page::Farm;

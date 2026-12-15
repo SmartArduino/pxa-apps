@@ -49,7 +49,7 @@ int main(int argc,char**argv) {
   uint8_t bytes[StorageSaveBytes];assert(encode_storage(s,bytes,sizeof bytes)==sizeof bytes&&decode(t,bytes,sizeof bytes));
   assert(t.appearance==gender&&t.character_chosen&&t.bait==999&&t.trash==997);
   // New semantic corruption must be rejected even with a recomputed checksum.
-  constexpr int appearance_at=SaveDataBytes-2-240;
+  constexpr int appearance_at=88+PlotCount*7/8+SaveDataBytes-418-2;
   bytes[appearance_at]=2;sign(bytes,sizeof bytes);assert(!decode(t,bytes,sizeof bytes));
   dewfield_net::Personal personal;personal.capture(s);t.appearance=1-gender;personal.install(t);assert(t.appearance==gender);
   dewfield_net::Pose pose,decoded;pose.appearance=gender;uint8_t wire[dewfield_net::PoseBytes];dewfield_net::encode_pose(pose,wire);

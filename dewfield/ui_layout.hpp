@@ -24,6 +24,7 @@ struct Rect {
 struct Layout {
   int width, height;
   int navigation_left = 0, navigation_right = 0, navigation_bottom = 0;
+  bool north_field = false;
   int left_margin() const { return std::max(20, navigation_left + 6); }
   int right_margin() const { return std::max(20, navigation_right + 6); }
   int footer_margin() const { return std::max(14, navigation_bottom + 4); }
@@ -36,11 +37,15 @@ struct Layout {
     return {(width - 164) / 2, height - 54 - title_lift(), 164, 30};
   }
   int title_caption_y() const { return height - 18 - title_lift(); }
-  Rect calendar() const { return {6, 5, 110, 34}; }
+  Rect calendar() const {
+    return north_field ? Rect{6, 5, std::min(88, width - 152), 25} : Rect{6, 5, 110, 34};
+  }
   Rect header_button(int index) const {
     return {width - 84 + index * 27, 5, 24, 25};
   }
-  Rect vitals() const { return {width - 84, 35, 78, 30}; }
+  Rect vitals() const {
+    return north_field ? Rect{width - 142, 5, 54, 25} : Rect{width - 84, 35, 78, 30};
+  }
   Rect belt() const {
     int w = tool_width() * 7 + 4;
     int left = left_margin(), usable = width - left - right_margin();

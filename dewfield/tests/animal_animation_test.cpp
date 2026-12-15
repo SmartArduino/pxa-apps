@@ -12,7 +12,7 @@ struct Canvas {
 int main(){
  using namespace animal_sprites;
  static_assert(StorageBytes<96*1024,"Keep all animal poses within the fixed guest budget");
- static uint16_t tint[65536];for(unsigned i=0;i<65536;++i)tint[i]=uint16_t(i^0xffff);
+ art::LightPalette tint;tint.build([](uint16_t color){return uint16_t(color^0xffff);});
  for(auto &f:frames)for(auto id:f.rows){assert(id<std::size(rows));const auto &row=rows[id];assert(row.start+row.count<=std::size(runs));int end=0;for(unsigned i=0;i<row.count;++i){auto &r=runs[row.start+i];assert(r.count&&r.x>=end&&r.x+r.count<=32&&r.offset+r.count<=std::size(pixels));end=r.x+r.count;}}
  for(int kind=1;kind<=5;++kind)for(int age=0;age<3;++age){
   farm::Animal a{uint8_t(kind),0,uint8_t(age==0?0:age==1?farm::Breeds[kind-1].young:farm::Breeds[kind-1].adult),70};
@@ -27,7 +27,7 @@ int main(){
    for(int y=0;y<28;++y)for(int x=0;x<32;++x){assert(east[y*32+x]==west[y*32+31-x]);assert(art::animal_hit(e,x,y)==bool(east[y*32+x]));assert(art::animal_hit(w,x,y)==bool(west[y*32+x]));if(y==26)contacts+=bool(east[y*32+x]);}
    assert(contacts>=2);assert(!art::animal_hit(e,-1,0)&&!art::animal_hit(e,32,27)&&!art::animal_hit(e,1,28));
    for(int x=0;x<32;++x)assert(!east[27*32+x]);
-   Pixels tinted{};art::Raster tr{tinted.data(),32,28,0,0,tint};art::animal_pixels(tr,e,16,27);
+   Pixels tinted{};art::Raster tr{tinted.data(),32,28,0,0,&tint};art::animal_pixels(tr,e,16,27);
    for(int i=0;i<32*28;++i)assert(tinted[i]==(east[i]?tint[east[i]]:0));
    for(auto &v:shadow)v=0x7bef;art::animal_shadow(sr,16,27,a,1,frame);
    for(int y=0;y<28;++y)for(int x=0;x<32;++x)if(shadow[y*32+x]!=0x7bef){assert(y==27&&east[26*32+x]);}

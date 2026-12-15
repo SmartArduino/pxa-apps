@@ -31,22 +31,37 @@ const Portal *portal_at(const State &s, int x, int y) {
 bool road_tile(uint8_t region,int x,int y) {
   switch(Region(region)) {
   case Region::Farm:
-    return (y==7 && x>=6) || (x==6 && y>=7 && y<=18) ||
-      (x==22 && y>=7 && y<=12) || (x==21 && y>=12 && y<=18) ||
-      (y==12 && x>=21&&x<=22) || (y==18 && x>=6&&x<=21) || (x==15&&y>=18) ||
-      (y==11 && x>=4&&x<=6) || (y==16 && x>=21&&x<=23) || (y==19 && x>=4 && x<=7) || (y==17 && x>=21 && x<=23);
+    return (x==NorthPath && y>=2 && y<=6) || (y==6 && (x==10||x==24)) ||
+      (y==7 && x>=6) || (x==6 && y>=7 && y<=18) ||
+      (x==24 && y>=7 && y<=10) || (x==23 && y>=10 && y<=13) ||
+      (y==13 && x>=21 && x<=23) || (x==21 && y>=13 && y<=18) ||
+      (y==18 && x>=6&&x<=21) || (x==15&&y>=18) ||
+      (y==11 && x>=4&&x<=6) || (y==19 && x>=4 && x<=7) ||
+      (y==PierRow && x>=21 && x<PierStart) || on_pier(x,y);
   case Region::Town:
-    return (y==19&&x>=11&&x<=25) || ((x==11||x==25)&&y>=12&&y<=19) || (y==12 && x>=7&&x<=24) || (x==15 && y>=7) ||
-      (y==7 && x>=1 && x<=24) || (x==9&&y==8) || ((x==7||x==24)&&y>=7&&y<=12) ||
-      (x>=12&&x<=18&&y>=9&&y<=15);
+    return (y==19&&x>=10&&x<=25) || ((x==14||x==22)&&y>=12&&y<=19) ||
+      (y==18&&(x==11||x==25)) || (y==12&&x>=7&&x<=24) ||
+      (x==15&&(y==8||y>=19)) || (y==7&&x>=1&&x<=24) || (x==9&&y==8) ||
+      ((x==7||x==24)&&y>=7&&y<=12) || (x>=12&&x<=18&&y>=9&&y<=15) ||
+      (x==7&&y>=13&&y<=16) || (y==16&&x>=5&&x<=7);
   case Region::Forest:
-    return (y==4&&x>=15&&x<=22)||(x==22&&y>=3&&y<=4)||y==12 || (x==15&&y<=20) || (x==22&&y>=12&&y<=20) ||
-      (y==20&&x>=15&&x<=22);
+    return (y==4&&x>=15&&x<=22)||(x==22&&y>=3&&y<=7) ||
+      (y==12&&(x<11||x>=15&&x<=23||x>=28)) ||
+      (y==11&&x>=10&&x<=15) || (y==13&&x>=23&&x<=28) ||
+      (x==15&&(y<=5 || y>=9&&y<=12)) || (x==14&&y>=5&&y<=9) ||
+      (x==21&&y>=7&&y<=12) || (x==22&&y==7) ||
+      (x==8&&y>=12&&y<=17) || (y==17&&x>=8&&x<=11);
   case Region::Lake:
-    return (y==12&&x>=21) || (x==26&&y>=9&&y<=12) || (x==24&&y>=9&&y<=17);
+    return (y==12&&x>=21) || (x==26&&y>=9&&y<=12) ||
+      (x==24&&y>=9&&y<=17) || (y==9&&x>=23&&x<=26) ||
+      (x==23&&y>=3&&y<=9) || (y==3&&x>=6&&x<=23) || (x==6&&y>=3&&y<=6);
   case Region::Orchard:
-    return (x==15&&y<=19) || (y==12&&x<=15) || ((y==9||y==19)&&x>=8&&x<=22) ||
-      ((x==8||x==22)&&y>=9&&y<=19);
+    return (x==15&&y<=10) || (y==12&&x<=12) || (y==11&&x>=12&&x<=16) ||
+      (y==9&&x>=8&&x<=15) || (y==19&&x>=10&&x<=18) ||
+      (x==8&&y>=9&&y<=12) || (x==6&&y>=12&&y<=14) ||
+      (x==16&&y>=10&&y<=15) || (x==15&&y>=15&&y<=19) ||
+      (y==10&&x>=16&&x<=22) || (x==22&&y>=9&&y<=12) ||
+      (y==13&&x>=3&&x<=6) || (y==13&&x>=22&&x<=26);
   default:return false;
   }
 }
@@ -107,10 +122,13 @@ Ground world_ground(const State &s, int x, int y) {
   } else if (r == Region::Lake) {
     if(x>=21&&x<=23&&y>=11&&y<=12)return Ground::Path;
     if(s.friend_chapter[1]>=2&&y==14&&x>=25&&x<=27)return Ground::Wall;
-    int left=y<8?7:y<12?4:y<17?3:6;
-    int right=y<8?17:y<12?20:y<17?21:18;
-    if (x>=left && x<=right && y>=4 && y<=20)
-      return Ground::Water;
+    // Two coves, a narrow spit beside the boat and a shallow southern shore.
+    // Only reclaim former water so that every old dry-land save stays valid.
+    if (y>=4 && y<=20) {
+      constexpr uint8_t left[] ={9,8,7,7,6,5,4,4,3,3,3,4,5,6,6,7,9};
+      constexpr uint8_t right[]={14,16,17,17,18,19,20,20,21,21,20,20,19,18,18,16,14};
+      if(x>=left[y-4]&&x<=right[y-4])return Ground::Water;
+    }
     if (road_tile(s.region,x,y))
       return Ground::Path;
   } else if (r == Region::Orchard) {

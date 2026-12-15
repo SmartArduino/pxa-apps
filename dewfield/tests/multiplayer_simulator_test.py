@@ -11,6 +11,7 @@ import struct
 import subprocess
 import time
 import zlib
+from plot_save import plot_bytes
 
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--runner',type=Path,required=True)
@@ -63,7 +64,7 @@ def save(name):
             if item==b'dewfield.save.v1':candidates.append((generation,value))
     return max(candidates,key=lambda item:item[0])[1] if candidates else b''
 def plots():
-    raw=save('host');return raw[98:178] if len(raw)==960 else b''
+    return plot_bytes(save('host'))
 def shot(name,label):control(name,'SCREENSHOT AFTER_PRESENT',label+'.png')
 try:
     start('host');tap('host',67,113)
@@ -85,15 +86,16 @@ try:
     tap('host',67,206);shot('host','four-farmers')
     # Use the actual delayed tool commit, then seed and water the same cell.
     key('guest1','Z')
-    until(lambda:len(plots())==80 and bool(plots()[63]&1),'guest tool reaches durable host state')
+    until(lambda:len(plots())==176 and bool(plots()[63]&1),'guest tool reaches durable host state')
     tilled=plots();time.sleep(.7);key('guest1','W');key('guest1','Z')
-    until(lambda:len(plots())==80 and bool((plots()[63]>>1)&7),'guest seed reaches host')
+    until(lambda:len(plots())==176 and bool((plots()[63]>>1)&7),'guest seed reaches host')
     planted=plots();time.sleep(.7);key('guest1','W');key('guest1','Z');shot('guest1','watering-input')
-    until(lambda:len(plots())==80 and bool(plots()[63]&128),'guest watering reaches host')
+    until(lambda:len(plots())==176 and bool(plots()[63]&128),'guest watering reaches host')
+    assert plots()[80:]==tilled[80:]==planted[80:]==bytes(96)
     shot('host','shared-cultivation');shot('guest1','guest-cultivation')
     # Guest storage remains its own untouched world throughout the visit.
     for name in ['guest1','guest2','guest3']:
-        raw=save(name);assert not raw or not raw[98+63]
+        raw=save(name);assert not raw or not plot_bytes(raw)[63]
     # Closing the host forces guests out safely and permits normal saving again.
     instances['host']['process'].terminate();instances['host']['process'].wait(timeout=10)
     # Exclude the intentionally stopped host from liveness checks.
@@ -101,7 +103,7 @@ try:
     time.sleep(1)
     for name in instances:
         key(name,'ENTER');shot(name,name+'-restored')
-        raw=save(name);assert not raw or not raw[98+63],name+' persisted the host farm'
+        raw=save(name);assert not raw or not plot_bytes(raw)[63],name+' persisted the host farm'
     (out/'result.json').write_text(json.dumps({'players':4,'discovery':True,'direct_ip':ip,'port':int(port),'guest_till_seed_water':True,'host_persistence':True,'guest_save_isolation':True},indent=2)+'\n')
     print('PASS: four signed instances, mDNS and direct IP, authoritative delayed tools/seed/water, durable host and guest save isolation')
 finally:

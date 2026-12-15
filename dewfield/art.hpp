@@ -26,10 +26,28 @@ constexpr uint16_t Ink = farm_palette::Ink, Earth = rgb(177, 119, 63),
                    Green = farm_palette::GrassDark,
                    Leaf = farm_palette::GrassLight, Dark = rgb(57, 78, 36),
                    Water = farm_palette::Water, Sky = rgb(175, 214, 183);
+struct LightPalette {
+  uint16_t red_green[2048], blue[32];
+  template <class Transform> void build(Transform transform) {
+    for (unsigned value=0;value<2048;++value)
+      red_green[value]=transform(value<<5)&0xffe0;
+    for (unsigned value=0;value<32;++value)
+      blue[value]=transform(value)&31;
+  }
+  uint16_t operator[](uint16_t color) const {
+    return red_green[color>>5] | blue[color&31];
+  }
+};
+struct Tint {
+  const LightPalette *palette;
+  constexpr Tint(const LightPalette *source=nullptr) : palette(source) {}
+  explicit operator bool() const {return palette!=nullptr;}
+  uint16_t operator[](uint16_t color) const {return (*palette)[color];}
+};
 struct Raster {
   uint16_t *p;
   int w, h, ox = 0, oy = 0;
-  const uint16_t *tint=nullptr;
+  Tint tint;
   // Scene shadows reference the already lit ground cache. Reusing that source
   // makes overlapping shadows a darkest-value union, without a mask buffer.
   const uint16_t *shadow_ground=nullptr;
@@ -37,12 +55,16 @@ struct Raster {
   int shadow_width=0,shadow_height=0,shadow_limit=3;
   bool shadow_diffuse=false;
   void rect(int x, int y, int ww, int hh, uint16_t c) {
-    if(tint)c=tint[c];
     x -= ox;
     y -= oy;
-    int ex = std::clamp(x + ww, 0, w), ey = std::clamp(y + hh, 0, h);
-    for (int yy = std::max(y, 0); yy < ey; ++yy)
-      std::fill(p + yy * w + std::clamp(x, 0, w), p + yy * w + ex, c);
+    int ex = std::min(x + ww, w), ey = std::min(y + hh, h);
+    x = std::max(0, x);
+    y = std::max(0, y);
+    if (ex <= x || ey <= y)
+      return;
+    if (tint) c = tint[c];
+    for (int row = y; row < ey; ++row)
+      std::fill(p + row * w + x, p + row * w + ex, c);
   }
   void outline(int x, int y, int w, int h, uint16_t c) {
     rect(x, y, w, 1, c);
@@ -51,10 +73,16 @@ struct Raster {
     rect(x + w - 1, y, 1, h, c);
   }
   void line(int x, int y, int xx, int yy, uint16_t c) {
+    x -= ox;
+    xx -= ox;
+    y -= oy;
+    yy -= oy;
+    if (tint) c = tint[c];
     int dx = std::abs(xx - x), dy = -std::abs(yy - y), sx = x < xx ? 1 : -1,
         sy = y < yy ? 1 : -1, e = dx + dy;
     for (;;) {
-      rect(x, y, 1, 1, c);
+      if (unsigned(x) < unsigned(w) && unsigned(y) < unsigned(h))
+        p[y * w + x] = c;
       if (x == xx && y == yy)
         break;
       int v = 2 * e;
@@ -105,6 +133,21 @@ inline void sprite(Raster &r, const sprites::Sprite &s, int x, int y,
   y -= r.oy;
   if (x >= r.w || y >= r.h || x + s.w <= 0 || y + s.h <= 0)
     return;
+  if (alpha == 8 && first_row <= 0 && last_row >= s.h &&
+      x >= 0 && y >= 0 && x + s.w <= r.w && y + s.h <= r.h) {
+    auto *origin = r.p + y * r.w + x;
+    for (unsigned index = 0; index < s.count; ++index) {
+      const auto &span = s.spans[index];
+      auto *dest = origin + span.y * r.w + span.x;
+      const auto *source = s.pixels + span.offset;
+      if (!r.tint)
+        std::copy_n(source, span.count, dest);
+      else
+        for (int pixel = 0; pixel < span.count; ++pixel)
+          dest[pixel] = r.tint[source[pixel]];
+    }
+    return;
+  }
   for (unsigned i = 0; i < s.count; ++i) {
     const auto &span = s.spans[i];
     if (span.y < first_row)
@@ -221,6 +264,18 @@ inline const sprites::Sprite &tree_sprite(int x, int y, int season = 0, int stag
   const sprites::Sprite *seeds[] = {&sprites::tree_seed0,&sprites::tree_seed1,&sprites::tree_seed2,&sprites::tree_seed3};
   if(stage==3) return sprites::tree_stump;
   if(stage==0) return *seeds[kind];
+  if (stage == 2) {
+    auto choice = hash(x,y) % 5;
+    if (season == 3 && choice < 3)
+      return kind == 2 ? sprites::grove_snow : sprites::grove_bare;
+    if (season == 2 && kind != 2 && choice < 3) return sprites::grove_maple;
+    if (kind == 2 && choice < 3) return sprites::grove_fir;
+    if (season == 0 || season == 1) {
+      if (kind == 3 && !season && choice < 3) return sprites::grove_blossom;
+      if (kind == 0 && choice < 3) return choice ? sprites::grove_oak : sprites::grove_willow;
+      if (kind == 1 && choice < 4) return choice < 2 ? sprites::grove_poplar : sprites::grove_birch;
+    }
+  }
   const sprites::Sprite *adult[4][4] = {
     {&sprites::oak,&sprites::oak_summer,&sprites::oak_fall,&sprites::oak_winter},
     {&sprites::birch,&sprites::birch_summer,&sprites::birch_fall,&sprites::birch_winter},
@@ -284,12 +339,20 @@ inline void board(Raster &r) {
   grounded(r, sprites::board, x, y);
 }
 inline void fence(Raster &r, int x, int y, int length) {
-  r.rect(x, y + 3, length, 2, rgb(119, 82, 44));
-  r.rect(x, y + 9, length, 2, rgb(154, 109, 54));
+  for (int level : {3,9}) {
+    r.rect(x+1,y+level,length,4,rgb(100,60,37));
+    r.rect(x+1,y+level,length,1,Gold);
+    r.rect(x+1,y+level+1,length,2,rgb(181,116,65));
+    for (int knot=6; knot<length-2; knot+=13)
+      r.rect(x+knot,y+level+2,3,1,rgb(151,90,46));
+  }
   for (int i = 0; i <= length; i += 16) {
-    r.rect(x + i, y, 3, 15, Ink);
-    r.rect(x + i, y, 2, 13, rgb(208, 163, 86));
-    r.rect(x + i, y, 2, 2, Cream);
+    r.rect(x+i-1,y+1,5,14,Ink);
+    r.rect(x+i,y,3,14,farm_palette::WoodDark);
+    r.rect(x+i,y+2,2,11,Earth);
+    r.rect(x+i,y+1,3,2,Gold);
+    r.rect(x+i,y+1,2,1,Cream);
+    for (int level : {4,10}) r.rect(x+i+1,y+level,1,1,Ink);
   }
 }
 inline void house(Raster &r, int x, int y, bool shop = false,
@@ -312,50 +375,7 @@ inline void leaf(Canvas &r, int x, int y, int flip = 1) {
   r.rect(x + flip * 2, y - 2, 3, 2, rgb(116, 160, 59));
   r.rect(x + flip * 2, y - 2, 2, 1, rgb(153, 180, 76));
 }
-template <class Canvas> inline void produce(Canvas &r, int x, int y, int type) {
-  if (type == 0) {
-    r.rect(x - 3, y - 3, 7, 5, rgb(152, 86, 71));
-    r.rect(x - 2, y - 4, 5, 6, rgb(245, 213, 170));
-    r.rect(x - 2, y - 3, 3, 3, rgb(255, 237, 196));
-    r.rect(x - 1, y + 2, 3, 2, rgb(215, 133, 116));
-    r.rect(x, y + 4, 1, 2, rgb(231, 167, 139));
-    leaf(r, x - 5, y - 8);
-    leaf(r, x + 2, y - 9, -1);
-    r.line(x, y - 5, x + 1, y - 12, Green);
-  } else if (type == 1) {
-    for (int i = 0; i < 3; ++i) {
-      int xx = x - 5 + i * 4, yy = y - 1 - (i % 2) * 2;
-      r.rect(xx, yy, 5, 3, rgb(128, 86, 44));
-      r.rect(xx + 1, yy - 1, 4, 3, rgb(209, 167, 89));
-      r.rect(xx + 1, yy - 1, 2, 1, rgb(239, 198, 122));
-      r.rect(xx + 3, yy, 1, 1, rgb(161, 116, 56));
-    }
-    leaf(r, x - 6, y - 6);
-    leaf(r, x + 3, y - 7, -1);
-    flower(r, x - 2, y - 12, rgb(226, 211, 182));
-  } else if (type == 2) {
-    for (int i = 0; i < 3; ++i) {
-      int xx = x - 5 + (i % 2) * 7, yy = y - 10 + (i / 2) * 8;
-      r.rect(xx, yy - 1, 4, 5, rgb(137, 56, 40));
-      r.rect(xx - 1, yy, 6, 3, rgb(181, 65, 40));
-      r.rect(xx, yy - 1, 4, 4, rgb(231, 96, 56));
-      r.rect(xx, yy, 2, 1, rgb(255, 169, 91));
-      r.rect(xx + 1, yy - 2, 2, 2, Green);
-    }
-  } else {
-    leaf(r, x - 8, y - 3);
-    leaf(r, x + 5, y - 4, -1);
-    r.rect(x - 5, y - 6, 11, 8, rgb(156, 81, 34));
-    r.rect(x - 4, y - 8, 9, 11, rgb(207, 113, 36));
-    r.rect(x - 2, y - 9, 5, 12, rgb(232, 151, 46));
-    r.rect(x - 5, y - 4, 1, 4, rgb(241, 161, 48));
-    r.rect(x - 3, y - 6, 1, 7, rgb(250, 181, 64));
-    r.rect(x + 1, y - 7, 1, 9, rgb(186, 91, 29));
-    r.rect(x + 4, y - 5, 1, 5, rgb(173, 87, 29));
-    r.rect(x - 1, y - 11, 3, 3, rgb(74, 108, 45));
-    r.rect(x, y - 12, 3, 2, rgb(108, 139, 53));
-  }
-}
+
 
 // A leaf grows from (x,y); its stem and stepped blade remain connected.
 inline void crop_leaf(Raster &r, int x, int y, int side) {
@@ -369,109 +389,39 @@ inline void crop_leaf(Raster &r, int x, int y, int side) {
   r.rect(x + (side > 0 ? 3 : -4), y - 3, 2, 1, rgb(148, 169, 72));
   r.line(x, y, x + side * 4, y - 2, rgb(81, 119, 45));
 }
-inline void crop_tomato(Raster &r, int x, int y) {
-  r.rect(x - 2, y - 1, 5, 3, rgb(131, 57, 36));
-  r.rect(x - 1, y - 2, 3, 4, rgb(206, 76, 40));
-  r.rect(x - 1, y - 1, 2, 1, rgb(242, 135, 65));
-  r.rect(x - 1, y - 3, 3, 1, rgb(75, 109, 40));
+inline const sprites::Sprite *crop_sprite(int type, int stage, bool ready) {
+  if (!ready && (stage == 0 || (stage == 1 && type != 0)))
+    return nullptr;
+  static constexpr const sprites::Sprite *plants[][2] = {
+      {&sprites::plant_0_0, &sprites::plant_0_1},
+      {&sprites::plant_1_0, &sprites::plant_1_1},
+      {&sprites::plant_2_0, &sprites::plant_2_1},
+      {&sprites::plant_3_0, &sprites::plant_3_1}};
+  return plants[type][ready];
 }
 inline void crop(Raster &r, int x, int y, int type, int stage, bool ready,
                  bool wet = false) {
-  const auto &earth = soil::colors(wet);
-  constexpr uint16_t stem = rgb(63, 94, 39);
-  r.rect(x - 1, y - 3, 2, 3, stem);
-  if (stage == 0 && !ready) {
+  if (const auto *plant = crop_sprite(type, stage, ready)) {
+    grounded(r, *plant, x, y);
+  } else if (stage == 0) {
+    r.rect(x - 1, y - 3, 2, 3, rgb(63, 94, 39));
     r.rect(x - 3, y - 4, 3, 2, rgb(96, 137, 48));
     r.rect(x + 1, y - 5, 3, 2, rgb(105, 145, 51));
     r.rect(x - 3, y - 4, 2, 1, rgb(153, 173, 76));
     r.rect(x + 2, y - 5, 2, 1, rgb(153, 173, 76));
-  } else if (stage == 1 && !ready) {
-    r.rect(x - 1, y - 7, 2, 7, stem);
+  } else {
+    r.rect(x - 1, y - 7, 2, 7, rgb(63, 94, 39));
     crop_leaf(r, x, y - 3, -1);
     crop_leaf(r, x, y - 5, 1);
-  } else if (type == 0) {
-    // Turnip: a leafy crown and only the shoulder of the root above soil.
-    crop_leaf(r, x, y - 4, -1);
-    crop_leaf(r, x, y - 4, 1);
-    crop_leaf(r, x, y - 7, -1);
-    crop_leaf(r, x, y - 8, 1);
-    r.rect(x - 1, y - 8, 2, 7, stem);
-    if (ready) {
-      r.rect(x - 3, y - 4, 7, 3, rgb(161, 101, 84));
-      r.rect(x - 2, y - 5, 5, 4, rgb(236, 215, 170));
-      r.rect(x - 2, y - 4, 2, 2, rgb(250, 233, 193));
-      r.rect(x + 1, y - 3, 2, 2, rgb(205, 159, 133));
-      r.rect(x - 2, y - 1, 5, 1, earth.clod);
-    }
-  } else if (type == 1) {
-    // Potatoes stay underground. The planted crop is a branching leafy bush.
-    r.rect(x - 1, y - 10, 2, 10, stem);
-    crop_leaf(r, x - 1, y - 3, -1);
-    crop_leaf(r, x + 1, y - 4, 1);
-    crop_leaf(r, x, y - 7, -1);
-    crop_leaf(r, x, y - 9, 1);
-    if (ready) {
-      r.line(x - 1, y - 6, x - 3, y - 10, stem);
-      r.rect(x - 4, y - 11, 3, 1, rgb(235, 218, 164));
-      r.rect(x - 3, y - 12, 1, 3, rgb(235, 218, 164));
-      r.rect(x - 3, y - 11, 1, 1, rgb(188, 142, 64));
-    }
-  } else if (type == 2) {
-    // Tomato: tied to a planted stake, with fruit attached to vine branches.
-    r.rect(x + 3, y - 19, 2, 19, rgb(112, 79, 44));
-    r.rect(x + 4, y - 18, 1, 17, rgb(178, 132, 69));
-    r.rect(x - 1, y - 15, 2, 15, stem);
-    crop_leaf(r, x, y - 5, -1);
-    crop_leaf(r, x, y - 10, 1);
-    crop_leaf(r, x, y - 14, -1);
-    r.rect(x, y - 11, 5, 1, rgb(179, 147, 85));
-    if (ready) {
-      r.line(x, y - 12, x - 4, y - 10, stem);
-      crop_tomato(r, x - 4, y - 8);
-      crop_tomato(r, x + 3, y - 12);
-      r.line(x, y - 7, x + 2, y - 6, stem);
-      crop_tomato(r, x + 2, y - 4);
-    } else {
-      r.rect(x - 4, y - 11, 3, 1, rgb(218, 176, 73));
-      r.rect(x - 3, y - 12, 1, 3, rgb(218, 176, 73));
-    }
-  } else {
-    // Pumpkin: a spreading vine and a heavy fruit resting directly on soil.
-    r.rect(x, y - 8, 1, 8, stem);
-    r.line(x, y - 1, x - 4, y - 4, stem);
-    r.line(x, y - 1, x + 4, y - 5, stem);
-    crop_leaf(r, x - 2, y - 4, -1);
-    crop_leaf(r, x + 2, y - 5, 1);
-    crop_leaf(r, x, y - 8, -1);
-    if (ready) {
-      r.rect(x + 1, y - 10, 2, 4, rgb(74, 98, 41));
-      r.rect(x - 2, y - 8, 6, 8, rgb(177, 96, 37));
-      r.rect(x - 4, y - 7, 9, 6, rgb(199, 113, 39));
-      r.rect(x - 5, y - 6, 11, 4, rgb(187, 101, 34));
-      r.rect(x - 3, y - 7, 6, 6, rgb(221, 139, 48));
-      r.rect(x - 2, y - 7, 1, 5, rgb(244, 173, 71));
-      r.rect(x + 1, y - 6, 1, 5, rgb(180, 95, 35));
-      r.rect(x + 4, y - 5, 1, 3, rgb(153, 80, 32));
-      r.rect(x - 3, y - 1, 7, 1, rgb(152, 86, 36));
-    }
   }
-  // The last stem pixel takes the earth's reflected color; no exposed roots.
   if (!(ready && (type == 0 || type == 3)))
-    r.rect(x - 1, y - 1, 2, 1, earth.clod);
+    r.rect(x - 1, y - 1, 2, 1, soil::colors(wet).clod);
 }
-inline const sprites::Sprite &person_sprite(int dir, int frame,
-                                            bool npc = false) {
-  const sprites::Sprite *elder[]={&sprites::villager_3_2,&sprites::villager_3_1,&sprites::villager_3_0,&sprites::villager_3_3};
-  const sprites::Sprite *standing[] = {&sprites::north, &sprites::east,
-                                       &sprites::south, &sprites::west};
-  const sprites::Sprite *walking[4][4] = {
-      {&sprites::north0, &sprites::north1, &sprites::north2, &sprites::north3},
-      {&sprites::east0, &sprites::east1, &sprites::east2, &sprites::east3},
-      {&sprites::south0, &sprites::south1, &sprites::south2, &sprites::south3},
-      {&sprites::west0, &sprites::west1, &sprites::west2, &sprites::west3}};
-  return *(npc     ? elder[dir&3]
-           : frame ? walking[dir & 3][(frame - 1) & 3]
-                   : standing[dir & 3]);
+inline const sprites::Sprite &person_sprite(int dir, bool feminine=false) {
+  static constexpr const sprites::Sprite *standing[][4] = {
+      {&sprites::north, &sprites::east, &sprites::south, &sprites::west},
+      {&sprites::female_north, &sprites::female_east, &sprites::female_south, &sprites::female_west}};
+  return *standing[feminine][dir & 3];
 }
 // Native furniture spans share the scene's lighting and integer pixel grid.
 // The Canvas overload is also used by the TV icon in the forecast dialog.
@@ -493,6 +443,7 @@ template<class Canvas>inline void furniture(Canvas&r,const furniture_sprites::Im
     }
   }
 }
+#include "pixel_fx.hpp"
 #include "world_art.hpp"
 #include "village_art.hpp"
 #include "valley_art.hpp"
@@ -505,37 +456,29 @@ inline void person_shadow(Raster &r, int x, int y, int dir, int frame,
   else if (frame||gait::feminine)
     gait::shadow(r, x, y, dir, frame);
   else
-    contact_shadow(r, person_sprite(dir, 0, npc), x, y);
+    contact_shadow(r, person_sprite(dir), x, y);
 }
 #include "tool_animation.hpp"
 inline void carry_item(Raster&r,int x,int y,int item,int selected) {
   if(item==2 || (item>=8 && item<=11)) {
     sprite(r,sprites::seed_handbag,x-sprites::seed_handbag.w/2,y-30-sprites::seed_handbag.h);
     (void)selected;
-  } else if(item>=12 && item<=15) {
-    constexpr int bottom[]={5,1,2,2};
-    produce(r,x,y-31-bottom[item-12],item-12);
-  }
-  else if(item>=16 && item<=18) {
-    const sprites::Sprite *items[]={&sprites::fish,&sprites::logs,&sprites::stones};
-    const auto &s=*items[item-16];sprite(r,s,x-s.w/2,y-30-s.h);
-  } else if (item >= 19 && item <= 47) food(r,x,y-31,item);
+  } else food(r,x,y-31,item);
 }
 inline void person(Raster &r, int x, int y, int dir, int frame,
                    bool npc = false, int swing = 0, int tool = 0,
-                   bool draw_shadow = true,int item = 0,int grade = 0,int selected = 0,bool fishing = false,tool_anim::Target target={},bool feminine=false) {
+                   bool draw_shadow = true,int item = 0,int grade = 0,int selected = 0,bool fishing = false,tool_anim::Target target={},bool feminine=false,uint32_t tick=0) {
   gait::AppearanceGuard appearance(feminine);
   if(draw_shadow) person_shadow(r,x,y,dir,frame,npc);
-  if(npc) {gait::draw(r,x,y,dir,frame,false,&villager_rig(3,dir));return;}
+  if(npc) {gait::draw(r,x,y,dir,frame,false,&villager_rig(3,dir),tick);return;}
   if(swing) tool_anim::use(r,x,y,dir,frame,tool,swing,grade,fishing,target);
-  else if(item==37){tool_anim::use(r,x,y,dir,frame,7,0,grade,false);}
+  else if(item==37){tool_anim::use(r,x,y,dir,frame,7,0,grade,false,{},tick);}
   else if(item==2 || item>=8) {
-    gait::draw(r,x,y,dir,frame,true);
-    carry_item(r,x,y,item,selected);
+    gait::draw(r,x,y,dir,frame,true,nullptr,tick);
+    carry_item(r,x,y+gait::sample(frame,dir,tick).bob,item,selected);
   } else if(item && item!=4) {
-    tool_anim::use(r,x,y,dir,frame,item-1,0,grade,fishing);
-  } else if(frame||feminine) gait::draw(r,x,y,dir,frame);
-  else grounded(r,person_sprite(dir,0),x,y);
+    tool_anim::use(r,x,y,dir,frame,item-1,0,grade,fishing,{},tick);
+  } else gait::draw(r,x,y,dir,frame,false,nullptr,tick);
 }
 inline void fence_shadow(Raster &r, int x, int y, int length) {
   for (int i = 0; i <= length; i += 16)
@@ -543,9 +486,10 @@ inline void fence_shadow(Raster &r, int x, int y, int length) {
 }
 inline void crop_shadow(Raster &r, int x, int y, int type, int stage,
                         bool ready) {
-  contact_patch(r, x, y, ready && type == 3 ? 7 : ready && type == 0 ? 5 : 2);
-  if (type == 2 && stage >= 2)
-    contact_patch(r, x + 4, y, 2);
+  if (const auto *plant = crop_sprite(type, stage, ready))
+    contact_shadow(r, *plant, x, y);
+  else
+    contact_patch(r, x, y, 2);
 }
 
 inline void chicken_shadow(Raster &r, int x, int y, int frame) {

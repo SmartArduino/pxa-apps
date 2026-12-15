@@ -47,7 +47,7 @@ int main(int argc,char**argv) {
  }
  // Characters are independent silhouettes, not four recolorings of the farmer.
  for(int a=-1;a<4;++a)for(int b=a+1;b<4;++b) {
-  const auto &sa=a<0?art::person_sprite(2,0):art::villager_sprite(a,2);
+  const auto &sa=a<0?art::person_sprite(2):art::villager_sprite(a,2);
   const auto &sb=art::villager_sprite(b,2);int different=0;
   for(int y=0;y<32;++y)for(int x=0;x<24;++x)different+=art::hit(sa,x,y)!=art::hit(sb,x,y);
   assert(different>=8);
@@ -81,10 +81,33 @@ int main(int argc,char**argv) {
   std::vector<uint16_t>p(240*176,art::Sky);art::Raster r{p.data(),240,176};
   for(int row=0;row<4;++row)for(int id=-1;id<4;++id){int x=(id+1)*48+24,y=row*44+37;auto*rig=id<0?nullptr:&art::villager_rig(id,row);art::gait::shadow(r,x,y,row,1,rig);art::gait::draw(r,x,y,row,1,false,rig);}
   ppm(std::string(argv[1])+"/characters.ppm",p,240,176,4);
+  p.assign(224*116,art::Sky);
+  r={p.data(),224,116};
+  const sprites::Sprite *icons[]={&sprites::hoe,&sprites::seeds,&sprites::can,&sprites::basket,
+                                 &sprites::axe,&sprites::pick,&sprites::rod,&sprites::chest};
+  for(int index=0;index<8;++index) {
+   const auto &icon=*icons[index];
+   art::sprite(r,icon,index*28+14-icon.w/2,14-icon.h/2);
+   art::crop(r,index*28+14,53,index/2,2+index%2,index%2);
+   for(int avatar=0;avatar<2;++avatar)
+    art::person(r,index*28+14,84+avatar*31,index/2,index%2?5:1,false,0,0,false,0,0,0,false,{},avatar);
+  }
+  ppm(std::string(argv[1])+"/native-pixels.ppm",p,224,116,5);
   p.assign(480*256,art::Sky);r={p.data(),480,256};
   for(int d=0;d<4;++d)for(int i=0;i<10;++i){int x=i*48+24,y=d*64+48;int rem=art::tool_anim::duration(4)*(9-i)/9;
    art::person(r,x,y,d,0,false,rem,4,false,5);r.rect(x-2+((d==1)-(d==3))*16,y+((d==2)-(d==0))*16-art::tool_anim::surface_offset(4),5,1,farm_palette::WoodDark);}
   ppm(std::string(argv[1])+"/axe-poses.ppm",p,480,256,2);
+  constexpr int phases[]={0,48,84,108,128,144,162,184,210,235,255};
+  constexpr int width=56*std::size(phases),height=56*7;
+  for(int direction=0;direction<4;++direction) {
+   p.assign(width*height,art::Sky);
+   r={p.data(),width,height};
+   for(int tool=0;tool<7;++tool)for(int index=0;index<int(std::size(phases));++index) {
+    int remaining=std::max(1,art::tool_anim::duration(tool)*(256-phases[index])/256);
+    art::person(r,index*56+20,tool*56+(direction==2?32:44),direction,0,false,remaining,tool,true,0,0,0,tool==6);
+   }
+   ppm(std::string(argv[1])+"/farm-actions-"+std::to_string(direction)+".ppm",p,width,height,2);
+  }
  }
  puts("PASS: registered blade contacts, exact east/west pixel mirrors, 16-step tool arcs, distinct NPC silhouettes and shared alternating rig animation");
 }

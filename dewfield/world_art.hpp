@@ -1,80 +1,35 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 // Included inside namespace art. All maps share the original compiled atlas.
-// Small hand-authored foods share the scene palette and an exact ground edge.
-// y is the bottom baseline, so backpack, carried and forage drawings agree.
-template<class Canvas> inline void food(Canvas &r, int x, int y, int item) {
-  if(item==46||item==47) {
-    r.rect(x-5,y-10,11,9,Ink);r.rect(x-4,y-9,9,7,item==46?rgb(164,116,74):rgb(110,132,120));
-    r.rect(x-4,y-11,9,3,item==46?Gold:rgb(165,181,158));
-    if(item==46){r.rect(x-2,y-7,4,2,rgb(225,153,117));r.rect(x+1,y-6,2,3,rgb(225,153,117));}
-    else {r.line(x-3,y-8,x+3,y-4,Ink);r.rect(x-2,y-2,5,1,Ink);}
-    return;
-  }
-  if(item>=38) {
-    if(item==43||item==44) {
-      r.rect(x-2,y-6,4,6,Ink);r.rect(x-1,y-5,2,4,Cream);
-      if(item==43){r.rect(x-6,y-10,12,5,Ink);r.rect(x-4,y-12,8,7,rgb(168,122,137));r.rect(x-5,y-9,10,2,rgb(194,151,156));r.rect(x-2,y-11,2,2,Cream);r.rect(x+3,y-8,2,1,Cream);}
-      else {r.rect(x-3,y-6,6,5,rgb(205,179,122));r.line(x,y-7,x-5,y-12,Leaf);r.line(x,y-7,x+5,y-13,Leaf);r.rect(x-5,y-13,4,2,rgb(179,206,133));r.rect(x+2,y-14,4,2,rgb(179,206,133));}
-    } else {
-      uint16_t c=item==38?rgb(83,91,83):item==39?rgb(192,118,66):item==40?rgb(137,173,173):item==41?Gold:item==42?rgb(176,143,193):rgb(124,158,106);
-      r.rect(x-5,y-7,10,7,Ink);r.rect(x-3,y-10,7,9,Ink);r.rect(x-4,y-6,8,5,c);r.rect(x-2,y-9,5,7,c);r.line(x-1,y-9,x-1,y-5,Cream);r.rect(x+2,y-3,2,2,Ink);
+inline void stamp(Raster &canvas, const sprites::Sprite &image, int left, int top) {
+  sprite(canvas, image, left, top);
+}
+template<class Canvas> inline void stamp(Canvas &canvas, const sprites::Sprite &image, int left, int top) {
+  if constexpr (requires { canvas.blit(image, left, top); }) {
+    canvas.blit(image, left, top);
+  } else {
+    for (int index = 0; index < image.count; ++index) {
+      const auto &span = image.spans[index];
+      for (int pixel = 0; pixel < span.count; ++pixel)
+        canvas.rect(left+span.x+pixel, top+span.y, 1, 1, image.pixels[span.offset+pixel]);
     }
-    return;
   }
-  if(item>=29) {
-    if(item==29||item==30||item==35||item==36) {
-      r.rect(x-3,y-8,6,8,Ink);r.rect(x-4,y-6,8,5,Ink);
-      r.rect(x-2,y-8,4,1,Cream);r.rect(x-3,y-7,6,6,item==30||item==36?rgb(187,207,164):Cream);
-      r.rect(x-2,y-7,2,4,rgb(250,235,194));r.rect(x+1,y-3,2,2,rgb(187,163,108));
-      if(item>=35){r.rect(x+2,y-10,3,2,Leaf);r.rect(x+3,y-11,1,4,Dark);}
-    } else if(item==31||item==32) {
-      r.rect(x-3,y-11,6,2,Ink);r.rect(x-4,y-8,8,8,Ink);r.rect(x-3,y-7,6,6,Cream);
-      r.rect(x-2,y-10,4,3,rgb(218,207,161));r.rect(x-3,y-6,6,2,item==31?rgb(109,151,161):rgb(150,153,95));r.rect(x-2,y-5,1,3,rgb(251,237,193));
-    } else if(item==33) {
-      r.rect(x-5,y-6,10,5,Ink);r.rect(x-4,y-8,8,8,Cream);r.rect(x-2,y-9,4,1,Cream);
-      for(int i=0;i<3;++i){r.line(x-4+i*3,y-6,x-1+i*3,y-3,rgb(184,164,119));r.line(x-4+i*3,y-3,x-1+i*3,y-6,rgb(207,189,142));}
-    } else {
-      r.rect(x-5,y-6,10,5,Ink);r.rect(x-4,y-8,8,8,rgb(178,99,74));r.rect(x-3,y-7,6,5,rgb(222,153,116));r.rect(x-1,y-5,3,2,Cream);
-    }
-    return;
-  }
-  if(item>=24&&item<=28) {
-    if(item==26||item==28) {
-      r.rect(x-5,y-7,11,6,Ink);r.rect(x-4,y-9,9,8,item==26?Earth:Cream);
-      for(int i=-2;i<=2;i+=2)r.line(x+i,y-7,x+i/2,y-2,item==26?Gold:rgb(175,144,113));
-    } else {
-      r.rect(x-2,y-6,5,6,Ink);r.rect(x-1,y-7,3,6,item==27?Cream:Green);
-      for(int i=-1;i<=1;++i){r.line(x,y-5,x+i*4,y-12,Leaf);r.rect(x+i*4-1,y-13,3,4,item==25?rgb(127,137,102):Green);}
-    }
-  } else if (item == 19) {
-    r.rect(x-4,y-9,9,7,Ink); r.rect(x-3,y-10,7,10,rgb(172,69,43));
-    r.rect(x-4,y-8,9,6,rgb(199,82,45)); r.rect(x-2,y-9,3,2,rgb(238,149,85));
-    r.rect(x,y-13,1,4,Earth); r.rect(x+1,y-12,4,2,Leaf);
-    r.rect(x-2,y-1,5,1,Earth);
-  } else if (item == 20) {
-    r.rect(x-2,y-7,5,7,Ink); r.rect(x-1,y-6,3,5,Cream);
-    r.rect(x-6,y-9,13,3,Ink); r.rect(x-4,y-12,9,6,rgb(150,92,52));
-    r.rect(x-5,y-9,11,3,rgb(188,126,69));
-    r.rect(x-2,y-11,2,2,Cream); r.rect(x+2,y-8,2,1,Gold);
-  } else if (item == 21) {
-    for (int i=0;i<3;++i) {
-      int xx=x+(i-1)*4, yy=y-(i==1?3:0);
-      r.rect(xx-2,yy-5,5,5,Ink);r.rect(xx-1,yy-5,3,4,rgb(139,76,93));
-      r.rect(xx-1,yy-5,1,1,rgb(210,140,143));
-    }
-    r.rect(x-2,y-10,5,2,Leaf);r.rect(x,y-9,1,3,Green);
-  } else if (item == 22) {
-    r.rect(x-7,y-10,15,5,Ink);r.rect(x-6,y-9,13,4,Earth);
-    r.rect(x-5,y-4,11,3,Ink);r.rect(x-6,y-6,13,3,Water);
-    r.rect(x-4,y-3,9,2,Cream);r.rect(x-4,y-8,9,2,Gold);
-    r.rect(x-2,y-8,2,1,Leaf);r.rect(x+2,y-7,2,1,Cream);
-  } else if (item == 23) {
-    r.rect(x-5,y-11,11,10,Ink);r.rect(x-4,y-10,9,8,rgb(165,80,53));
-    r.rect(x-5,y-13,11,3,Gold);r.rect(x-4,y-12,9,1,Cream);
-    r.rect(x-3,y-7,7,3,Cream);r.rect(x-1,y-6,3,1,rgb(167,85,50));
-    r.rect(x-3,y-9,1,2,rgb(223,158,102));
-  }
+}
+inline const sprites::Sprite *item_picture(int item) {
+  using namespace sprites;
+  static constexpr const Sprite *goods[] = {
+      &turnip, &potato, &tomatoes, &pumpkin, &river_fish, &timber, &quarry_stone,
+      &apple, &porcini, &berries, &stew, &preserves, &greens, &mint, &hazelnut,
+      &daikon, &shell, &chicken_egg, &duck_egg, &milk, &ewe_milk, &wool, &pork,
+      &fertile_chicken_egg, &fertile_duck_egg, nullptr, &vein_coal_icon, &vein_copper_icon,
+      &vein_iron_icon, &vein_gold_icon, &vein_amethyst_icon, &cave_cap, &glowroot, &jelly,
+      &bait_jar, &scrap_tin};
+  static_assert(sizeof(goods)/sizeof(*goods) == farm::ItemCount-11);
+  return item >= 12 && item <= farm::ItemCount ? goods[item-12] : nullptr;
+}
+template<class Canvas> inline void food(Canvas &canvas, int x, int y, int item) {
+  if (auto *picture = item_picture(item))
+    stamp(canvas,*picture,x-picture->w/2,y-picture->h);
 }
 inline void world_stove(Raster &r, int x, int y) {
   furniture(r,furniture_sprites::Stove,x,y);
@@ -128,6 +83,7 @@ inline void world_cabinet(Raster&r,int x,int y,int width=38) {
 }
 inline void world_fireplace(Raster&r,int x,int y,int frame) {
   furniture(r,furniture_sprites::Fireplace,x,y);
+  fx::flame(r,x,y-11,frame,9);
   int f=frame%3;
   r.rect(x-4,y-11-f,2,4+f,rgb(211,120,48));r.rect(x+1,y-13+f,2,5-f,Gold);
   r.rect(x-1,y-9,2,2,rgb(246,204,118));
@@ -153,13 +109,31 @@ inline void world_counter(Raster&r,int x,int y) {
   r.rect(x+136,y-28,28,3,farm_palette::WoodDark);r.rect(x+147,y-27,7,1,Gold);
 }
 inline void world_signpost(Raster&r,int x,int y,int direction) {
-  r.rect(x-2,y-13,5,13,Ink);r.rect(x-1,y-12,2,11,farm_palette::Wood);
-  r.rect(x-12,y-27,25,15,Ink);r.rect(x-11,y-26,23,13,farm_palette::Wood);
-  r.rect(x-10,y-26,21,1,Gold);r.rect(x-10,y-14,21,1,farm_palette::WoodDark);
-  int dx=(direction==1)-(direction==3),dy=(direction==2)-(direction==0);
-  r.line(x-4*dx,y-20-4*dy,x+4*dx,y-20+4*dy,Cream);
-  r.line(x+4*dx,y-20+4*dy,x+dx+2*dy,y-20+dy-2*dx,Cream);
-  r.line(x+4*dx,y-20+4*dy,x+dx-2*dy,y-20+dy+2*dx,Cream);
+  r.rect(x-2,y-15,5,15,Ink);
+  r.rect(x-1,y-14,3,13,farm_palette::WoodDark);
+  r.rect(x-1,y-12,1,10,Gold);
+  r.rect(x-4,y-2,2,2,Green);
+  r.rect(x+3,y-3,2,3,Leaf);
+  int forward_x=(direction==1)-(direction==3), forward_y=(direction==2)-(direction==0);
+  for (int row=-7; row<=7; ++row) {
+    int bevel=std::max(0,std::abs(row)-5);
+    int left=-11+bevel,right=11-bevel;
+    if (forward_x==1) right=13-std::abs(row);
+    if (forward_x==-1) left=-13+std::abs(row);
+    r.rect(x+left,y-20+row,right-left+1,1,Ink);
+    if (std::abs(row)<7)
+      r.rect(x+left+1,y-20+row,right-left-1,1,
+             row==-6 ? Gold : row==6 || row==0 ? farm_palette::WoodDark : farm_palette::Wood);
+  }
+  for (int nail : {-7,7}) {
+    r.rect(x+nail,y-23,1,2,Ink);
+    r.rect(x+nail,y-23,1,1,farm_palette::Soft);
+  }
+  for (int step=-4;step<=4;++step) {
+    int half=step<1?1:4-step;
+    r.line(x+step*forward_x-half*forward_y,y-20+step*forward_y-half*forward_x,
+           x+step*forward_x+half*forward_y,y-20+step*forward_y+half*forward_x,Cream);
+  }
 }
 
 inline void room_material(Raster&r,const room_wall_sprites::Material&m,int x,int y,int w,int h,int alpha=8) {

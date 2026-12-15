@@ -2,11 +2,7 @@
 #pragma once
 #include "core.hpp"
 namespace farm {
-enum class Region : uint8_t { Farm, Town, Forest, Lake, Home, Orchard, SeedShop, Lodge, Mine, SeedHome, CarpenterHome, FisherHome, ElderHome, Count };
 constexpr int RegionCount = int(Region::Count), NpcCount = 4;
-struct Point {
-  int x, y;
-};
 // Fixed north-up geography. Indoor destinations share their parent area.
 inline constexpr Point WorldMapPositions[]={{0,0},{1,0},{0,1},{-1,1},{0,0},{1,1},{1,0},{1,0},{0,1},{1,0},{1,0},{-1,1},{1,0}};
 struct Portal {

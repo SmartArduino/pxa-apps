@@ -14,10 +14,10 @@ int main(){
  for(auto kind:{Kind::Tree,Kind::Rock,Kind::Grass,Kind::House,Kind::Well,Kind::Chest,Kind::Crop,Kind::Animal,Kind::WorldNpc,Kind::Player,Kind::Sprinkler,Kind::Planter,Kind::Fence,Kind::Table,Kind::Workbench,Kind::Bed,Kind::Cabinet})
   q.add(kind,kind==Kind::House?32:72,kind==Kind::House?39:100,100);
  std::vector<uint16_t> base(W*H,Floor),a=base,b=base,c=base;
- std::vector<uint16_t> tint(65536);for(unsigned i=0;i<tint.size();++i)tint[i]=art::blend(i,art::rgb(40,53,70),3);
+ art::LightPalette tint;tint.build([](uint16_t color){return art::blend(color,art::rgb(40,53,70),3);});
  for(bool night:{false,true}){
   if(night)std::fill(base.begin(),base.end(),tint[Floor]);
-  a=b=c=base;art::Raster r{a.data(),W,H};bind(r,base.data());r.tint=night?tint.data():nullptr;r.shadow_diffuse=night;r.shadow_limit=night?2:3;
+  a=b=c=base;art::Raster r{a.data(),W,H};bind(r,base.data());r.tint=night?&tint:nullptr;r.shadow_diffuse=night;r.shadow_limit=night?2:3;
   q.shadows(r,s);q.shadows(r,s);b=a;r.p=c.data();
   for(unsigned i=0;i<q.count/2;++i)std::swap(q.entries[i],q.entries[q.count-1-i]);
   q.shadows(r,s);assert(c==a);r.p=a.data();q.shadows(r,s);assert(a==b);

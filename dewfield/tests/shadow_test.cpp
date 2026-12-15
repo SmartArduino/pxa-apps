@@ -44,8 +44,11 @@ static void actor_contacts() {
   state.py = Y;
   for (int dir = 0; dir < 4; ++dir)
     for (int frame = 0; frame < 9; ++frame) {
-      const auto &s = art::person_sprite(dir, frame);
-      compiled_contact(s);
+      if (!frame) {
+        compiled_contact(art::person_sprite(dir));
+        compiled_contact(art::person_sprite(dir,true));
+        for (int id=0;id<4;++id) compiled_contact(art::villager_sprite(id,dir));
+      }
       body.fill(0);
       art::Raster r{body.data(), W, H};
       art::person(r, X, Y, dir, frame, false, 0, 0, false);
@@ -266,7 +269,7 @@ static void procedural_contacts() {
       pixels.fill(0xabcd);
       art::Raster r{pixels.data() + 16, size.first, size.second, 3, 5};
       for (const auto *s :
-           {&sprites::cottage, &sprites::oak, &sprites::west2, &sprites::board})
+           {&sprites::cottage, &sprites::oak, &sprites::female_west, &sprites::board})
         art::contact_shadow(r, *s, x, 12);
       art::fence_shadow(r, x, -1, 48);
       for (int i = 0; i < 16; ++i) {

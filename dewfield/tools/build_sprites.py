@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Compile original RGBA characters and hand-authored tools to RGB565 horizontal spans, without runtime PNGs.
-
-The source alpha, authored silhouette and nearest-neighbor grid are preserved.
-Character animation uses individually authored directional contact/passing poses.
-"""
+"""Compile native character grids, terrain and tools into RGB565 horizontal spans."""
 from pathlib import Path
 from PIL import Image, ImageDraw
+from farmer_pixels import farmer
+from villager_pixels import villager
+from valley_sprites import valley_sprites
+from harvest_pixels import palette as harvest_palette, pixel_art
 import json
 import hashlib
 import colorsys
@@ -13,7 +13,6 @@ import math
 
 ROOT=Path(__file__).resolve().parents[1]
 SOURCE=ROOT/'art/world-v2'
-CHARACTER_PALETTE=None
 
 def native(image,size):
     image=image.convert('RGBA')
@@ -22,9 +21,62 @@ def native(image,size):
     assert bounds,'empty source sprite'
     return image.crop(bounds).resize(size,Image.Resampling.NEAREST)
 
+def held_tool(harvest,name,grade):
+    canvas=Image.new('RGBA',(44,44))
+    if name=='can':
+        can=pixel_art('can_hand',(18,14),harvest).transpose(Image.Transpose.ROTATE_90)
+        canvas.paste(can,(15,8))
+        return canvas,(20,8),(22,17),(0,-16)
+
+    metal=[
+        ('454453','68758a','a3b5c6','fff6dc'),
+        ('693b37','ad5832','ee9650','ffe29a'),
+        ('39495f','7794b4','cedeeb','fffef0'),
+    ][grade]
+    colors=dict(zip('dsbh',metal))
+    colors.update({'#':'40232a','w':'934325','o':'d87532','l':'ffbb5c',
+                   'g':'ed9f19','y':'ffec88','r':'bd4124'})
+    def stamp(left,top,rows):
+        for row,line in enumerate(rows):
+            for column,symbol in enumerate(line):
+                if symbol!='.':
+                    value=bytes.fromhex(colors[symbol])
+                    canvas.putpixel((left+column,top+row),(*value,255))
+    if name=='rod':
+        stamp(20,2,[
+            '........##','.....##ly#','....#lo##','...#lg#','...#ow#',
+            '..#lo#','..#ow#','..#yg#','..#ow#','.#lo#',
+            '.#ow#','.#ro#','.#yg#','.#ow###','.#w#hbhd',
+            '.#o#bggd','.#w#sggd','.#g#dsd','.#yo##','.#ow#',
+            '.#ow#','.#ow#','.#ww#','..##'])
+        return canvas,(29,2),(23,16),(0,-16)
+    if name=='axe':
+        stamp(17,12,[
+            '........ddd..ddd','.......dhbbddbbhd','.......dbssbbbbbhd',
+            '......ddssdssbbbbd','.......dddsssssbbh','.......#ygdsssssbh',
+            '......#ygw#dsssbbh','.....#low#..dsbbhd','.....#ow#....dhhd',
+            '....#low#.....dd','...#low#','...#ow#','..#low#','..#ww#',
+            '...##'])
+        return canvas,(34,17),(25,18),(16,0)
+    if name=='pick':
+        stamp(13,8,[
+            '.............dd','..........ddhbd','........ddhbsd',
+            '......ddhbbdd','....ddhbbssdd','...dhbbssddyg#',
+            '..dhbbssdd#gw#','.dhbdsdd..#ow#','.dbsdd...#lo#',
+            'dbsd.....#ow#','dsd......#ow#','dd.......#yg#',
+            '........#lo#','........#ow#','........#ow#',
+            '........#ow#','........#ww#','.........##'])
+        return canvas,(27,8),(24,17),(0,-16)
+    stamp(20,9,[
+        '..dddddddddd','.dhhhhhhhhbd','.dbbbbbbbbsd','..dsssssddd',
+        '...dbsdd','...dbsd','...#yg#','...#gw#','..#lo#',
+        '..#ow#','..#ow#','..#yg#','.#lo#','.#ow#','.#ow#',
+        '.#ww#','..##'])
+    return canvas,(29,9),(24,17),(0,-16)
+
 def rgb565(r,g,b):return ((r&248)<<8)|((g&252)<<3)|(b>>3)
 
-def grade_sprite(im,name,quantize=True):
+def grade_sprite(im,name):
     """Bound saturation and palette size offline; preserve the authored alpha."""
     foliage=name in ('oak','oak_summer') or name.startswith(('birch','pine','orchard','clover','daisies','herbs'))
     character=name.startswith(('south','north','east','west','villager','female_'))
@@ -47,11 +99,12 @@ def grade_sprite(im,name,quantize=True):
             rr=min(255,round(rr*1.025+2));gg=min(255,round(gg*1.005+1))
             bb=round(bb*(.92 if light>.55 else .96))
             target[x,y]=(rr,gg,bb,255);opaque.append((rr,gg,bb))
-    if not quantize:return graded
-    count=40 if name=='cottage' else 32 if character else 24
+    # The actors already have a shared, hand-picked palette. Quantizing the
+    # four views independently can shift the skin and hair when turning.
+    if character:return graded
+    count=40 if name in ('cottage','ranch_shed') else 24
     samples=Image.new('RGB',(len(opaque),1));samples.putdata(opaque)
     palette=samples.quantize(colors=count,method=Image.Quantize.MEDIANCUT,dither=Image.Dither.NONE)
-    if character and CHARACTER_PALETTE is not None:palette=CHARACTER_PALETTE
     mapped=graded.convert('RGB').quantize(palette=palette,dither=Image.Dither.NONE).convert('RGB')
     mapped.putalpha(graded.getchannel('A'))
     return mapped
@@ -69,10 +122,15 @@ def contact_profile(im,name):
         'oak':(27,64,55), 'oak_summer':(27,64,55),
         'oak_fall':(27,64,55), 'oak_winter':(27,64,55),
         'cottage':(48,88,72), 'rocks':(11,18,12), 'grass':(9,20,17),
-        'chest':(12,21,14), 'well':(16,33,27), 'board':(13,30,28),
+        'chest':(12,21,14), 'mine_chest':(12,21,14), 'well':(16,33,27), 'board':(13,30,28),
+        'ranch_shed':(31,49,47), 'cattails':(9,19,16), 'jetty':(24,16,25),
         'sprinkler':(8,18,15),
     }
     base=(12,30,29) if character else bases.get(name)
+    if name.startswith(('grove_', 'vein_')):
+        base=(36 if name=='grove_willow' else im.width//2,im.height,im.height-4)
+    if name.startswith('plant_'):
+        base=(im.width//2,im.height,im.height-2)
     if base is None and name.startswith(('oak_','birch','pine','orchard','rock_','clover','daisies','herbs','tree_seed','tree_stump')):
         base=(im.width//2,im.height,max(0,im.height-(8 if im.height>=30 and name.startswith(('oak_','birch','pine','orchard')) else 3)))
     if base is None:return (0,0),[]
@@ -104,43 +162,59 @@ def contact_profile(im,name):
     assert spans,'grounded sprite has no base'
     return (ax,ay),spans
 
-def compile_rig(out,name,im,runs,colors,shape=None):
+def compile_rig(out,name,im,runs,colors):
     npc=int(name.split('_')[1]) if name.startswith('villager_') else -1
     direction=name.removeprefix('female_') if npc<0 else ('south','east','north','west')[int(name[-1])]
-    hip=26 if npc in (0,3) else 23
+    # The flared hem stays on the torso. Only the boots travel below it.
+    skirt=npc in (0,3)
+    hip=27 if skirt else 23
     # Bind the neutral standing artwork to four independent limbs. Parts
     # reference the original RGB565 pixel array; no PNGs or runtime masks.
     assert im.size==(24,32), (name,im.size)
-    side=direction in ('east','west');parts={key:set() for key in ('body','arm0','arm1','leg0','leg1')}
-    pixels=(shape or im).load();lookup={};cloth=[];shirt=[]
+    side=direction in ('east','west')
+    # Parts may overlap. Each has its own source offsets so a raised hand
+    # reveals fabric instead of either a transparent notch or another hand.
+    parts={key:{} for key in ('body','arm0','arm1','leg0','leg1')}
+    def column(x):
+        return 23-x if direction=='west' else x
+    lookup={}
     for y,x,count,offset in runs:
         for i in range(count):
-            xx=x+i;lookup[xx,y]=offset+i;r,g,b,a=pixels[xx,y]
-            denim=b>r*1.08 and b>g*.95 if npc<0 else False
-            if 16<=y<=22:
-                if denim or (npc>=0 and 10<=xx<=14):cloth.append(colors[offset+i])
-                elif g>r*.85 and g>b*1.2 or npc>=0 or name.startswith('female_'):shirt.append(colors[offset+i])
+            xx=x+i
+            lookup[xx,y]=offset+i
+            # The grids all use the same seams, including indigo sleeves.
+            # The far arm and leg are mirrored in depth by the compositor.
             arm=None
-            end=24 if side else 23
-            if 16<=y<=end and not denim:
-                if side:
-                    if npc<0 and ((direction=='east' and xx<=12) or (direction=='west' and xx>=12)):arm=0
-                    elif npc>=0 and 16<=y<=23 and ((direction=='east' and xx<=12) or (direction=='west' and xx>=11)):arm=0
-                elif xx<=8:arm=0
+            if side and 16<=y<=24:
+                # On the last row the palm ends before the denim/apron.
+                if column(xx)<=(11 if y==24 else 12):arm=0
+            elif not side and 16<=y<=23:
+                if xx<=8:arm=0
                 elif xx>=15:arm=1
-            if arm is not None:parts['arm'+str(arm)].add((xx,y))
-            elif y>=hip:
-                parts['leg0' if side or xx<12 else 'leg1'].add((xx,y))
-            else:parts['body'].add((xx,y))
-    if side:parts['arm1']=parts['arm0'];parts['leg1']=parts['leg0']
+            if arm is not None:
+                parts['arm'+str(arm)][xx,y]=offset+i
+                # Front/back cuff outlines also close the waistband.
+                if side or y!=23 or xx not in (8,15):continue
+            key='body' if y<hip else 'leg0' if side or xx<12 else 'leg1'
+            parts[key][xx,y]=offset+i
+    if side:
+        # Row 25 is the first complete row below the hand. Continue its
+        # outline and fabric up under the wrist, following the hip or flare.
+        seam=min(column(x) for x,y in lookup if y==25)
+        fabric=parts['body' if skirt else 'leg0']
+        for y,left,end in ((23,9,13),(24,8 if skirt else seam,12)):
+            for x in range(left,end):
+                fabric[column(x),y]=lookup[column(seam+x-left),25]
+        parts['arm1']=parts['arm0']
+        parts['leg1']=parts['leg0']
     for part,points in parts.items():
         spans=[];rows=[0]
         for y in range(32):
             xx=0
             while xx<24:
                 if (xx,y) not in points:xx+=1;continue
-                first=xx;off=lookup[xx,y];xx+=1
-                while xx<24 and (xx,y) in points and lookup[xx,y]==off+xx-first:xx+=1
+                first=xx;off=points[xx,y];xx+=1
+                while xx<24 and points.get((xx,y))==off+xx-first:xx+=1
                 spans.append((y,first,xx-first,off))
             rows.append(len(spans))
         assert spans and len(spans)<256,(name,part)
@@ -150,27 +224,37 @@ def compile_rig(out,name,im,runs,colors,shape=None):
         if part!='body':
             out.write(f'inline constexpr uint8_t {key}_rows[]={{'+','.join(map(str,rows))+'};\n')
             out.write(f'inline constexpr Bone {key}_bone={{&{key},{key}_rows}};\n')
-    from collections import Counter
-    cloth_color=Counter(cloth).most_common(1)[0][0]
-    shirt_color=Counter(shirt).most_common(1)[0][0]
+    # Sample the actual shirt and waistband, avoiding outlines and hands.
+    def sample(x,y):
+        return colors[lookup[column(x),y]]
+    cloth_color=sample(14,22)
+    shirt_color=sample(10 if side else 7,17)
     ends=[max(y for x,y in parts['arm'+str(i)]) for i in range(2)]
     out.write(f'inline constexpr Rig {name}_rig={{&{name}_body,{{&{name}_arm0_bone,&{name}_arm1_bone}},{{&{name}_leg0_bone,&{name}_leg1_bone}},{{{ends[0]},{ends[1]}}},{cloth_color},{shirt_color},{str(side).lower()},{hip}}};\n')
 
-def compile_sprite(out,name,im,shape=None):
+def compile_sprite(out,name,im):
     im=grade_sprite(im,name)
     w,h=im.size
     pixels=im.load();colors=[];runs=[]
+    # Full-size cave props keep the atlas artwork. The sampled perimeter
+    # sometimes lands inside a highlight instead of on its dark outline.
+    cave_prop = (name.startswith('vein_') and not name.endswith('_icon')) or name in ('descend','ascend','brazier')
     for y in range(h):
         x=0
         while x<w:
             if pixels[x,y][3]<160:x+=1;continue
             start=x;offset=len(colors)
             while x<w and pixels[x,y][3]>=160:
-                colors.append(rgb565(*pixels[x,y][:3]));x+=1
+                color=rgb565(*pixels[x,y][:3])
+                if cave_prop and (x==start or x+1==w or y==0 or y+1==h or
+                                  pixels[x+1,y][3]<160 or pixels[x,y-1][3]<160 or pixels[x,y+1][3]<160):
+                    color=rgb565(190,66,27) if name=='brazier' and y<11 else rgb565(61,37,51)
+                colors.append(color)
+                x+=1
             runs.append((y,start,x-start,offset))
     out.write(f'inline constexpr uint16_t {name}_pixels[]={{'+','.join(map(str,colors))+'};\n')
     out.write(f'inline constexpr Span {name}_spans[]={{'+','.join('{'+','.join(map(str,r))+'}'for r in runs)+'};\n')
-    if name in ('south','east','north','west') or name.startswith(('villager_','female_')):compile_rig(out,name,im,runs,colors,shape)
+    if name in ('south','east','north','west') or name.startswith(('villager_','female_')):compile_rig(out,name,im,runs,colors)
     anchor,contact=contact_profile(im,name)
     shadow='nullptr'
     if contact:
@@ -179,53 +263,6 @@ def compile_sprite(out,name,im,shape=None):
         shadow='&'+name+'_shadow'
     out.write(f'inline constexpr Sprite {name}={{{w},{h},{len(runs)},{name}_spans,{name}_pixels,{anchor[0]},{anchor[1]},{shadow}}};\n')
     return dict(width=w,height=h,opaque_pixels=len(colors),spans=len(runs),colors=len(set(colors)),ground_anchor=anchor,contact_spans=len(contact))
-
-def character_poses(sheet):
-    """Uniform scale per row; align the hair centre and planted boot baseline.
-
-    The scale is shared by ALL views and poses. Never stretch width or resize
-    each pose to its own rectangle: that produces a breathing/tall character.
-    """
-    cells={}
-    for row,direction in enumerate(('south','east','north','west')):
-        for col in range(5):
-            cell=sheet.crop((col*sheet.width//5,row*sheet.height//4,
-                             (col+1)*sheet.width//5,(row+1)*sheet.height//4))
-            mask=cell.getchannel('A').point(lambda a:255 if a>=160 else 0)
-            cells[direction,col]=(cell,mask.getbbox())
-    front=cells['south',0][1]
-    scale=28/(front[3]-front[1])
-    images={}
-    for (direction,col),(cell,bounds) in cells.items():
-        x0,y0,x1,y1=bounds
-        body=cell.crop(bounds)
-        width,height=round(body.width*scale),round(body.height*scale)
-        body=body.resize((width,height),Image.Resampling.NEAREST)
-        # Arms may protrude on either side. Register the head, not the outer
-        # silhouette, to keep the torso centred during the counter-swing.
-        hair=cell.getchannel('A').crop((x0,y0,x1,y0+round((y1-y0)*.40)))
-        hair_bounds=hair.point(lambda a:255 if a>=160 else 0).getbbox()
-        centre=(hair_bounds[0]+hair_bounds[2])/2
-        canvas=Image.new('RGBA',(24,32))
-        canvas.paste(body,(12-round(centre*scale),30-height))
-        name=direction+('' if col==0 else str(col-1))
-        images[name]=canvas
-    return images
-
-def opposite_contacts(sheet):
-    images={}
-    for column,direction in enumerate(('east','north','west')):
-        cell=sheet.crop((column*sheet.width//3,0,(column+1)*sheet.width//3,sheet.height))
-        mask=cell.getchannel('A').point(lambda a:255 if a>=160 else 0)
-        x0,y0,x1,y1=mask.getbbox();body=cell.crop((x0,y0,x1,y1))
-        scale=28/(y1-y0)
-        hair=mask.crop((x0,y0,x1,y0+round((y1-y0)*.4))).getbbox()
-        centre=(hair[0]+hair[2])/2
-        body=body.resize((round(body.width*scale),28),Image.Resampling.NEAREST)
-        canvas=Image.new('RGBA',(24,32))
-        canvas.paste(body,(12-round(centre*scale),2))
-        images[direction+'_opposite']=canvas
-    return images
 
 def main():
     output={}
@@ -250,92 +287,68 @@ def main():
                             px[x,y]=(r,g,b,a)
                     output['oak_'+season]=compile_sprite(out,'oak_'+season,variant)
                     trees['oak_'+season]=variant
-        global CHARACTER_PALETTE
-        actors=character_poses(Image.open(SOURCE/'farmer-gba-v5.png').convert('RGBA'))
-        actors.update(opposite_contacts(Image.open(SOURCE/'farmer-opposite-contact-v5.png').convert('RGBA')))
-        # One palette across all twenty poses prevents colour flicker at
-        # animation boundaries. All grading and palette work remains offline.
-        samples=[]
-        for name,im in actors.items():
-            samples.extend(px[:3] for px in grade_sprite(im,name,False).getdata() if px[3]>=160)
-        pixels=Image.new('RGB',(len(samples),1));pixels.putdata(samples)
-        CHARACTER_PALETTE=pixels.quantize(colors=32,method=Image.Quantize.MEDIANCUT,dither=Image.Dither.NONE)
-        for name,im in actors.items():output[name]=compile_sprite(out,name,im)
-        CHARACTER_PALETTE=None
-        # Independent identities, one four-view palette and the same gait phase.
-        sheet=Image.open(SOURCE/'villagers-v2.png').convert('RGBA')
-        for row in range(4):
-            poses=[]
-            for col in range(4):
-                cell=sheet.crop((col*sheet.width//4,row*sheet.height//4,(col+1)*sheet.width//4,(row+1)*sheet.height//4))
-                bounds=cell.getchannel('A').point(lambda a:255 if a>=160 else 0).getbbox()
-                poses.append(cell.crop(bounds))
-            height=26 if row==3 else 28
-            scale=height/poses[0].height
-            samples=[]
-            registered=[]
-            for col,body in enumerate(poses):
-                w,h=round(body.width*scale),round(body.height*scale)
-                canvas=Image.new('RGBA',(24,32))
-                canvas.paste(body.resize((w,h),Image.Resampling.NEAREST),(12-w//2,30-h))
-                registered.append(canvas)
-                samples.extend(px[:3] for px in grade_sprite(canvas,f'villager_{row}_{col}',False).getdata() if px[3]>=160)
-            colors=Image.new('RGB',(len(samples),1));colors.putdata(samples)
-            CHARACTER_PALETTE=colors.quantize(colors=32,method=Image.Quantize.MEDIANCUT,dither=Image.Dither.NONE)
-            for col,im in enumerate(registered):
+        # Only neutral art is stored. All walking and idle frames are posed
+        # on this exact grid in gait.hpp, including the equipped variants.
+        for col,direction in enumerate(('south','east','north','west')):
+            output[direction]=compile_sprite(out,direction,farmer(direction))
+            for row in range(4):
                 name=f'villager_{row}_{col}'
-                output[name]=compile_sprite(out,name,im)
-        CHARACTER_PALETTE=None
+                output[name]=compile_sprite(out,name,villager(row,direction))
         out.write('inline constexpr const Sprite &villager=villager_3_0;\n')
         output['villager']={**output['villager_3_0'],'alias':'villager_3_0'}
         atlas=Image.open(SOURCE/'props.png').convert('RGBA')
+        harvest=harvest_palette(Image.open(SOURCE/'harvest-v3.png').convert('RGBA'))
+        for key,surface in valley_sprites(SOURCE):
+            output[key]=compile_sprite(out,key,surface)
+        pond=Image.open(SOURCE/'pondside.png').convert('RGBA')
+        for key,box,size in (
+            ('ranch_shed',(32,75,656,525),(63,49)),
+            ('chest',(819,194,1121,450),(24,21)),
+            ('jetty',(192,681,465,1148),(48,32)),
+            ('cattails',(784,709,1094,1054),(18,19))):
+            source=pond.crop(box)
+            if key=='jetty':
+                surface=Image.new('RGBA',size)
+                boards=source.transpose(Image.Transpose.ROTATE_90)
+                surface.paste(boards.resize((48,22),Image.Resampling.NEAREST),(0,6))
+                pen=ImageDraw.Draw(surface)
+                for edge in (0,47):
+                    pen.line((edge,6,edge,27),fill='#593624')
+                for row,shade in [(5,'#663c28'),(6,'#f3be76'),(26,'#91542e'),(27,'#623525')]:
+                    pen.line((0,row,47,row),fill=shade)
+                post=pond.crop((164,644,239,783)).resize((7,12),Image.Resampling.NEAREST)
+                for column in (1,40):
+                    for row in (0,20):
+                        surface.paste(post,(column,row),post)
+            else:
+                surface=source.resize(size,Image.Resampling.NEAREST)
+            if key=='chest':
+                pen=ImageDraw.Draw(surface)
+                pen.rectangle((10,9,13,11),fill='#673f23')
+                pen.rectangle((11,9,12,10),fill='#edb34b')
+                pen.line((9,14,11,16,14,13),fill='#486023',width=2)
+                pen.line((12,15,14,13),fill='#9db740')
+            output[key]=compile_sprite(out,key,surface)
+        for kind,(young,ripe) in enumerate([((11,10),(13,14)),((12,11),(14,14)),
+                                              ((12,14),(14,17)),((13,10),(15,13))]):
+            for stage,size in enumerate([young,ripe]):
+                key=f'plant_{kind}_{stage}'
+                output[key]=compile_sprite(out,key,pixel_art(key,size,harvest))
         props=[('hoe',(20,20)),('axe',(19,21)),('pick',(22,21)),('can',(23,21)),('seeds',(16,20)),('rod',(21,25)),('basket',(22,19)),('chest',(24,21)),('rocks',(23,18)),('grass',(18,20)),('well',(32,33)),('board',(27,30)),('logs',(20,17)),('stones',(20,16)),('sprinkler',(16,18)),('fish',(22,15))]
         for i,(name,size)in enumerate(props):
             col,row=i%4,i//4
             cell=atlas.crop((col*atlas.width//4,row*atlas.height//4,(col+1)*atlas.width//4,(row+1)*atlas.height//4))
-            im=native(cell,size)
+            if name=='chest':
+                output['mine_chest']=compile_sprite(out,'mine_chest',pixel_art(name,size,harvest))
+                continue
+            im=pixel_art(name,size,harvest) if i<7 else native(cell,size)
             output[name]=compile_sprite(out,name,im)
-            if name=='seeds':output['seed_handbag']=compile_sprite(out,'seed_handbag',im.resize((9,12),Image.Resampling.NEAREST))
+            if name=='seeds':output['seed_handbag']=compile_sprite(out,'seed_handbag',pixel_art('seed_handbag',(10,11),harvest))
             if name in ('hoe','axe','pick','can','rod'):
                 # All tools use the same real grip (22,22), with angle 0
                 # pointing north. Runtime never guesses an atlas-specific axis.
                 for grade in range(3 if name in ('axe','pick') else 1):
-                    canvas=Image.new('RGBA',(44,44));d=ImageDraw.Draw(canvas)
-                    ink=(65,54,39,255);wood=(159,108,58,255);light=(216,170,103,255)
-                    metal=[(140,155,148,255),(181,121,72,255),(188,203,197,255)][grade]
-                    shine=(223,226,196,255)
-                    if name=='can':
-                        d.rectangle((17,14,27,24),fill=ink);d.rectangle((18,15,26,23),fill=(115,148,145,255))
-                        d.rectangle((20,11,24,16),fill=ink);d.rectangle((21,8,23,15),fill=metal)
-                        d.rectangle((19,7,25,9),fill=ink);d.rectangle((20,7,24,8),fill=shine)
-                        d.line((18,17,25,17),fill=shine);d.rectangle((21,20,23,23),fill=light)
-                    else:
-                        length=2 if name=='rod' else 7
-                        handle=(22,23,30,12) if name=='axe' else (22,23,22,length)
-                        d.line(handle,fill=ink,width=3)
-                        d.line(handle,fill=wood,width=1)
-                        d.point((22,18),fill=light)
-                        if name=='hoe':
-                            d.polygon([(16,5),(28,5),(28,9),(25,10),(16,8)],fill=ink)
-                            d.rectangle((17,6,27,8),fill=metal);d.line((17,6,27,6),fill=shine)
-                        elif name=='axe':
-                            # The polished convex edge is EAST; the dark poll
-                            # remains on the shaft side. The grip is (22,22).
-                            d.polygon([(28,10),(33,9),(36,11),(37,14),(36,18),(32,19),(29,15)],fill=ink)
-                            d.polygon([(30,11),(33,10),(35,12),(36,14),(35,17),(32,17),(30,14)],fill=metal)
-                            d.line((35,12,36,14,35,17),fill=shine)
-                        elif name=='pick':
-                            # One pointed working tooth leads NORTH. The
-                            # rounded bridge/back of the pick never hits first.
-                            d.polygon([(13,12),(15,8),(19,6),(22,2),(24,6),(28,8),(31,12),(25,10),(21,9),(17,10)],fill=ink)
-                            d.line((15,10,20,7,22,3,23,7,28,10),fill=metal,width=2)
-                            d.line((21,5,22,3,23,6),fill=shine)
-                        else:
-                            d.line((22,2,24,1),fill=shine,width=1)
-                            d.rectangle((20,16,24,19),fill=ink);d.rectangle((21,17,23,18),fill=metal)
-                    tip=(36,14) if name=='axe' else (22,3) if name=='pick' else (22,6) if name=='hoe' else (22,7) if name=='can' else (24,1)
-                    second=(27,19) if name=='axe' else (22,17)
-                    face=(16,0) if name=='axe' else (0,-16)
+                    canvas,tip,second,face=held_tool(harvest,name,grade)
                     for mirror in (False,True):
                         keys=[];geometry=[]
                         for angle in range(16):
@@ -404,7 +417,13 @@ def main():
         d.rectangle((4,2,7,3),fill=(131,85,42,255));d.line((3,4,3,6),fill=(158,104,52,255))
         output['tree_stump']=compile_sprite(out,'tree_stump',im)
         out.write('}\n')
-    provenance={"compiler":"tools/build_sprites.py","encoding":"RGB565 contiguous opaque spans; thresholded source alpha; nearest-grid sampling; title-matched amber/cream lighting and olive foliage; 24/32/40-color median-cut palette","walk_frames":8,"character_scaling":"28px standing height, same uniform scale across all 20 authored views and poses, head centre / boot baseline registration; four independent villagers with per-person palette and skirt-aware rigs","gait":"neutral-art limb binding; eight distance-driven phases; both arms exactly opposite their matching legs; independent planted/swinging feet","sprites":output,"sources":{p.name:hashlib.sha256(p.read_bytes()).hexdigest()for p in SOURCE.glob('*.png')}}
+    provenance={"compiler":"tools/build_sprites.py","encoding":"RGB565 contiguous opaque spans; thresholded source alpha; nearest-grid sampling; title-matched amber/cream lighting and olive foliage; 24/32/40-color median-cut palette","walk_frames":8,"character_scaling":"Native 16x28 character grids. Both farmers and four villagers share eye lines, seam coordinates, skin tones and boot anchors.","gait":"neutral-art limb binding; eight distance-driven phases; both arms exactly opposite their matching legs; independent planted/swinging feet","sprites":output,"sources":{p.name:hashlib.sha256(p.read_bytes()).hexdigest()for p in SOURCE.glob('*.png')}}
+    provenance['farmer_rig']='tools/farmer_pixels.py, native 16x28 palette grid and bilateral leg/arm bindings'
+    provenance['villagers']='tools/villager_pixels.py, four identities with directional grids and skirt-aware limb bindings'
+    provenance['harvest']='tools/harvest_pixels.py, native pixel grids and harvest-v3 material swatches, registered grip and edge for each tool'
+    provenance['goods']='tools/goods_pixels.py, native item grids with a one-pixel outline compiled into the opaque spans'
+    provenance['pondside']='pondside.png, registered stable facade, shipping bin, mooring posts and shoreline reeds'
+    provenance['sources']=dict(sorted(provenance['sources'].items()))
     (SOURCE/'compiled.json').write_text(json.dumps(provenance,indent=2)+'\n')
     print(json.dumps(output,indent=2))
 

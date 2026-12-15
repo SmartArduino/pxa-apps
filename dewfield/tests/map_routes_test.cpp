@@ -7,6 +7,34 @@
 using namespace farm;
 int main() {
   State s;fresh(s);s.story=3;s.minute=600;
+  for (int column = PierStart; column <= PierEnd; ++column) {
+    assert(walkable(s, column, PierRow));
+    assert(road_tile(s.region, column, PierRow));
+    if (column > PierStart) {
+      assert(ground(s, column, PierRow - 1) == Ground::Water);
+      assert(ground(s, column, PierRow + 1) == Ground::Water);
+    }
+  }
+  assert(!walkable(s, PierEnd + 1, PierRow));
+  for (const auto &obstacle : Obstacles)
+    assert(ground(s, obstacle.x, obstacle.y) != Ground::Water);
+  static_assert(scenery_variant(26,20) == scenery_variant(Obstacles[18].x,Obstacles[18].y));
+  State shore = s;
+  shore.px = 27 * Tile + Tile / 2;
+  shore.py = 13 * Tile + Tile / 2;
+  shore.damage[18] = 1;
+  uint8_t raw[SaveBytes];
+  assert(encode(shore,raw,sizeof raw) && decode(shore,raw,sizeof raw));
+  assert(walkable(shore,shore.px/Tile,shore.py/Tile) && near(shore,27,13));
+  assert(shore.damage[18] == 1 && shore.tree_age[18] == s.tree_age[18]);
+  State dock = s;
+  dock.px = PierEnd * Tile + Tile / 2;
+  dock.py = PierRow * Tile + Tile / 2;
+  select_slot(dock,6);
+  assert(act(dock,PierEnd+1,PierRow)==Result::Fish);
+  select_slot(dock,2);
+  dock.water=0;
+  assert(act(dock,PierEnd+1,PierRow)==Result::Refilled && dock.water==dock.capacity);
   for(const auto&p:Portals) {
     s.region=uint8_t(p.from);if(p.from==Region::Mine)enter_mine(s);auto a=portal_approach(p);
     assert(walkable(s,p.x,p.y) && walkable(s,a.x,a.y));

@@ -45,6 +45,8 @@ int main(int argc, char **argv) {
   }
   if(!std::strncmp(argv[1],"ground-",7)) {
     const char*mode=argv[1]+7;s.story=5;s.show_joystick=s.show_action=false;
+    bool till=!std::strncmp(mode,"till-",5);
+    if(till)mode+=5;
     s.px=15*16+8;s.py=14*16+8;farm::begin_ranch(s);s.ranch_chapter=6;s.trough=20;
     std::memset(s.cleared,0,sizeof(s.cleared));
     for(int i=0;i<24;++i){s.tree_age[i]=farm::Obstacles[i].kind==0?5:0;if(farm::plot_index(farm::Obstacles[i].x,farm::Obstacles[i].y)>=0)s.cleared[i]=1;}
@@ -53,9 +55,34 @@ int main(int argc, char **argv) {
     s.animals[5]={1,0,0,60};s.animals[6]={3,0,0,60};s.animals[7]={4,0,farm::Breeds[3].young,60};
     if(!std::strcmp(mode,"rain")){s.weather=1;s.rain=true;}
     if(!std::strcmp(mode,"night"))s.minute=1170;
+    if(!std::strcmp(mode,"pier") || !std::strcmp(mode,"pier-night")) {
+      s.px=23*16+8;s.py=15*16+8;
+      farm::select_slot(s,3);
+      if(!std::strcmp(mode,"pier-night"))s.minute=1170;
+    }
+    if(!std::strcmp(mode,"pier-end")) {
+      s.px=farm::PierEnd*16+8;s.py=farm::PierRow*16+8;
+      farm::select_slot(s,6);
+    }
     if(!std::strcmp(mode,"town")){s.region=1;s.px=15*16+8;s.py=16*16+8;}
+    if(!std::strcmp(mode,"plaza")||!std::strcmp(mode,"plaza-night")){
+      s.region=unsigned(farm::Region::Town);s.px=14*16+8;s.py=11*16+8;
+      if(!std::strcmp(mode,"plaza-night"))s.minute=1260;
+      for(int item=8;item<=farm::ItemCount;++item)
+        if(item!=37)assert(farm::change_item(s,item,999-int(farm::item_count(s,item))));
+    }
+    if(!std::strcmp(mode,"north")){s.px=17*16+8;s.py=5*16+8;}
+    if(!std::strcmp(mode,"woodland")){s.region=2;s.px=13*16+8;s.py=14*16+8;}
+    if(!std::strcmp(mode,"lakeside")){s.region=3;s.px=6*16+8;s.py=6*16+8;}
+    if(!std::strcmp(mode,"orchard")){s.region=5;s.px=6*16+8;s.py=15*16+8;}
     if(!std::strcmp(mode,"lake")){s.region=3;s.px=25*16+8;s.py=11*16+8;}
     if(!std::strcmp(mode,"room")){s.region=10;s.px=16*16+8;s.py=13*16+8;}
+    if(till) {
+      int index=farm::plot_index(s.px/16-1,s.py/16,s.region);
+      assert(index>=farm::MainPlots);
+      s.plots[index]={};
+      assert(farm::equip_item(s,1));
+    }
     s.visited|=1u<<s.region;farm::sync_inventory(s);uint8_t raw[farm::SaveBytes];farm::State checked;
     assert(farm::encode(s,raw,sizeof raw)&&farm::decode(checked,raw,sizeof raw));
     auto*f=std::fopen(argv[2],"wb");assert(f&&std::fwrite(raw,1,sizeof raw,f)==sizeof raw);std::fclose(f);
@@ -193,7 +220,11 @@ int main(int argc, char **argv) {
     const char *mode=argv[1]+7;s.story=5;s.visited=255;s.day=12;s.minute=1110;s.energy=80;
     s.px=15*16+8;s.py=11*16+8;
     if(!std::strcmp(mode,"villagers")) {
-      s.region=unsigned(farm::Region::Town);s.day=40;s.minute=1030;s.met=15;
+      s.region=unsigned(farm::Region::Town);s.day=40;s.minute=1060;s.met=15;
+      for(int id=0;id<farm::NpcCount;++id) {
+        auto person=farm::npc_pose(s,id);
+        assert(person.region==farm::Region::Town && !person.walking && person.y/16==13);
+      }
       for(auto &bond:s.bonds)bond=10;
       s.show_joystick=s.show_action=false;farm::select_slot(s,-1);
     }
@@ -253,7 +284,7 @@ int main(int argc, char **argv) {
     f=std::fopen(argv[3],"w");assert(f);std::fclose(f);return 0;
   }
   if (!std::strncmp(argv[1],"atmosphere-",11)) {
-    s.minute=std::atoi(argv[1]+11);s.day=12;s.px=232;s.py=194;
+    s.minute=std::atoi(argv[1]+11);s.day=12;s.px=10*16+8;s.py=12*16+8;
     for(int y=0;y<4;++y)for(int x=0;x<10;++x)
       if(y!=2)s.plots[y*10+x]={1,uint8_t(x<5?1:2),uint8_t(x<5?2:3),1};
     uint8_t bytes[farm::SaveBytes];assert(farm::encode(s,bytes,sizeof(bytes))==sizeof(bytes));
@@ -265,7 +296,12 @@ int main(int argc, char **argv) {
     s.region=!std::strcmp(mode,"home")?4:!std::strcmp(mode,"shop")?6:(!std::strcmp(mode,"town")||!std::strcmp(mode,"npc"))?1:!std::strcmp(mode,"lodge")?7:!std::strcmp(mode,"orchard")?5:0;
     s.px=(s.region==4?15:s.region==6?15:s.region==1?15:s.region==7?16:s.region==5?12:8)*16+8;
     s.py=(s.region==4?9:s.region==6?11:s.region==1?12:s.region==7?15:s.region==5?11:10)*16+8;
-    if(!std::strcmp(mode,"npc")){s.minute=561;s.px=15*16+8;s.py=15*16+8;}
+    if(!std::strcmp(mode,"npc")) {
+      // The elder crosses the plaza from the west before settling at 09:10.
+      s.minute=545;s.px=15*16+8;s.py=13*16+8;
+      auto elder=farm::npc_pose(s,3);
+      assert(elder.region==farm::Region::Town && elder.walking && elder.dir==1 && elder.y/16==12);
+    }
     if(!std::strcmp(mode,"night"))s.minute=1320;
     if(!std::strcmp(mode,"snow")){s.day=85;s.weather=3;s.minute=900;}
     for(auto &n:s.produce)n=4;for(auto &n:s.seasonal)n=3;s.fish=4;s.gathered[0]=8;
@@ -341,41 +377,47 @@ int main(int argc, char **argv) {
     return 0;
   }
   Kind kind;
+  // A clear summer day keeps the layer reference free of airborne petals.
+  s.day=29;
+  farm::select_slot(s,-1);
   int x, y, depth, id = 0, actorx;
   if (std::strstr(argv[1], "chest")) {
     kind = Kind::Chest;
-    x = 136;
-    y = depth = 156;
-    actorx = 150;
+    x = farm::ShippingX*16+8;
+    y = depth = farm::ShippingY*16+12;
+    actorx = x-10;
   } else if (std::strstr(argv[1], "well")) {
     kind = Kind::Well;
-    x = 120;
-    y = depth = 140;
-    actorx = 104;
+    x = farm::WellX*16+8;
+    y = depth = farm::WellY*16+12;
+    actorx = x+10;
   } else if (std::strstr(argv[1], "house")) {
     kind = Kind::House;
-    x = 64;
-    y = 48;
-    depth = 109;
-    actorx = 156;
+    x = farm::Buildings[0].x*16;
+    y = farm::Buildings[0].y*16;
+    depth = y+61;
+    actorx = x+80;
   } else if (std::strstr(argv[1], "villager")) {
-    kind = Kind::Villager;
-    x = 357;
-    y = depth = 155;
-    actorx = 360;
+    kind = Kind::WorldNpc;
+    s.region=unsigned(farm::Region::Town);
+    s.visited|=1u<<s.region;
+    auto elder=farm::npc_pose(s,3);
+    assert(elder.region==farm::Region::Town && !elder.walking);
+    id=3+elder.dir*4;
+    x=elder.x;y=depth=elder.y;
+    actorx=x+4;
   } else if (std::strstr(argv[1], "crop")) {
     kind = Kind::Crop;
-    x = 168;
+    x = soil::root_x(30);
     y = depth = soil::root_y(30);
     actorx = 168;
     id = 30;
     s.plots[30] = {1, 1, 2, 1};
   } else {
     kind = Kind::Sprinkler;
-    x = 232;
-    y = depth = 239;
-    actorx = 232;
     id = 54;
+    x = actorx = farm::plot_tile(id).x*16+8;
+    y = depth = farm::plot_tile(id).y*16+15;
     s.sprinklers[id / 8] |= 1u << (id % 8);
   }
   bool front = std::strstr(argv[1], "front");
@@ -393,28 +435,37 @@ int main(int argc, char **argv) {
   std::fclose(f);
   Queue q;
   View v{};
-  v.held_item = s.slots[s.active_slot];
+  v.held_item = 0;
   v.tool = s.tool;
-  q.add(kind, x, y, depth, id);
+  q.add(kind, x, y, depth, id,false,0);
   art::Raster r{prop, 512, 384};
-  q.objects(r, s, v);
   Queue actor;
   actor.add(Kind::Player, s.px, s.py, s.py);
-  r.p = person;
-  actor.objects(r, s, v);
   f = std::fopen(argv[3], "w");
   assert(f);
-  int count = 0;
-  for (int yy = 0; yy < 384; ++yy)
-    for (int xx = 0; xx < 512; ++xx) {
-      int at = yy * 512 + xx;
-      if (prop[at] && person[at]) {
-        std::fprintf(f, "%d,%d,%u\n", xx, yy,
-                     unsigned(front ? person[at] : prop[at]));
-        ++count;
-      }
+  // Capture time is asynchronous. Compare a whole pose, including blink
+  // and breath, never independent per-pixel choices between poses.
+  bool seen[16]{};
+  for(unsigned tick=0;tick<21*29;++tick) {
+    auto key=[](unsigned t) {
+      auto p=art::gait::sample(0,2,t);
+      return int(p.bob!=0)*2+int(p.blink);
+    };
+    auto pose=key(tick)+(kind==Kind::WorldNpc?key(art::gait::villager_tick(tick,3))*4:0);
+    if(seen[pose])continue;
+    seen[pose]=true;
+    v.animation=tick;
+    std::memset(prop,0,sizeof prop);std::memset(person,0,sizeof person);
+    r.p=prop;q.objects(r,s,v);
+    r.p=person;actor.objects(r,s,v);
+    int count=0;
+    for(int yy=s.py-30;yy<=s.py;++yy)for(int xx=s.px-12;xx<s.px+12;++xx) {
+      int at=yy*512+xx;
+      if(!prop[at] || !person[at])continue;
+      std::fprintf(f,"%u,%d,%d,%u\n",tick,xx,yy,unsigned(front?person[at]:prop[at]));
+      ++count;
     }
+    assert(count>4);
+  }
   std::fclose(f);
-  assert(count > 4);
-  std::printf("%s %u %u %d\n", argv[1], unsigned(s.px), unsigned(s.py), count);
 }

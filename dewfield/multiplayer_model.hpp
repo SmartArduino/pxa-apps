@@ -13,7 +13,7 @@
 namespace dewfield_net {
 constexpr unsigned MaxPlayers=4, MaxPacket=1536, DefaultPort=31889;
 constexpr unsigned PoseBytes=24, CommandBytes=12;
-constexpr unsigned ProtocolVersion=4;
+constexpr unsigned ProtocolVersion=5;
 enum class Mode : uint8_t { Offline, Hosting, Joining, Guest };
 enum class Message : uint8_t { Hello=1, Welcome, Pose, Command, Snapshot, Goodbye };
 enum class Op : uint8_t {

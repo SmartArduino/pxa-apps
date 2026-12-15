@@ -5,7 +5,46 @@
 namespace farm {
 constexpr int MapW = 32, MapH = 24, Tile = 16, PlotX = 10, PlotY = 9,
               PlotW = 10, PlotH = 8;
-constexpr int PlotCount = PlotW * PlotH, SaveBytes = 1280;
+struct Point {
+  int x, y;
+};
+enum class Region : uint8_t { Farm, Town, Forest, Lake, Home, Orchard, SeedShop, Lodge, Mine, SeedHome, CarpenterHome, FisherHome, ElderHome, Count };
+constexpr int MainPlots = PlotW * PlotH, NorthPath = 17, FarmPlots = MainPlots + 56;
+constexpr int ForestPlots = FarmPlots, LakePlots = ForestPlots + 12, OrchardPlots = LakePlots + 12;
+constexpr int PlotCount = OrchardPlots + 16, SaveBytes = 1280;
+static_assert(PlotCount <= 256 && PlotCount % 8 == 0);
+struct Field {
+  Region region;
+  int left, top, width, height, first;
+  constexpr int end() const { return first + width * height; }
+};
+inline constexpr Field Fields[] = {
+    {Region::Farm, PlotX, PlotY, PlotW, PlotH, 0},
+    {Region::Farm, NorthPath - 7, 2, 7, 4, MainPlots},
+    {Region::Farm, NorthPath + 1, 2, 7, 4, MainPlots + 28},
+    {Region::Forest, 9, 14, 4, 3, ForestPlots},
+    {Region::Lake, 2, 4, 4, 3, LakePlots},
+    {Region::Orchard, 2, 14, 4, 4, OrchardPlots}};
+struct PlotRange { int first, end; };
+constexpr PlotRange plot_range(uint8_t region) {
+  switch (Region(region)) {
+  case Region::Farm: return {0, FarmPlots};
+  case Region::Forest: return {ForestPlots, LakePlots};
+  case Region::Lake: return {LakePlots, OrchardPlots};
+  case Region::Orchard: return {OrchardPlots, PlotCount};
+  default: return {0,0};
+  }
+}
+constexpr const Field &field_for(int index) {
+  for (const auto &field : Fields)
+    if (index < field.end()) return field;
+  return Fields[0];
+}
+constexpr Point plot_tile(int index) {
+  const auto &field = field_for(index);
+  return {field.left + (index - field.first) % field.width,
+          field.top + (index - field.first) / field.width};
+}
 // Device firmware may cap individual Storage values below the SDK maximum.
 constexpr int StorageSaveBytes = 960, SaveDataBytes = 1125;
 inline int walk_frame(uint32_t distance) {return 1+int((distance/6)%8);}
@@ -64,12 +103,16 @@ struct MineMob {
   uint8_t hp=0,dir=2;
 };
 constexpr int WellX=4, WellY=11, ShippingX=22, ShippingY=16;
+constexpr int PierStart=23, PierEnd=25, PierRow=17;
+constexpr bool on_pier(int column, int row) {
+  return row == PierRow && column >= PierStart && column <= PierEnd;
+}
 struct State {
   uint16_t bait=0, trash=0;
   uint8_t appearance=0;
   bool character_chosen=false;
   Plot plots[PlotCount]{};
-  uint8_t cleared[24]{}, sprinklers[10]{};
+  uint8_t cleared[24]{}, sprinklers[PlotCount / 8]{};
   uint16_t seeds[4]{12, 4, 0, 0}, produce[4]{}, fish = 0, wood = 0, stone = 0;
   uint32_t gold = 100, shipping = 0, earned = 0, harvested = 0, rng = 0x1248bad;
   uint16_t day = 1, minute = 360, energy = 100, water = 30, capacity = 30;
@@ -117,9 +160,9 @@ inline constexpr Obstacle Obstacles[] = {
     {10, 9, 0},  {12, 9, 1},  {14, 9, 2},  {16, 10, 0}, {18, 10, 1},
     {11, 11, 2}, {16, 13, 1}, {19, 14, 0}, {10, 16, 1}, {18, 16, 2},
     {7, 14, 0},  {6, 18, 1},  {23, 9, 0},  {25, 11, 1}, {21, 18, 2},
-    {8, 20, 0},  {3, 15, 0},  {28, 6, 0},  {26, 20, 0}, {4, 20, 0},
+    {8, 20, 0},  {3, 15, 0},  {28, 6, 0},  {27, 13, 0}, {4, 20, 0},
     {17, 21, 1}, {22, 6, 2},  {8, 7, 2},   {21, 14, 2}};
-int plot_index(int x, int y);
+int plot_index(int x, int y, uint8_t region = 0);
 int obstacle_index(int x, int y);
 constexpr int scenery_variant(int x, int y) {
   return (x * 17 + y * 23 + 3) & 3;

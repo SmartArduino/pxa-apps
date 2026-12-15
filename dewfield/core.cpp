@@ -11,10 +11,12 @@
 #include <cstdlib>
 #include <cstring>
 namespace farm {
-int plot_index(int x, int y) {
-  return x >= PlotX && x < PlotX + PlotW && y >= PlotY && y < PlotY + PlotH
-             ? (y - PlotY) * PlotW + x - PlotX
-             : -1;
+int plot_index(int x, int y, uint8_t region) {
+  for (const auto &field : Fields)
+    if (unsigned(field.region) == region && x >= field.left && x < field.left + field.width &&
+        y >= field.top && y < field.top + field.height)
+      return field.first + (y - field.top) * field.width + x - field.left;
+  return -1;
 }
 int obstacle_index(int x, int y) {
   for (int i = 0; i < 24; ++i)
@@ -31,6 +33,8 @@ Ground ground(const State &s, int x, int y) {
   if(y==21&&(x==24||x==26||x==28))return Ground::Wall;
   if (building_solid(s.region,x,y))
     return Ground::Wall;
+  if (on_pier(x, y))
+    return Ground::Path;
   if (x >= 24 && x <= 29 && y >= 14 && y <= 20 &&
       !(x == 24 && (y == 14 || y == 20)) && !(x == 29 && (y == 14 || y == 20)))
     return Ground::Water;
@@ -213,6 +217,60 @@ uint32_t random(State &s) {
   s.rng ^= s.rng << 5;
   return s.rng;
 }
+static Result cultivate(State &s, int i) {
+  auto t = Tool(s.tool);
+  if (i < 0)
+    return Result::Blocked;
+  auto &p = s.plots[i];
+  if (p.crop && p.growth >= Crops[p.crop - 1].days) {
+    int c = p.crop - 1;
+    if (s.produce[c] >= 999)
+      return Result::Blocked;
+    if(!change_item(s,12+c,1))return Result::Blocked;
+    s.harvested++;
+    if (Crops[c].regrow)
+      p.growth = Crops[c].days - Crops[c].regrow;
+    else {
+      p.crop = 0;
+      p.growth = 0;
+    }
+    return Result::Harvested;
+  }
+  if (t == Tool::Hand)
+    return Result::NotReady;
+  if (t == Tool::Hoe) {
+    if (p.tilled)
+      return Result::None;
+    if (!spend_energy(s, 2))
+      return Result::NoEnergy;
+    p.tilled = 1;
+    return Result::Tilled;
+  }
+  if (t == Tool::Seeds) {
+    if (!p.tilled || p.crop)
+      return Result::Blocked;
+    if (i < OrchardPlots && !crop_in_season(s.day,s.selected)) return Result::WrongSeason;
+    if (!s.seeds[s.selected])
+      return Result::NoSeeds;
+    s.seeds[s.selected]--;
+    sync_inventory(s);
+    p.crop = s.selected + 1;
+    p.growth = 0;
+    return Result::Planted;
+  }
+  if (t == Tool::Water) {
+    if (!p.tilled || p.wet)
+      return Result::None;
+    if (!s.water)
+      return Result::NoWater;
+    if (!spend_energy(s, 1))
+      return Result::NoEnergy;
+    s.water--;
+    p.wet = 1;
+    return Result::Watered;
+  }
+  return Result::None;
+}
 Result act(State &s, int x, int y) {
   if (!near(s, x, y))
     return Result::Far;
@@ -238,6 +296,8 @@ Result act(State &s, int x, int y) {
       return Result::Orders;
     if (s.region == uint8_t(Region::Home) && x == 21 && y == 10)
       return Result::Kitchen;
+    int plot = plot_index(x, y, s.region);
+    if (plot >= 0) return cultivate(s, plot);
     int forage = forage_at(s, x, y);
     if (forage >= 0)
       return collect_forage(s, forage) ? Result::Foraged : Result::Blocked;
@@ -301,58 +361,7 @@ Result act(State &s, int x, int y) {
       s.seeds[0] = std::min(999, int(s.seeds[0]) + 1);
     return Result::Cleared;
   }
-  int i = plot_index(x, y);
-  if (i < 0)
-    return Result::Blocked;
-  auto &p = s.plots[i];
-  if (p.crop && p.growth >= Crops[p.crop - 1].days) {
-    int c = p.crop - 1;
-    if (s.produce[c] >= 999)
-      return Result::Blocked;
-    if(!change_item(s,12+c,1))return Result::Blocked;
-    s.harvested++;
-    if (Crops[c].regrow)
-      p.growth = Crops[c].days - Crops[c].regrow;
-    else {
-      p.crop = 0;
-      p.growth = 0;
-    }
-    return Result::Harvested;
-  }
-  if (t == Tool::Hand)
-    return Result::NotReady;
-  if (t == Tool::Hoe) {
-    if (p.tilled)
-      return Result::None;
-    if (!spend_energy(s, 2))
-      return Result::NoEnergy;
-    p.tilled = 1;
-    return Result::Tilled;
-  }
-  if (t == Tool::Seeds) {
-    if (!p.tilled || p.crop)
-      return Result::Blocked;
-    if (!crop_in_season(s.day,s.selected)) return Result::WrongSeason;
-    if (!s.seeds[s.selected])
-      return Result::NoSeeds;
-    s.seeds[s.selected]--;
-    sync_inventory(s);
-    p.crop = s.selected + 1;
-    p.growth = 0;
-    return Result::Planted;
-  }
-  if (t == Tool::Water) {
-    if (!p.tilled || p.wet)
-      return Result::None;
-    if (!s.water)
-      return Result::NoWater;
-    if (!spend_energy(s, 1))
-      return Result::NoEnergy;
-    s.water--;
-    p.wet = 1;
-    return Result::Watered;
-  }
-  return Result::None;
+  return cultivate(s, plot_index(x, y));
 }
 uint32_t ship_items(State&s,int item,unsigned count) {
   int price=item_price(item);
@@ -403,16 +412,20 @@ uint32_t sleep(State &s, bool forced) {
   s.water = s.capacity;
   s.weather=unsigned(weather_on(s.day));
   s.rain=wet_weather(Weather(s.weather));
-  for(auto &p:s.plots) if(p.crop&&!crop_in_season(s.day,p.crop-1)) {p.crop=0;p.growth=0;}
+  for (int index = 0; index < OrchardPlots; ++index) {
+    auto &plot = s.plots[index];
+    if (plot.crop && !crop_in_season(s.day,plot.crop-1)) {plot.crop=0;plot.growth=0;}
+  }
   for (int i = 0; i < PlotCount; ++i) {
     if (s.rain)
       s.plots[i].wet = 1;
     if (!(s.sprinklers[i / 8] & (1u << (i % 8))))
       continue;
-    for (int d : {-PlotW, -1, 0, 1, PlotW}) {
-      int j = i + d;
-      if (j >= 0 && j < PlotCount && std::abs(j % PlotW - i % PlotW) <= 1)
-        s.plots[j].wet = 1;
+    auto center = plot_tile(i);
+    for (Point offset : {Point{0,0}, Point{-1,0}, Point{1,0}, Point{0,-1}, Point{0,1}}) {
+      int neighbor = plot_index(center.x + offset.x, center.y + offset.y, unsigned(field_for(i).region));
+      if (neighbor >= 0)
+        s.plots[neighbor].wet = 1;
     }
   }
   s.forage = 0;
@@ -431,7 +444,7 @@ bool buy_seed(State &s, int kind, int count) {
        s.gold<unsigned(count*2)||!change_item(s,46,count))return false;
     s.gold-=count*2;sync_inventory(s);return true;
   }
-  if (!crop_in_season(s.day,kind) || !shop_open(s) || s.region!=unsigned(Region::SeedShop) || kind < 0 || kind >= 4 || count < 1 || count > 99 ||
+  if (!seed_available(s,kind) || !shop_open(s) || s.region!=unsigned(Region::SeedShop) || kind < 0 || kind >= 4 || count < 1 || count > 99 ||
       s.seeds[kind] + count > 999 ||
       s.gold < uint32_t(Crops[kind].price * count))
     return false;
@@ -511,6 +524,22 @@ static uint32_t checksum(const uint8_t *p, size_t n) {
     h = (h ^ p[i]) * 16777619u;
   return h;
 }
+constexpr int FieldDataEnd = SaveDataBytes + 2 + (PlotCount - MainPlots) * 9 / 8;
+constexpr int RawPlotEnd = 98 + MainPlots * 4;
+constexpr int PackedPlotEnd = 98 + MainPlots;
+static_assert(MainPlots == 80 && FieldDataEnd <= SaveBytes - 4);
+constexpr int StoragePlots = 88 + PlotCount / 8;
+constexpr int StorageTail = StoragePlots + PlotCount * 6 / 8;
+static_assert(StorageTail + SaveDataBytes - RawPlotEnd <= StorageSaveBytes - 4);
+static_assert(Crops[0].days <= 5 && Crops[1].days <= 5 && Crops[2].days <= 5 && Crops[3].days <= 5);
+
+static uint8_t pack_plot(const Plot &plot) {
+  return plot.tilled | (plot.crop << 1) | (plot.growth << 4) | (plot.wet << 7);
+}
+static bool valid_plot(const Plot &plot) {
+  return plot.tilled <= 1 && plot.wet <= 1 && plot.crop <= 4 &&
+         (plot.crop ? plot.tilled && plot.growth <= Crops[plot.crop - 1].days : !plot.growth);
+}
 size_t encode(const State &original, uint8_t *out, size_t cap) {
   State s = original;
   sync_inventory(s);
@@ -549,9 +578,10 @@ size_t encode(const State &original, uint8_t *out, size_t cap) {
   put(s.stone, 2);
   for (auto v : s.cleared)
     put(v, 1);
-  for (auto v : s.sprinklers)
-    put(v, 1);
-  for (auto &p : s.plots) {
+  for (int index = 0; index < MainPlots / 8; ++index)
+    put(s.sprinklers[index], 1);
+  for (int index = 0; index < MainPlots; ++index) {
+    auto &p = s.plots[index];
     put(p.tilled, 1);
     put(p.crop, 1);
     put(p.growth, 1);
@@ -611,31 +641,74 @@ size_t encode(const State &original, uint8_t *out, size_t cap) {
   put(s.last_shipped_count,2);put(!s.sound_effects,1);for(auto v:s.friend_chapter)put(v,1);put(1,1);
   put(86,1);put(3,1);put(s.bait,2);put(s.trash,2);put(s.appearance,1);put(s.character_chosen,1);
   if(n!=SaveDataBytes)return 0;
+  put('F', 1);
+  put(1, 1);
+  for (int index = MainPlots; index < PlotCount; ++index) {
+    if (!valid_plot(s.plots[index])) return 0;
+    put(pack_plot(s.plots[index]), 1);
+  }
+  for (int index = MainPlots / 8; index < PlotCount / 8; ++index)
+    put(s.sprinklers[index], 1);
+  if (n != FieldDataEnd) return 0;
   n = SaveBytes - 4;
   put(checksum(out, n), 4);
   return SaveBytes;
 }
-// v11 packs each farm plot's four bounded fields into one byte. The remaining
-// v10 fields keep their order; unused tail bytes are omitted before padding.
-// This is fixed-cost packing, never content-dependent compression.
-size_t encode_storage(const State &s,uint8_t *out,size_t cap) {
-  if(cap<StorageSaveBytes)return 0;
-  uint8_t raw[SaveBytes];if(encode(s,raw,sizeof(raw))!=SaveBytes)return 0;
-  std::memset(out,0,StorageSaveBytes);std::memcpy(out,raw,98);out[4]=11;
-  for(int i=0;i<PlotCount;++i){auto &p=s.plots[i];out[98+i]=p.tilled|(p.crop<<1)|(p.growth<<4)|(p.wet<<7);}
-  std::memcpy(out+98+PlotCount,raw+418,SaveDataBytes-418);
+// v12 stores four plots per three bytes. Codes 0/1 are empty/tilled,
+// then six growth stages per crop. Bit five records moisture.
+size_t encode_storage(const State &s, uint8_t *out, size_t cap) {
+  if (cap < StorageSaveBytes) return 0;
+  uint8_t raw[SaveBytes];
+  if (encode(s,raw,sizeof raw) != SaveBytes) return 0;
+  std::memset(out,0,StorageSaveBytes);
+  std::memcpy(out,raw,88);
+  out[4] = 12;
+  std::memcpy(out+88,s.sprinklers,sizeof s.sprinklers);
+  for (int index = 0; index < PlotCount; index += 4) {
+    uint32_t group = 0;
+    for (int slot = 0; slot < 4; ++slot) {
+      const auto &plot = s.plots[index+slot];
+      if (!valid_plot(plot)) return 0;
+      unsigned code = plot.crop ? 2 + (plot.crop-1)*6 + plot.growth : plot.tilled;
+      group |= (code | (plot.wet << 5)) << (6 * slot);
+    }
+    for (int byte = 0; byte < 3; ++byte)
+      out[StoragePlots + index/4*3 + byte] = group >> (byte*8);
+  }
+  std::memcpy(out+StorageTail,raw+RawPlotEnd,SaveDataBytes-RawPlotEnd);
   uint32_t sum=checksum(out,StorageSaveBytes-4);
   for(int i=0;i<4;++i)out[StorageSaveBytes-4+i]=sum>>(i*8);
   return StorageSaveBytes;
 }
 bool decode(State &s, const uint8_t *in, size_t n) {
   if(n==StorageSaveBytes) {
-    if(std::memcmp(in,"DWF1",4)||in[4]!=11||in[5])return false;
+    if(std::memcmp(in,"DWF1",4)||(in[4]!=11 && in[4]!=12)||in[5])return false;
     uint32_t sum=0;for(int i=0;i<4;++i)sum|=uint32_t(in[n-4+i])<<(i*8);
     if(checksum(in,n-4)!=sum)return false;
     uint8_t raw[SaveBytes]{};std::memcpy(raw,in,98);raw[4]=10;
-    for(int i=0;i<PlotCount;++i){auto v=in[98+i];raw[98+i*4]=v&1;raw[99+i*4]=(v>>1)&7;raw[100+i*4]=(v>>4)&7;raw[101+i*4]=v>>7;}
-    std::memcpy(raw+418,in+98+PlotCount,SaveDataBytes-418);
+    if (in[4] == 11) {
+      for(int i=0;i<MainPlots;++i){auto v=in[98+i];raw[98+i*4]=v&1;raw[99+i*4]=(v>>1)&7;raw[100+i*4]=(v>>4)&7;raw[101+i*4]=v>>7;}
+      std::memcpy(raw+RawPlotEnd,in+PackedPlotEnd,SaveDataBytes-RawPlotEnd);
+    } else {
+      std::memcpy(raw+RawPlotEnd,in+StorageTail,SaveDataBytes-RawPlotEnd);
+      raw[SaveDataBytes]='F';raw[SaveDataBytes+1]=1;
+      std::memcpy(raw+SaveDataBytes+2+PlotCount-MainPlots,in+98,(PlotCount-MainPlots)/8);
+      for (int index = 0; index < PlotCount; ++index) {
+        int offset = StoragePlots + index*6/8;
+        unsigned value = (in[offset] | (in[offset+1]<<8)) >> (index*6%8);
+        unsigned code = value & 31;
+        Plot plot{uint8_t(code != 0), 0, 0, uint8_t((value >> 5)&1)};
+        if (code >= 2) {
+          plot.crop = 1+(code-2)/6;
+          plot.growth = (code-2)%6;
+        }
+        if (!valid_plot(plot)) return false;
+        if (index < MainPlots) {
+          raw[98+index*4]=plot.tilled;raw[99+index*4]=plot.crop;
+          raw[100+index*4]=plot.growth;raw[101+index*4]=plot.wet;
+        } else raw[SaveDataBytes+2+index-MainPlots]=pack_plot(plot);
+      }
+    }
     sum=checksum(raw,SaveBytes-4);for(int i=0;i<4;++i)raw[SaveBytes-4+i]=sum>>(i*8);
     return decode(s,raw,sizeof(raw));
   }
@@ -699,16 +772,28 @@ bool decode(State &s, const uint8_t *in, size_t n) {
     if (v > 1)
       return false;
   }
-  for (auto &v : t.sprinklers)
-    v = get(1);
-  for (auto &p : t.plots) {
+  for (int index = 0; index < MainPlots / 8; ++index)
+    t.sprinklers[index] = get(1);
+  for (int index = 0; index < MainPlots; ++index) {
+    auto &p = t.plots[index];
     p.tilled = get(1);
     p.crop = get(1);
     p.growth = get(1);
     p.wet = get(1);
-    if (p.tilled > 1 || p.crop > 4 || p.wet > 1 || (!p.tilled && p.crop) ||
-        (!p.crop && p.growth) || (p.crop && p.growth > Crops[p.crop - 1].days))
-      return false;
+    if (!valid_plot(p)) return false;
+  }
+  const bool expanded_fields = version == 10 && in[SaveDataBytes];
+  if (expanded_fields) {
+    if (in[SaveDataBytes] != 'F' || in[SaveDataBytes + 1] != 1) return false;
+    const auto *extra = in + SaveDataBytes + 2;
+    for (int index = MainPlots; index < PlotCount; ++index) {
+      auto packed = *extra++;
+      auto &plot = t.plots[index];
+      plot = {uint8_t(packed & 1), uint8_t((packed >> 1) & 7),
+              uint8_t((packed >> 4) & 7), uint8_t(packed >> 7)};
+      if (!valid_plot(plot)) return false;
+    }
+    std::memcpy(t.sprinklers + MainPlots / 8, extra, (PlotCount - MainPlots) / 8);
   }
   if (version >= 2) {
     for (unsigned i = 0; i < 7; ++i) {
@@ -865,7 +950,7 @@ bool decode(State &s, const uint8_t *in, size_t n) {
     for(int i=0;i<MineRocks;++i){auto &v=t.ore_damage[i];v=get(1);if(v>6)return false;if(in_mine(t)&&t.mine_depth&&(v>=ore_hp(t,i)||((t.mine_cleared[t.mine_depth-1]&(1u<<i))&&v)))return false;}
     for(int i=0;i<MineMobs;++i){auto &m=t.mobs[i];m.x=get(2);m.y=get(2);m.cooldown=get(2);m.windup=get(2);m.move_acc=get(2);m.hp=get(1);m.dir=get(1);
       if(m.x>=MapW*16||m.y>=MapH*16||m.cooldown>5000||m.windup>400||m.move_acc>=1000||m.hp>90||m.dir>3)return false;
-      if(!valley_extension&&in_mine(t)&&m.hp&&!mine_walkable(t,m.x,m.y)) {
+      if(!expanded_fields&&in_mine(t)&&m.hp&&!mine_walkable(t,m.x,m.y)) {
         auto p=mob_spawn(i);m.x=p.x*16+8;m.y=p.y*16+8;
       }
       if(in_mine(t)&&t.mine_depth&&(m.hp>mob_max_hp(t,i)||(bool(m.hp)==bool(t.mine_defeated[t.mine_depth-1]&(1u<<i)))||(m.hp&&!mine_walkable(t,m.x,m.y))))return false;
@@ -907,10 +992,14 @@ bool decode(State &s, const uint8_t *in, size_t n) {
   if(!t.region&&t.px/16>=RanchX-1&&t.px/16<=RanchX+1&&t.py/16>=RanchY-2&&t.py/16<=RanchY) {
     t.px=RanchX*16+8;t.py=(RanchY+1)*16+8;
   }
-  if(!valley_extension&&in_mine(t)&&t.px<MapW*Tile&&t.py<MapH*Tile&&!walkable(t,t.px/16,t.py/16)) {
+  if(!expanded_fields&&in_mine(t)&&t.px<MapW*Tile&&t.py<MapH*Tile&&!walkable(t,t.px/16,t.py/16)) {
     t.px=16*16+8;t.py=4*16+8;
   }
-  if(!current_layout&&!walkable(t,t.px/16,t.py/16)&&!in_mine(t)&&t.px<MapW*Tile&&t.py<MapH*Tile) {
+  const auto &pond_tree = Obstacles[18];
+  bool on_relocated_tree = !t.region && t.px / Tile == pond_tree.x && t.py / Tile == pond_tree.y;
+  int tree = wild_tree_at(t,t.px/Tile,t.py/Tile);
+  bool moved_tree = on_relocated_tree || tree == 12 || tree == 21;
+  if((!current_layout || moved_tree)&&!walkable(t,t.px/16,t.py/16)&&!in_mine(t)&&t.px<MapW*Tile&&t.py<MapH*Tile) {
     int x=t.px/16,y=t.py/16;bool found=false;
     for(int radius=1;radius<=6&&!found;++radius)for(int dy=-radius;dy<=radius&&!found;++dy)for(int dx=-radius;dx<=radius&&!found;++dx)
       if(std::abs(dx)+std::abs(dy)==radius&&walkable(t,x+dx,y+dy)){t.px=(x+dx)*16+8;t.py=(y+dy)*16+8;found=true;}

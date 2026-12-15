@@ -54,6 +54,17 @@ static void overlap(Kind kind, int x, int y, int depth, int id = 0) {
   (void)object;
 }
 int main() {
+  for (int tool : {4, 5}) {
+    int feet = 12 * farm::Tile + 8;
+    art::tool_anim::Target contact{152, feet - art::tool_anim::surface_offset(tool), true};
+    for (int direction : {1, 3}) {
+      assert(Queue::action_depth(feet, direction, 100, tool, contact) >= feet + 5);
+      assert(Queue::action_depth(feet, direction, 0, tool, contact) == feet);
+      assert(Queue::action_depth(feet, direction, 100, tool, {}) == feet);
+    }
+    assert(Queue::action_depth(feet, 2, 100, tool, contact) == feet);
+    assert(Queue::action_depth(feet + 16, 1, 100, tool, contact) == feet + 16);
+  }
   overlap(Kind::Chest, 136, 156, 156); // Both sides remain inside map row 9.
   overlap(Kind::Well, 120, 140, 140);
   overlap(Kind::Board, 168, 140, 140);
@@ -124,15 +135,23 @@ int main() {
   picking.viewport = {0, 0, W, H};
   picking.add(Kind::Tree, 168, 157, 157, 0, true);
   int tx = -1, ty = -1;
-  for (unsigned i = 0; i < sprites::oak.count; ++i) {
-    auto &span = sprites::oak.spans[i];
-    if (span.y == 30)
-      assert(!picking.pick(141 + span.x, 93 + span.y, s, tx, ty));
-    if (span.y == 55) {
-      assert(picking.pick(141 + span.x, 93 + span.y, s, tx, ty));
+  auto tree_image = placement(picking.entries[0]);
+  int trunk_hits = 0, crown_misses = 0;
+  for (unsigned i = 0; i < tree_image.sprite->count; ++i) {
+    const auto &span = tree_image.sprite->spans[i];
+    int left=tree_image.x-tree_image.sprite->anchor_x+span.x;
+    int row=tree_image.y-tree_image.sprite->anchor_y+span.y;
+    if (span.y == tree_image.sprite->h/2) {
+      assert(!picking.pick(left,row,s,tx,ty));
+      ++crown_misses;
+    }
+    if (span.y == tree_image.sprite->h-9) {
+      assert(picking.pick(left,row,s,tx,ty));
       assert(tx == 10 && ty == 9);
+      ++trunk_hits;
     }
   }
+  assert(trunk_hits && crown_misses);
   picking.count = 0;
   picking.add(Kind::Chest, 136, 156, 156, 0, true);
   picking.add(Kind::Well, 136, 154, 154, 0, true);

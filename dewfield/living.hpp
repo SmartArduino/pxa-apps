@@ -9,6 +9,9 @@ bool wet_weather(Weather w);
 bool shop_open(const State &s);
 bool building_open(const State &s, Region building);
 bool crop_in_season(uint16_t day, int crop);
+inline bool seed_available(const State &state, int crop) {
+  return crop_in_season(state.day,crop) || (state.visited & (1u << unsigned(Region::Orchard)));
+}
 int food_energy(int item);
 int item_price(int item);
 const char *seasonal_name(int item, bool en=false);

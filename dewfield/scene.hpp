@@ -44,6 +44,7 @@ struct Entry {
   bool interactive;
   uint8_t growth = 2;
   uint8_t facing = 2;
+  uint8_t season = 0;
 };
 struct RemoteFarmer {
   int x=0,y=0,direction=2,frame=0,swing=0,tool=3,item=0,grade=0,seed=0,number=1;
@@ -77,6 +78,11 @@ inline const furniture_sprites::Image* furniture_image(const Entry&e) {
   case Kind::KitchenCounter:return &CounterBay;
   }
 }
+inline int tree_kind(const Entry &entry) {
+  if (entry.id == 255) return 3;
+  if (!entry.interactive && entry.id >= 240 && entry.id < 244) return entry.id - 240;
+  return -1;
+}
 // One physical foot anchor feeds culling, painting, contact and picking.
 // Houses keep their map origin while their front step is the ground anchor.
 inline Placement placement(const Entry &e) {
@@ -93,9 +99,9 @@ inline Placement placement(const Entry &e) {
     auto *s = items[f.item == 17 ? 0 : f.item == 18 ? 1 : f.item == 16 ? 2 : 3];
     return {s, e.x - s->w / 2, e.y - s->h};
   }
-  case Kind::WildTree:return {&art::tree_sprite(e.x,e.y,0,e.growth,farm::WildTrees[e.id].variant),e.x,e.y};
+  case Kind::WildTree:return {&art::tree_sprite(e.x,e.y,e.season,e.growth,farm::WildTrees[e.id].variant),e.x,e.y};
   case Kind::Tree:
-    return {&art::tree_sprite(e.x, e.y, 0, e.growth, e.id == 255 ? 3 : -1), e.x, e.y};
+    return {&art::tree_sprite(e.x, e.y, e.season, e.growth, tree_kind(e)), e.x, e.y};
   case Kind::Rock:
     return {&art::rock_sprite(e.x, e.y), e.x, e.y};
   case Kind::Grass:
@@ -121,7 +127,7 @@ inline Rect bounds(const Entry &e) {
   if(e.kind==Kind::RoomPost)return {e.x-6,e.y-6,12,12};
   if(e.kind==Kind::RoomWall){int overhang=e.id&farm::walls::DoorCorner?farm::walls::ReturnRise:0;
     return {e.x*16,e.y*16-farm::walls::Rise-overhang,16,farm::walls::ImageHeight+overhang};}
-  if(e.kind==Kind::KitchenCounter)return {e.x-23,e.y-36,47,38};
+  if(e.kind==Kind::KitchenCounter)return {e.x-23,e.y-39,47,41};
   if(e.kind==Kind::Workbench)return {e.x-34,e.y-35,69,37};
   if(e.kind==Kind::Bookcase)return {e.x-35,e.y-46,71,48};
   if(e.kind==Kind::WoodRack)return {e.x-24,e.y-39,49,41};
@@ -129,9 +135,10 @@ inline Rect bounds(const Entry &e) {
   if(e.kind==Kind::Armchair)return {e.x-16,e.y-32,33,34};
   if(e.kind==Kind::MineEntrance)return {e.x-27,e.y-46,55,51};
   if(e.kind==Kind::Ore)return {e.x-14,e.y-24,28,26};
-  if(e.kind==Kind::Monster)return {e.x-17,e.y-30,35,32};
+  if(e.kind==Kind::Monster)return {e.x-22,e.y-39,45,46};
   if(e.kind==Kind::CaveCrop)return {e.x-8,e.y-17,17,19};
-  if(e.kind==Kind::MineLadder||e.kind==Kind::MineTorch)return {e.x-12,e.y-24,25,27};
+  if(e.kind==Kind::MineLadder)return {e.x-12,e.y-24,25,27};
+  if(e.kind==Kind::MineTorch)return {e.x-19,e.y-34,39,39};
   if(e.kind==Kind::Animal)return {e.x-16,e.y-32,32,33};
   if(e.kind==Kind::RanchShed)return {e.x-32,e.y-50,65,51};
   if(e.kind==Kind::Counter)return {e.x-3,e.y-44,182,47};
@@ -155,7 +162,7 @@ inline Rect bounds(const Entry &e) {
   case Kind::Stove:
     return {e.x - 24, e.y - 50, 48, 52};
   case Kind::Forage:
-    return {e.x - 8, e.y - 14, 17, 15};
+    return {e.x - 8, e.y - 15, 17, 16};
   case Kind::Table:
     return {e.x - 22, e.y - 29, 44, 31};
   case Kind::Fence:
@@ -183,10 +190,22 @@ inline bool faded(const Entry &e, const farm::State &s) {
        p.sprite->w - 2, p.sprite->h - std::max(3, int(p.sprite->h) / 3)});
 }
 struct Queue {
-  static constexpr unsigned Capacity = 292;
+  static constexpr unsigned Capacity = 132 + 2 * farm::FarmPlots;
   Entry entries[Capacity]{};
+  unsigned animation_tick = 0;
+  uint8_t season = 0;
   unsigned count = 0;
   Rect viewport{0, 0, farm::MapW * 16, farm::MapH * 16};
+  static int action_depth(int feet, int direction, int swing, int tool, art::tool_anim::Target target) {
+    if (!swing || !target.valid || !(direction & 1) || (tool != 4 && tool != 5))
+      return feet;
+    int row = (target.y + art::tool_anim::surface_offset(tool)) / farm::Tile;
+    return feet / farm::Tile == row ? std::max(feet, row * farm::Tile + 13) : feet;
+  }
+  void player(const farm::State &state, const View &view) {
+    int depth = action_depth(state.py, view.direction, view.swing, view.tool, view.tool_target);
+    add(Kind::Player, state.px, state.py, depth);
+  }
   void add(Kind kind, int x, int y, int depth, int id = 0,
            bool interactive = false, int growth = 2,int facing=2) {
     Entry e{kind,
@@ -196,8 +215,10 @@ struct Queue {
             uint16_t(next_order++),
             uint8_t(id),
             interactive,
-            uint8_t(growth),uint8_t(facing)};
+            uint8_t(growth),uint8_t(facing),season};
     auto visible=bounds(e);visible.w+=8;visible.h+=8;
+    // A lit board can spill light into the viewport. Keep its hitbox fixed.
+    if(kind==Kind::VillageBoard) {visible.x-=10;visible.w+=20;}
     if (!visible.intersects(viewport))
       return;
     // Capacity covers even a completely planted and irrigated full map.
@@ -214,7 +235,8 @@ struct Queue {
   // Keep the normal map at one sort per frame.
   void remote_farmers(const View&v){
     for(unsigned i=0;i<v.farmer_count;++i){
-      unsigned previous=count;auto&p=v.farmers[i];add(Kind::RemotePlayer,p.x,p.y,p.y,int(i));
+      unsigned previous=count;auto&p=v.farmers[i];
+      add(Kind::RemotePlayer,p.x,p.y,action_depth(p.y,p.direction,p.swing,p.tool,p.target),int(i));
       if(count==previous)continue;
       auto entry=entries[count-1];unsigned at=count-1;
       while(at&&entries[at-1].depth>entry.depth){entries[at]=entries[at-1];--at;}
@@ -230,11 +252,25 @@ struct Queue {
       add(Kind::Signpost,x,y,y,i,true);
     }
   }
+  void fields(const farm::State &s) {
+    auto range = farm::plot_range(s.region);
+    for (int i = range.first; i < range.end; ++i) {
+      auto tile = farm::plot_tile(i);
+      int x = tile.x * 16 + 8, y = tile.y * 16;
+      if (s.plots[i].crop)
+        add(Kind::Crop, soil::root_x(i), soil::root_y(i), soil::root_y(i), i);
+      if (s.sprinklers[i / 8] & (1u << (i % 8)))
+        add(Kind::Sprinkler, x, y + 15, y + 15, i);
+    }
+  }
   void build(const farm::State &s, const View &v, Rect clip) {
     count = 0;
     next_order = 0;
     viewport = clip;
+    season = v.season;
+    animation_tick = v.animation;
     if (s.region) {
+      fields(s);
       build_region(s, v);
       sort();
       return;
@@ -243,34 +279,32 @@ struct Queue {
     for (int y : {8 * 16, 17 * 16 + 7})
       for (int x : {10 * 16, 16 * 16})
         add(Kind::Fence, x, y, y + 15);
-    for (int y : {14, 21})
-      for (int x = 24; x < 30; x += 2) {
-        add(Kind::Rock, x * 16, y * 16, y * 16);
-        add(Kind::Grass, x * 16 + 10, y * 16 + 2, y * 16 + 2);
-      }
+    for (int column : {24, 26, 28})
+      add(Kind::Rock, column * 16 + 8, 21 * 16 + 10, 21 * 16 + 10);
+    add(Kind::Grass, 408, 349, 349);
+    add(Kind::Grass, 464, 343, 343);
+    auto boundary_tree = [&](int column, int row, int horizontal, int vertical) {
+      if (!farm::exit_clearance(s.region,column,row))
+        add(Kind::Tree,horizontal,vertical,vertical,240 + art::hash(horizontal,vertical)%4);
+    };
     for (int x = 1; x < farm::MapW; x += 2) {
-      if(!farm::exit_clearance(s.region,x,1))add(Kind::Tree, x * 16, 29, 29, x);
-      if(!farm::exit_clearance(s.region,x,22))add(Kind::Tree, x * 16, farm::MapH * 16 - 2, farm::MapH * 16 - 2, x + 2);
+      int north = 23 + art::hash(x,1)%9;
+      int south = farm::MapH * 16 - 1 - art::hash(x,22)%10;
+      boundary_tree(x,1,x * 16 + 6,north);
+      boundary_tree(x,22,x * 16 + 3,south);
     }
     for (int y = 4; y < farm::MapH - 2; y += 3) {
-      if(!farm::exit_clearance(s.region,0,y))add(Kind::Tree, 14, y * 16, y * 16, y);
-      if(!farm::exit_clearance(s.region,31,y))add(Kind::Tree, farm::MapW * 16 - 8, y * 16, y * 16, y + 1);
+      boundary_tree(0,y,14,y * 16);
+      boundary_tree(31,y,farm::MapW * 16 - 8,y * 16);
     }
     const auto &cottage=farm::Buildings[0];
     add(Kind::House,cottage.x*16,cottage.y*16,cottage.y*16+61,cottage.kind,true);
     // The farm has a home; the seed store lives in town.
-    for(int x:{24,27})add(Kind::Grass,x*16+8,5*16+13,5*16+13);
+    for(int x:{9,26})add(Kind::Grass,x*16+8,5*16+13,5*16+13);
     add(Kind::Well, farm::WellX * 16 + 8, farm::WellY * 16 + 12, farm::WellY * 16 + 12, 0, true);
     add(Kind::Chest, farm::ShippingX * 16 + 8, farm::ShippingY * 16 + 12, farm::ShippingY * 16 + 12, 0, true);
     add(Kind::Board, 21 * 16 + 8, 8 * 16 + 12, 8 * 16 + 12, 0, true);
-    for (int i = 0; i < farm::PlotCount; ++i) {
-      int x = (farm::PlotX + i % farm::PlotW) * 16 + 8,
-          y = (farm::PlotY + i / farm::PlotW) * 16;
-      if (s.plots[i].crop)
-        add(Kind::Crop, soil::root_x(i), soil::root_y(i), soil::root_y(i), i);
-      if (s.sprinklers[i / 8] & (1u << (i % 8)))
-        add(Kind::Sprinkler, x, y + 15, y + 15, i);
-    }
+    fields(s);
     for (int i = 0; i < 24; ++i) {
       auto &o = farm::Obstacles[i];
       int plot = farm::plot_index(o.x, o.y);
@@ -293,7 +327,7 @@ struct Queue {
       add(Kind::Animal,p.x,p.y,p.y,id,true,(p.heading==3?128:0)+p.frame);
     }
     signs(s);
-    add(Kind::Player, s.px, s.py, s.py);
+    player(s, v);
     sort();
   }
   void build_region(const farm::State &s, const View &v) {
@@ -303,13 +337,13 @@ struct Queue {
     near_doors(s.px,s.py);
     for(unsigned i=0;i<v.farmer_count;++i)near_doors(v.farmers[i].x,v.farmers[i].y);
     if(farm::in_mine(s)) {
-      for(int i=0;i<farm::MineRocks;++i){auto p=farm::ore_tile(i);if(!(s.mine_cleared[s.mine_depth-1]&(1u<<i)))add(Kind::Ore,p.x*16+8,p.y*16+13,p.y*16+13,i,true);}
+      for(int i=0;i<farm::MineRocks;++i){auto p=farm::ore_tile(i,s.mine_depth);if(!(s.mine_cleared[s.mine_depth-1]&(1u<<i)))add(Kind::Ore,p.x*16+8,p.y*16+13,p.y*16+13,i,true);}
       for(int i=0;i<farm::MineMobs;++i)if(s.mobs[i].hp){auto &m=s.mobs[i];add(Kind::Monster,m.x,m.y,m.y,i,true);}
       for(int i=0;i<4;++i){auto p=farm::cave_forage_tile(i);if(farm::cave_forage_at(s,p.x,p.y)>=0)add(Kind::CaveCrop,p.x*16+8,p.y*16+13,p.y*16+13,i,true);}
       add(Kind::MineLadder,16*16+8,2*16+12,2*16+12,0,true);
       add(Kind::MineLadder,25*16+8,17*16+12,17*16+12,1,true);
       for(int y:{10,19})for(int x:{4,28})add(Kind::MineTorch,x*16+8,y*16+12,y*16+12);
-      add(Kind::Player,s.px,s.py,s.py);return;
+      player(s,v);return;
     }
     if (farm::indoors(s.region)) {
       farm::walls::PostSite posts[24];unsigned post_count=farm::walls::shell_posts(s.region,posts);
@@ -333,15 +367,22 @@ struct Queue {
         }
       }
     } else {
-      for (int x = 1; x < 32; x += 2) {
-        if(!farm::exit_clearance(s.region,x,1))add(Kind::Tree, x * 16, 29, 29);
-        if(!farm::exit_clearance(s.region,x,22))add(Kind::Tree, x * 16, 382, 382);
+      auto border = [&](int column, int row, int x, int y) {
+        if (farm::exit_clearance(s.region,column,row)) return;
+        unsigned pattern=art::hash(column+41*s.region,row);
+        int kind = s.region==unsigned(Region::Forest) && pattern%3==0 ? 2 : int(pattern%4);
+        add(Kind::Tree,x+int(pattern%7)-3,y,y,240+kind);
+      };
+      for (int column=1;column<32;column+=2) {
+        if (s.region!=unsigned(Region::Forest) || (column<21 || column>23) && (column<3 || column>5))
+          border(column,1,column*16+6,23+art::hash(column,1)%8);
+        border(column,22,column*16+3,377+art::hash(column,22)%7);
       }
-      for (int y = 4; y < 22; y += 3) {
-        if (y != 12) {
-          if(!farm::exit_clearance(s.region,0,y))add(Kind::Tree, 14, y * 16, y * 16);
-          if(!farm::exit_clearance(s.region,31,y))add(Kind::Tree, 504, y * 16, y * 16);
-        }
+      for (int row=4;row<22;row+=3) {
+        bool beside_field=(s.region==unsigned(Region::Lake) && (row==4||row==7)) ||
+                          (s.region==unsigned(Region::Orchard) && row==16);
+        if (!beside_field) border(0,row,8,row*16);
+        border(31,row,505,row*16);
       }
       for(const auto &site:farm::Buildings)if(unsigned(site.area)==s.region)add(Kind::House,site.x*16,site.y*16,site.y*16+61,site.kind,true);
       if (s.region == uint8_t(Region::Town)) {
@@ -350,7 +391,7 @@ struct Queue {
         for(int xx:{5,10})add(Kind::Planter,xx*16+8,8*16+12,8*16+12);
         add(Kind::Bench,11*16+8,10*16+12,10*16+12);
         add(Kind::Well, 16 * 16 + 8, 10 * 16 + 12, 10 * 16 + 12);
-        add(Kind::VillageBoard,18*16+8,10*16+12,10*16+12,0,true);
+        add(Kind::VillageBoard,18*16+19,10*16+12,10*16+12,0,true);
         for (int x : {19}) {
           add(Kind::Grass, x * 16, 15 * 16, 15 * 16);
           add(Kind::Grass, x * 16, 9 * 16, 9 * 16);
@@ -363,14 +404,14 @@ struct Queue {
         add(Kind::MineEntrance,22*16+8,3*16+12,3*16+12,0,true);
         for (int i = 0; i < 9; ++i) {
           int x=5+i*3,y=i%2?17:8;
-          if(farm::world_ground(s,x,y)!=farm::Ground::Water)
+          if(farm::world_ground(s,x,y)==farm::Ground::Grass && farm::plot_index(x,y,s.region)<0 && farm::forage_at(s,x,y)<0)
             add(Kind::Grass,x*16+8,y*16+12,y*16+12);
         }
       } else if (s.region == uint8_t(Region::Orchard)) {
 
-        for (int x : {5, 11, 19, 25})
-          add(Kind::Fence, x * 16, 19 * 16, 19 * 16 + 15);
-        for (int x : {8, 21, 28})
+        for (int x : {3, 10, 17, 25})
+          add(Kind::Fence, x * 16, 20 * 16, 20 * 16 + 15);
+        for (int x : {10, 21, 28})
           add(Kind::Grass, x * 16, 14 * 16, 14 * 16);
       }
     }
@@ -393,8 +434,7 @@ struct Queue {
       add(Kind::RoomDoor,d.x,d.y,d.y+48,i,false,door_phases[i]);
     }
     signs(s);
-    add(Kind::Player, s.px, s.py, s.py);
-    (void)v;
+    player(s, v);
   }
   void shadows(art::Raster &r, const farm::State &s, const View &v = {}) const {
     // Soft body/canopy casts and exact root/sole contacts are separate. Both
@@ -405,6 +445,15 @@ struct Queue {
       case Kind::House:{auto p=placement(e);art::foundation_shadow(r,*p.sprite,p.x,p.y);continue;}
       case Kind::Tree:case Kind::WildTree:
         width=e.growth==0?3:e.growth==1?15:e.growth==3?9:28;
+        if(e.growth==2 && !r.shadow_diffuse) {
+          int radius=std::clamp(placement(e).sprite->w*3/8,10,20);
+          for(int row=0;row<9;++row) {
+            int span=radius-(row-4)*(row-4)/2;
+            int left=x+row+2-span;
+            art::shadow_strip(r,left,y+row-3,2*span,1);
+            if(row>=2 && row<=6)art::shadow_strip(r,left+5,y+row-3,2*span-9,2);
+          }
+        }
         rows=e.growth==2?8:e.growth==1?5:3;break;
       case Kind::Rock:case Kind::Ore:width=19;rows=5;break;
       case Kind::Grass:case Kind::CaveCrop:width=8;rows=3;break;
@@ -450,15 +499,15 @@ struct Queue {
       const auto &e = entries[i];
       switch (e.kind) {
       case Kind::RoomDoor:art::room_door_shadow(r,e.x,e.y,e.growth);break;
-      case Kind::WildTree:{auto p=placement(e);art::contact_shadow(r,*p.sprite,p.x,p.y);break;}
-      case Kind::Ore:art::contact_shadow(r,art::rock_sprite(e.x,e.y),e.x,e.y);break;
+      case Kind::WildTree:art::contact_shadow(r,*placement(e).sprite,e.x,e.y);break;
+      case Kind::Ore:art::contact_shadow(r,art::ore_sprite(farm::ore_item(s,e.id)),e.x,e.y);break;
       case Kind::Monster:art::mine_monster_shadow(r,e.x,e.y,farm::mob_type(s,e.id));break;
       case Kind::MineEntrance:art::shadow_strip(r,e.x-25,e.y,51,1);break;
       case Kind::CaveCrop:art::shadow_strip(r,e.x-3,e.y,7,1);break;
       case Kind::MineLadder:case Kind::MineTorch:break;
       case Kind::VillageBoard:art::shadow_strip(r,e.x-18,e.y,3,2);art::shadow_strip(r,e.x+16,e.y,3,2);break;
       case Kind::Animal:art::animal_shadow(r,e.x,e.y,s.animals[e.id],e.growth&128?3:1,e.growth&127);break;
-      case Kind::RanchShed:art::shadow_strip(r,e.x-22,e.y,46,1);break;
+      case Kind::RanchShed:art::contact_shadow(r,sprites::ranch_shed,e.x,e.y);break;
       case Kind::WorldNpc:
         art::gait::shadow(r,e.x,e.y,e.id/4,e.growth,&art::villager_rig(e.id%4,e.id/4));
         break;
@@ -514,22 +563,25 @@ struct Queue {
       case Kind::WoodRack:art::room_woodrack(r,e.x,e.y,e.id);break;
       case Kind::Divider:art::room_divider(r,e.x,e.y,e.id);break;
       case Kind::Armchair:art::furniture(r,*furniture_image(e),e.x,e.y);break;
-      case Kind::WildTree:art::tree(r,e.x,e.y,128+e.id,v.season,faded(e,s)?4:8,false,e.growth,farm::WildTrees[e.id].variant);break;
-      case Kind::Ore:art::mine_ore(r,e.x,e.y,farm::ore_item(s,e.id));break;
-      case Kind::Monster:{auto &m=s.mobs[e.id];art::mine_monster(r,e.x,e.y,farm::mob_type(s,e.id),v.animation,m.dir,m.windup>0);
-        if(m.hp<farm::mob_max_hp(s,e.id)){r.rect(e.x-9,e.y-32,18,3,art::Ink);r.rect(e.x-8,e.y-31,std::max(1,16*m.hp/farm::mob_max_hp(s,e.id)),1,art::Gold);}break;}
+      case Kind::WildTree:art::tree(r,e.x,e.y,128+e.id,v.season,faded(e,s)?(v.swing && v.tool==4?2:4):8,false,e.growth,farm::WildTrees[e.id].variant);break;
+      case Kind::Ore:art::mine_ore(r,e.x,e.y,farm::ore_item(s,e.id),s.ore_damage[e.id],v.animation);break;
+      case Kind::Monster:{auto &m=s.mobs[e.id];art::mine_monster(r,e.x,e.y,farm::mob_type(s,e.id),v.animation+e.id*3,m.dir,m.windup,m.cooldown);
+        if(!m.windup && m.hp<farm::mob_max_hp(s,e.id)){r.rect(e.x-9,e.y-32,18,3,art::Ink);r.rect(e.x-8,e.y-31,std::max(1,16*m.hp/farm::mob_max_hp(s,e.id)),1,art::Gold);}break;}
       case Kind::CaveCrop:art::food(r,e.x,e.y,farm::cave_forage_item(s,e.id));break;
       case Kind::MineEntrance:art::mine_entrance(r,e.x,e.y);break;
-      case Kind::MineLadder:if(e.id&&s.mine_depth==30)art::grounded(r,sprites::chest,e.x,e.y);else art::mine_ladder(r,e.x,e.y,e.id,e.id?farm::ladder_ready(s):true);break;
+      case Kind::MineLadder:if(e.id&&s.mine_depth==30)art::grounded(r,sprites::mine_chest,e.x,e.y);else art::mine_ladder(r,e.x,e.y,e.id,e.id?farm::ladder_ready(s):true);break;
       case Kind::MineTorch:art::mine_torch(r,e.x,e.y,v.animation);break;
-      case Kind::VillageBoard:art::village_board(r,e.x,e.y);break;
+      case Kind::VillageBoard:
+        art::village_board(r,e.x,e.y,s.story>=5,s.minute>=1080 || s.minute<420);
+        break;
       case Kind::Bench:art::village_bench(r,e.x,e.y);break;
       case Kind::Planter:art::village_planter(r,e.x,e.y,farm::indoors(s.region)?0:v.season,farm::indoors(s.region)||s.friend_chapter[0]>=2);break;
       case Kind::Animal:art::animal(r,e.x,e.y,s.animals[e.id],e.growth&128?3:1,e.growth&127);break;
       case Kind::RanchShed:art::ranch_shed(r,e.x,e.y,s.trough,s.ranch_chapter>=5,farm::ranch_lit(s));break;
       case Kind::WorldNpc: {
-        auto p = placement(e);
-        art::gait::draw(r,e.x,e.y,e.id/4,e.growth,false,&art::villager_rig(e.id%4,e.id/4));
+        unsigned id=e.id%4;
+        art::gait::draw(r,e.x,e.y,e.id/4,e.growth,false,&art::villager_rig(id,e.id/4),
+                        art::gait::villager_tick(v.animation,id));
         break;
       }
       case Kind::Counter:
@@ -562,8 +614,8 @@ struct Queue {
         break;
       }
       case Kind::Tree:
-        art::tree(r, e.x, e.y, e.id, v.season, faded(e, s) ? 4 : 8, false,
-                  e.growth,e.id==255?3:-1);
+        art::tree(r, e.x, e.y, e.id, v.season, faded(e, s) ? (v.swing && v.tool==4 ? 2 : 4) : 8, false,
+                  e.growth,tree_kind(e));
         break;
       case Kind::Rock:
       case Kind::Grass:
@@ -611,12 +663,12 @@ struct Queue {
       case Kind::Player:
         if(farm::in_mine(s)&&s.invulnerable&&(s.invulnerable/100)%2)break;
         art::person(r, e.x, e.y, v.direction, v.frame, false, v.swing, v.tool,
-                    false, v.held_item, v.grade, v.seed, v.fishing,v.tool_target,s.appearance);
+                    false, v.held_item, v.grade, v.seed, v.fishing,v.tool_target,s.appearance,v.animation);
         break;
       case Kind::RemotePlayer: {
         auto&p=v.farmers[e.id];
         art::person(r,e.x,e.y,p.direction,p.frame,false,p.swing,p.tool,
-                    false,p.item,p.grade,p.seed,false,p.target,p.appearance);
+                    false,p.item,p.grade,p.seed,false,p.target,p.appearance,v.animation+p.number*7);
         uint16_t colors[]={farm_palette::Brass,farm_palette::Sage,art::rgb(94,151,174),art::rgb(181,111,108)};
         int top=e.y-(farm::carrying_item(p.item)?59:34);
         r.rect(e.x-4,top,9,4,art::Ink);r.rect(e.x-3,top+1,7,2,colors[(p.number-1)&3]);
@@ -654,7 +706,14 @@ struct Queue {
       if(e.kind==Kind::VillageBoard&&bounds(e).intersects({x,y,1,1})){tx=18;ty=10;return true;}
       if(e.kind==Kind::MineEntrance&&Rect{e.x-10,e.y-16,21,20}.intersects({x,y,1,1})){tx=22;ty=3;return true;}
       if(e.kind==Kind::WildTree){auto p=placement(e);if(art::hit(*p.sprite,x-p.x+p.sprite->anchor_x,y-p.y+p.sprite->anchor_y)){tx=farm::WildTrees[e.id].x;ty=farm::WildTrees[e.id].y;return true;}continue;}
-      if((e.kind==Kind::Ore||e.kind==Kind::Monster||e.kind==Kind::CaveCrop||e.kind==Kind::MineLadder)&&bounds(e).intersects({x,y,1,1})){tx=e.x/16;ty=e.y/16;return true;}
+      if(e.kind==Kind::Monster) {
+        const auto &mob=s.mobs[e.id];
+        auto pose=art::monster_pose(farm::mob_type(s,e.id),animation_tick+e.id*3,mob.windup,mob.cooldown);
+        if (Rect{e.x-pose.image->w/2-2,e.y-pose.lift-pose.image->h-2,pose.image->w+4,pose.image->h+4}.intersects({x,y,1,1})) {
+          tx=e.x/16;ty=e.y/16;return true;
+        }
+      }
+      if((e.kind==Kind::Ore||e.kind==Kind::CaveCrop||e.kind==Kind::MineLadder)&&bounds(e).intersects({x,y,1,1})){tx=e.x/16;ty=e.y/16;return true;}
       if(e.kind==Kind::Animal) {
         auto &sprite=art::animal_sprite(s.animals[e.id],e.growth&128?3:1,e.growth&127);
         if(art::animal_hit(sprite,x-e.x+16,y-e.y+27)){tx=e.x/16;ty=e.y/16;if(animal_id)*animal_id=e.id;return true;}

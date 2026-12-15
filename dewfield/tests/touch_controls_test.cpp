@@ -38,6 +38,14 @@ int main(){
  game::pointer(Phase::DOWN,x,y);advance(260);assert(world_touch.following&&!swing);game::pointer(Phase::UP,x,y);advance(250);assert(!state.plots[plot_index(10,16)].tilled);
  touch_scene(10,17);select_slot(state,0);game::draw();x=10*16+8-camx;y=16*16+8-camy;
  game::pointer(Phase::DOWN,x,y);game::pointer(Phase::UP,x+24,y);advance(500);assert(!state.plots[plot_index(10,16)].tilled&&!route&&!swing);
+ // Top crops must accept a tap behind the former calendar and water meter.
+ for (int column : {10,24}) {
+  touch_scene(column,3);select_slot(state,0);game::draw();
+  x=column*Tile+8-camx;y=2*Tile+8-camy;
+  assert(!layout().vitals().contains(x,y)&&!layout().calendar().contains(x,y));
+  tap(x,y);advance(500);
+  assert(state.plots[plot_index(column,2)].tilled);
+ }
  // Pure touch food: select from the bag, close it, touch the character, confirm.
  touch_scene();state.produce[2]=3;state.energy=50;sync_inventory(state);open_page(Page::Bag);int slot=0;while(state.slots[slot]!=14)++slot;
  tap(layout().bag_slot(slot).center_x(),layout().bag_slot(slot).center_y());assert(held_item()==14);tap(layout().close().center_x(),layout().close().center_y());game::draw();

@@ -39,9 +39,16 @@ int main(){
   for(auto p:{"0","65536","-1","1.2","999999"})assert(!wire::address("127.0.0.1",p,port));
   // Four participants join one authoritative farm. Guests keep their own save.
   farm::fresh(world);world.intro=farm::IntroScenes;host.bind(world);host.mode=Mode::Hosting;host.ready=true;
+  world.plots[farm::PlotCount-1]={1,4,5,1};
+  world.sprinklers[farm::PlotCount/8-1]=128;
   host.send=host_send;host.now=1000;host.farmers[0].personal.capture(world);host.farmers[0].pose.active=true;
   for(unsigned id=1;id<MaxPlayers;++id)connect(id);
   assert(host.players()==4);
+  for (auto &guest : visitors) {
+    auto plot=guest.plots[farm::PlotCount-1];
+    assert(plot.tilled && plot.crop==4 && plot.growth==5 && plot.wet);
+    assert(guest.sprinklers[farm::PlotCount/8-1]==128);
+  }
   // Two farmers harvesting the same crop award exactly one item.
   int plot=farm::plot_index(14,14);world.plots[plot]={1,1,2,0};
   Pose pose;pose.active=true;pose.x=14*16+8;pose.y=14*16+8;pose.tool=unsigned(farm::Tool::Hand);

@@ -33,8 +33,14 @@ int main() {
   bool seen[MapH][MapW]{};std::queue<Point> q;q.push({16,4});seen[4][16]=true;
   while(!q.empty()){auto p=q.front();q.pop();for(auto d:{Point{0,1},Point{1,0},Point{0,-1},Point{-1,0}}){int x=p.x+d.x,y=p.y+d.y;if(x>=0&&y>=0&&x<MapW&&y<MapH&&!seen[y][x]&&walkable(s,x,y)){seen[y][x]=true;q.push({x,y});}}}
   assert(seen[2][16]&&seen[17][25]);
+  for (int i=0;i<MineRocks;++i) {
+    auto p=ore_tile(i,floor);
+    assert(mine_floor(floor,p.x,p.y) && ore_at(s,p.x,p.y)==i);
+    assert(seen[p.y-1][p.x] || seen[p.y+1][p.x] || seen[p.y][p.x-1] || seen[p.y][p.x+1]);
+  }
+  for(int i=0;i<MineMobs;++i)assert(seen[s.mobs[i].y/16][s.mobs[i].x/16]);
   for(int i=0;i<4;++i){auto p=cave_forage_tile(i);assert(seen[p.y][p.x]);}
-  for(int i=0;i<3;++i){auto p=ore_tile(i);beside(s,p.x,p.y);int item=ore_item(s,i),before=item_count(s,item);while(ore_at(s,p.x,p.y)>=0){auto result=act(s,p.x,p.y);assert(result==Result::Struck||result==Result::Cleared);}assert(item_count(s,item)>unsigned(before));}
+  for(int i=0;i<3;++i){auto p=ore_tile(i,floor);beside(s,p.x,p.y);int item=ore_item(s,i),before=item_count(s,item);while(ore_at(s,p.x,p.y)>=0){auto result=act(s,p.x,p.y);assert(result==Result::Struck||result==Result::Cleared);}assert(item_count(s,item)>unsigned(before));}
   assert(ladder_ready(s));
   auto p=cave_forage_tile(0);beside(s,p.x,p.y);assert(act(s,p.x,p.y)==Result::MineForaged&&cave_forage_at(s,p.x,p.y)<0);
   stand(s,16,4);assert(encode(s,bytes,sizeof(bytes))&&decode(t,bytes,sizeof(bytes))&&t.mine_depth==floor);

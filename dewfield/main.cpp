@@ -10,6 +10,7 @@
 #include "multiplayer_wire.hpp"
 #include "scene.hpp"
 #include "terrain.hpp"
+#include "weather_fx.hpp"
 #include "title_art.hpp"
 #include "opening_art.hpp"
 #include "ui_icons.hpp"
@@ -18,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 namespace {
 using namespace pocket;
 using namespace farm;
@@ -60,6 +62,7 @@ int collection_category=0;
 Page collection_parent=Page::Guide;
 struct GatherEffect {int x=0,y=0,item=0,count=0;uint32_t remaining=0;};
 GatherEffect gather_effects[4];
+art::fx::Footprint footprints[3];
 unsigned next_effect=0;
 void item_icon(int,int,int);
 void gather_effect(int x,int y,int item,int count) {
@@ -118,7 +121,7 @@ alignas(4) uint16_t base[WorldPixelsW * WorldPixelsH];
 alignas(4) uint16_t unlit_base[WorldPixelsW * WorldPixelsH];
 terrain::Map terrain_map;
 int cached_geometry=-1;
-uint16_t light_palette[65536];
+art::LightPalette light_palette;
 int cached_light=-1;
 farm_scene::Queue world_objects;
 uint8_t cached_plots[PlotCount]{};
@@ -126,7 +129,8 @@ uint8_t plot_visual(const Plot &p) {
   return uint8_t(bool(p.tilled) | (bool(p.wet) << 1) | (bool(p.crop) << 2));
 }
 bool plots_changed() {
-  for (int i = 0; i < PlotCount; ++i)
+  auto range = plot_range(state.region);
+  for (int i = range.first; i < range.end; ++i)
     if (cached_plots[i] != plot_visual(state.plots[i]))
       return true;
   return false;
@@ -136,9 +140,14 @@ constexpr uint16_t Border = farm_palette::Ink, Paper = farm_palette::Paper,
                    Soft = farm_palette::Soft, Sage = farm_palette::Sage;
 farm_ui::Layout layout() {
   auto insets = navigation_insets();
-  return {WIDTH, HEIGHT, insets.left, insets.right, insets.bottom};
+  // Leave the top row of crops (y=32) visible and tappable.
+  return {WIDTH, HEIGHT, insets.left, insets.right, insets.bottom,
+          !state.region && state.py < 8 * Tile};
 }
 struct IconCanvas {
+  void blit(const sprites::Sprite &image, int left, int top) {
+    pocket::sprite(left, top, image);
+  }
   void rect(int x, int y, int w, int h, uint16_t c) {
     pocket::rect(x, y, w, h, c);
   }
@@ -288,21 +297,162 @@ void title_overlay() {
   center_text(WIDTH / 2, caption_y, caption, TitleCream);
 }
 void draw_plots(bool restore) {
-  // Restore only the farm's ground before baking changed soil/pockets into the
-  // existing map cache. Walking does not recalculate any cultivated pixels.
-  if (restore)
-    for (int y = PlotY * Tile; y < (PlotY + PlotH) * Tile; ++y)
-      for (int x = PlotX * Tile; x < (PlotX + PlotW) * Tile; ++x)
-        unlit_base[y * WorldPixelsW + x] = terrain_map.pixel(x, y, season());
-  art::Raster r{unlit_base, WorldPixelsW, WorldPixelsH};
-  terrain::plots(r, state);
-  for (int i = 0; i < PlotCount; ++i)
-    cached_plots[i] = plot_visual(state.plots[i]);
-  if(restore)for(int y=PlotY*Tile;y<(PlotY+PlotH)*Tile;++y)
-    for(int x=PlotX*Tile;x<(PlotX+PlotW)*Tile;++x) {
-      unsigned at=y*WorldPixelsW+x;auto c=unlit_base[at];
-      base[at]=cached_light>0?light_palette[c]:c;
+  bool dirty[PlotCount]{};
+  auto range = plot_range(state.region);
+  for (int index = range.first; index < range.end; ++index) {
+    uint8_t visual = plot_visual(state.plots[index]);
+    unsigned change = cached_plots[index] ^ visual;
+    cached_plots[index] = visual;
+    if (!restore || !change)
+      continue;
+    dirty[index] = true;
+    if (change & 3) {
+      auto center = plot_tile(index);
+      for (int row = center.y - 1; row <= center.y + 1; ++row)
+        for (int column = center.x - 1; column <= center.x + 1; ++column) {
+          int neighbor = plot_index(column, row, state.region);
+          if (neighbor >= 0)
+            dirty[neighbor] = true;
+        }
     }
+  }
+  auto visit_dirty = [&](auto operation) {
+    for (int index = range.first; index < range.end; ++index) {
+      if (!dirty[index])
+        continue;
+      auto tile = plot_tile(index);
+      int left = tile.x * Tile;
+      int top = tile.y * Tile;
+      for (int row = top; row < top + Tile; ++row)
+        operation(left, row, row * WorldPixelsW + left);
+    }
+  };
+  if (restore) {
+    int period = season();
+    visit_dirty([&](int left, int row, int offset) {
+      for (int pixel = 0; pixel < Tile; ++pixel)
+        unlit_base[offset + pixel] = terrain_map.pixel(left + pixel, row, period);
+    });
+  }
+  art::Raster ground{unlit_base, WorldPixelsW, WorldPixelsH};
+  terrain::plots(ground, state, restore ? dirty : nullptr);
+  if (restore)
+    visit_dirty([](int, int, int offset) {
+      if (cached_light > 0) {
+        for (int pixel = offset; pixel < offset + Tile; ++pixel)
+          base[pixel] = light_palette[unlit_base[pixel]];
+      } else {
+        std::copy_n(unlit_base + offset, Tile, base + offset);
+      }
+    });
+}
+
+struct Ripple {
+  int16_t left, row;
+  uint16_t deep_water, span;
+  bool clear_center;
+};
+Ripple ripples[35];
+struct WaterArea {int left, top, width, height;};
+constexpr WaterArea water_area(Region region) {
+  switch (region) {
+  case Region::Lake: return {55,68,268,255};
+  case Region::Forest: return {34,12,50,338};
+  case Region::Town: return {50,275,82,42};
+  case Region::Orchard: return {371,163,64,41};
+  default: return {24*Tile,14*Tile,88,110};
+  }
+}
+void cache_ripples() {
+  auto area=water_area(Region(state.region));
+  for (unsigned index = 0; index < std::size(ripples); ++index) {
+    auto &wave = ripples[index];
+    wave.left = area.left + art::hash(index, 3) % area.width;
+    wave.row = area.top + art::hash(index, 7) % area.height;
+    int length = 3 + art::hash(index, 2) % 5;
+    wave.span = (1u << length) - 1;
+    wave.deep_water = 0;
+    wave.clear_center = false;
+    if ((state.region==unsigned(Region::Town)||state.region==unsigned(Region::Orchard)) && index>=9)
+      continue;
+    for (int offset = 0; offset < 13; ++offset) {
+      int column = wave.left + offset;
+      if (terrain_map.material(column, wave.row) == terrain::Pond &&
+          terrain_map.distance(column, wave.row, true, 4) >= 4 &&
+          unlit_base[wave.row * WorldPixelsW + column] == terrain_map.pixel(column, wave.row, season()))
+        wave.deep_water |= 1u << offset;
+    }
+    // Only animate a reflection/rain ring if the entire footprint is
+    // open water. In particular, reject the boards and mooring posts.
+    if ((wave.deep_water & 0x7ffu) == 0x7ffu) {
+      wave.clear_center=true;
+      for(int y=wave.row-2;y<=wave.row+2;++y)for(int x=wave.left;x<=wave.left+10;++x)
+        if(terrain_map.material(x,y)!=terrain::Pond ||
+           unlit_base[y*WorldPixelsW+x]!=terrain_map.pixel(x,y,season()))wave.clear_center=false;
+    }
+  }
+}
+void draw_ripples(art::Raster &canvas) {
+  for (unsigned index = 0; index < std::size(ripples); ++index) {
+    const auto &wave = ripples[index];
+    if (!wave.deep_water || wave.row < canvas.oy-2 || wave.row >= canvas.oy + canvas.h+2 ||
+        wave.left >= canvas.ox + canvas.w || wave.left + 13 <= canvas.ox)
+      continue;
+    unsigned phase=animation+index*11;
+    // Ping-pong the crest instead of snapping six pixels on wrap.
+    unsigned offset=phase%12;
+    unsigned visible=wave.deep_water & (wave.span << (offset<=6?offset:12-offset));
+    while (visible) {
+      int start = __builtin_ctz(visible);
+      int count = __builtin_ctz(~(visible >> start));
+      canvas.rect(wave.left + start, wave.row, count, 1, art::rgb(143, 196, 189));
+      visible &= ~(((1u << count) - 1) << start);
+    }
+    if(wave.clear_center) {
+      if(state.rain)art::fx::ring(canvas,wave.left+5,wave.row,phase%10,art::rgb(165,207,207));
+      else art::fx::sparkle(canvas,wave.left+5,wave.row,phase%23,
+            state.minute>=1080?art::rgb(175,217,239):art::rgb(223,244,210));
+    }
+  }
+}
+// World anchors keep the insects at their own flowerbeds as the camera pans.
+void meadow_life(art::Raster &r) {
+  if (state.rain || season()>1 || indoors(state.region) || in_mine(state)) return;
+  constexpr Point sites[][4]={
+    {{60,127},{141,288},{432,96},{372,331}},
+    {{211,68},{335,223},{72,244},{450,145}},
+    {{153,175},{194,308},{355,266},{445,162}},
+    {{118,119},{141,306},{332,290},{414,157}},
+    {},
+    {{186,105},{374,143},{316,263},{201,305}}};
+  if(state.region>=std::size(sites))return;
+  constexpr int8_t arc[]={0,3,6,8,9,8,6,3,0,-3,-6,-8,-9,-8,-6,-3};
+  bool dusk=state.minute>=1080 || state.minute<420;
+  for(int i=0;i<4;++i) {
+    auto p=sites[state.region][i];
+    unsigned tick=animation+13*i;
+    int x=p.x+arc[(tick/2)&15],y=p.y-15+arc[(tick/3+5)&15]/2+arc[tick&15]/3;
+    if(x<camx-4||x>=camx+WIDTH+4||y<camy-4||y>=camy+HEIGHT+4 ||
+       (std::abs(x-state.px)<12 && std::abs(y-state.py+16)<20)) continue;
+    if(dusk) {
+      if(tick%21>12)continue;
+      auto old=r.tint;r.tint=nullptr;
+      art::fx::glow(r,x,y,5,art::rgb(197,223,78),4+std::min(int(tick%21),12-int(tick%21)));
+      if(tick%21>3&&tick%21<10) {
+        r.rect(x-1,y,3,1,art::rgb(171,201,85));
+        r.rect(x,y-1,1,3,art::rgb(171,201,85));
+      }
+      r.rect(x,y,1,1,art::rgb(255,250,171));r.tint=old;
+    } else {
+      int span=1+int(tick%4==1)+2*int(tick%4==2);
+      r.rect(x,y-1,1,3,art::Dark);
+      for(int side:{-1,1}) {
+        int wing=side<0?x-span:x+1;
+        r.rect(wing,y-1,span,2,i%2?art::rgb(250,177,63):art::rgb(177,223,232));
+        r.rect(wing+(side>0?span-1:0),y-2,1,2,art::Cream);
+      }
+    }
+  }
 }
 void tint_base() {
   if(cached_light>0)for(unsigned i=0;i<WorldPixelsW*WorldPixelsH;++i)
@@ -315,17 +465,14 @@ void draw_base() {
   if(in_mine(state)) {art::mine_floor_art(r,state.mine_depth);}
   else if(!indoors(state.region)) {
     int geometry=state.region+(state.story>=3?256:0);
-    if(geometry!=cached_geometry){terrain_map.build(state);cached_geometry=geometry;}
+    if (geometry != cached_geometry) {
+      terrain_map.build(state);
+      cached_geometry = geometry;
+    }
     terrain_map.draw(r,se);
   }
   if (!state.region) {
-    // Landing, reeds and stones along the pond.
-    r.rect(23 * 16, 17 * 16, 28, 3 * 16, Border);
-    for (int k = 0; k < 8; ++k) {
-      r.rect(23 * 16 + 1, 17 * 16 + k * 6, 26, 5, art::rgb(190, 142, 75));
-      r.rect(23 * 16 + 2, 17 * 16 + k * 6, 24, 1, art::Gold);
-    }
-    draw_plots(false);
+    art::pond_garden(r,se);
   } else if (indoors(state.region)&&!in_mine(state)) {
     r.rect(0,0,512,384,art::rgb(65,63,47));
     art::world_room(r,state.region==unsigned(Region::SeedShop),state.region==unsigned(Region::Lodge),state.region>=unsigned(Region::SeedHome)?state.region-unsigned(Region::SeedHome):-1);
@@ -333,26 +480,30 @@ void draw_base() {
     art::room_partitions(r,state.region);
   } else {
     if (state.region == uint8_t(Region::Forest)) {
-      for (int tx : {3, 4, 5})
-        for (int yy = 12 * 16; yy < 13 * 16; ++yy) {
-          if (state.story < 3 && yy % 8 > 2)
-            continue;
-          r.rect(tx * 16, yy, 16, 1,
-                 yy % 5 == 0 ? Border : art::rgb(183, 135, 72));
+      if (state.story>=3) art::pier(r,4*Tile+8,12*Tile+8);
+      else {
+        for (int side : {-1,1}) {
+          int post=72+side*23;
+          for (int offset : {-6,5}) {
+            r.rect(post-2,199+offset,5,7,Border);
+            r.rect(post-1,199+offset,3,5,art::Earth);
+            r.rect(post-1,199+offset,3,2,art::Gold);
+          }
+          r.rect(post-4,197,9,3,art::Earth);
+          r.rect(post-3,202,7,3,art::Earth);
         }
+      }
     }
     if (state.region == uint8_t(Region::Lake)) {
-      r.rect(21 * 16, 11 * 16, 3 * 16, 2 * 16, Border);
-      for (int y = 11 * 16 + 1; y < 13 * 16; y += 5)
-        r.rect(21 * 16 + 1, y, 3 * 16 - 2, 4, art::rgb(187, 140, 76));
+      art::pier(r,22*Tile+8,12*Tile);
+      art::grounded(r,sprites::cattails,331,176);
+      art::grounded(r,sprites::cattails,354,224);
     }
   }
-  if(!indoors(state.region))art::settlement_ground(r,state);
-  if (state.region == uint8_t(Region::Town) && state.story >= 5) {
-      for (int x = 11 * 16; x <= 20 * 16; x += 8) {
-        r.line(x, 11 * 16, x + 8, 11 * 16 + (x / 8 % 2 ? 1 : -1), Border);
-        r.rect(x + 2, 11 * 16 + 3, 3, 4, art::Gold);
-      }
+  if(!indoors(state.region)) {
+    art::settlement_ground(r,state);
+    if (plot_range(state.region).end) draw_plots(false);
+    if(!in_mine(state)) cache_ripples();
   }
   for (const auto &portal : Portals)
     if (unsigned(portal.from)==state.region) {
@@ -382,12 +533,12 @@ void scene() {
   bool relight=light!=cached_light;
   if(light!=cached_light) {
     cached_light=light;
-    if(light)for(unsigned c=0;c<65536;++c)light_palette[c]=apply_light(c,tone);
+    if(light)light_palette.build([tone](uint16_t color){ return apply_light(color,tone); });
   }
   if (base_dirty)
     draw_base();
   else {
-    if(!state.region && plots_changed())draw_plots(true);
+    if(plots_changed())draw_plots(true);
     if(relight)tint_base();
   }
   camera();
@@ -395,18 +546,10 @@ void scene() {
   auto outside=indoors(state.region)?art::rgb(65,63,47):art::Sky;
   copy_background(base, WorldPixelsW, WorldPixelsH, camx, camy, cached_light>0?light_palette[outside]:outside);
   art::Raster r{p, WIDTH, HEIGHT, camx, camy};
-  r.tint=cached_light>0?light_palette:nullptr;
+  r.tint=cached_light>0?&light_palette:nullptr;
   profile(DrawStage::Ground);
-  for (int i = 0; i < (indoors(state.region) ? 0 : 35); ++i) {
-    int x = (state.region == uint8_t(Region::Lake) ? 5 : 24) * 16 +
-            int(art::hash(i, 3) % 88),
-        y = 14 * 16 + int(art::hash(i, 7) % 110);
-    x += (animation + i) % 7;
-    for (int k = 0; k < 3 + int(art::hash(i, 2) % 5); ++k)
-      if (terrain_map.material(x + k, y) == terrain::Pond &&
-          terrain_map.distance(x + k, y, true, 4) >= 4)
-        r.rect(x + k, y, 1, 1, art::rgb(143, 196, 189));
-  }
+  if (!indoors(state.region) && !in_mine(state))
+    draw_ripples(r);
   farm_scene::View view{swing?action_direction:dir,
                         walking ? walk_frame(walk_distance) : 0,
                         int(swing),
@@ -440,6 +583,8 @@ void scene() {
   r.shadow_diffuse=state.rain||indoors(state.region)||state.minute>=1080;
   r.shadow_limit=r.shadow_diffuse?2:3;
   world_objects.shadows(r, state, view);
+  farm_fx::weather(r,state,animation,false);
+  for(const auto& step:footprints)step.draw(r);
   profile(DrawStage::Shadows);
   int fx = state.px / 16 + (dir == 1) - (dir == 3),
       fy = state.py / 16 + (dir == 2) - (dir == 0);
@@ -448,7 +593,7 @@ void scene() {
     fy = targety;
   }
   int oi = state.region ? -1 : obstacle_index(fx, fy);
-  if (route || (!state.region && plot_index(fx, fy) >= 0) ||
+  if (route || plot_index(fx, fy, state.region) >= 0 ||
       (oi >= 0 && !state.cleared[oi])) {
     for (int dx : {0, 13})
       for (int dy : {0, 13}) {
@@ -457,25 +602,16 @@ void scene() {
       }
   }
   world_objects.objects(r, state, view);
+  meadow_life(r);
   if(deposit_ms) {
     int t=360-deposit_ms,xx=(int(state.px)*(360-t)+(ShippingX*16+8)*t)/360;
     int yy=((int(state.py)-36)*(360-t)+(ShippingY*16-6)*t)/360-t*(360-t)/5000;
     art::carry_item(r,xx,yy+31,deposited_item,state.selected);
   }
   profile(DrawStage::Bodies);
-  // Rain uses a small fixed particle budget and no full-screen blend.
-  if (state.rain && !indoors(state.region))
-    for (int i = 0; i < 22; ++i) {
-      int x = (i * 71 + animation * 2) % WIDTH,
-          y = (i * 43 + animation * 5) % HEIGHT;
-      r.line(camx + x, camy + y, camx + x - 2, camy + y + 4,
-             art::rgb(174, 203, 173));
-    }
-  if(!indoors(state.region)&&state.weather==unsigned(Weather::Snow))
-    for(int i=0;i<24;++i)r.rect(camx+(i*71+animation)%WIDTH,camy+(i*43+animation*2)%HEIGHT,1+(i%3==0),1,art::Cream);
-  if(!indoors(state.region)&&state.weather==unsigned(Weather::Wind))
-    for(int i=0;i<10;++i)r.line(camx+(i*59+animation*4)%WIDTH,camy+(i*47+animation)%HEIGHT,camx+(i*59+animation*4)%WIDTH+2,camy+(i*47+animation)%HEIGHT-1,art::Leaf);
+  farm_fx::weather(r,state,animation,true);
   for(const auto &effect:gather_effects)if(effect.remaining) {
+    art::fx::harvest(r,effect.x,effect.y-18,800-effect.remaining);
     int x=effect.x-camx,y=effect.y-camy-24-int((800-effect.remaining)/45);
     if(x>=12 && x<WIDTH-26 && y>=2 && y<HEIGHT-16) {
       item_icon(x-5,y+6,effect.item);
@@ -504,6 +640,7 @@ void stop_motion() {
   repeat_use = false;
 }
 void prepare_arrival() {
+  for(auto& step:footprints)step.remaining=0;
   // Old releases must not become a fresh tap on a different map. Preserve a
   // new DOWN after this point, with the new camera and picking geometry ready.
   touch_down=false;action_touch=false;drag_from=-1;drag_active=false;
@@ -677,7 +814,7 @@ void action(int x, int y) {
         moving=walking=false;move_acc=0;redraw();return;
       }
     }
-    action_target={x*16+8,y*16+2,true};
+    action_target={x*16+8,y*16+8,true};
   }
   if(!state.region&&x==ShippingX&&y==ShippingY){open_page(Page::Shipping);return;}
   if(!state.region&&animal_at(state,x,y)>=0){ranch_index=animal_at(state,x,y);bool confirm=butcher_pending==ranch_index;open_page(confirm?Page::Butcher:Page::Animal);return;}
@@ -685,8 +822,8 @@ void action(int x, int y) {
   int cave_item=0;int cave=cave_forage_at(state,x,y);if(cave>=0)cave_item=cave_forage_item(state,cave);
   int npc = npc_at(state, x, y);
   int offered_item=held_item();
-  int crop=plot_index(x,y),forage=forage_at(state,x,y);
-  int gathered_item=crop>=0&&!state.region&&state.plots[crop].crop?11+state.plots[crop].crop:
+  int crop=plot_index(x,y,state.region),forage=forage_at(state,x,y);
+  int gathered_item=crop>=0&&state.plots[crop].crop?11+state.plots[crop].crop:
     forage>=0?Foraging[forage].item:0;
   unsigned old_count=item_count(state,gathered_item);
   bool was_known=discovered_item(state,gathered_item);
@@ -737,7 +874,7 @@ void action(int x, int y) {
     open_page(res==Result::Calendar?Page::Calendar:res==Result::Forecast?Page::Forecast:Page::Shipping);return;
   }
   if(res==Result::Closed) {msg("尚未营业：种子铺 09–17，周三休息；会馆 08–20","Closed: seeds 09-17, Wed off; lodge 08-20");return;}
-  if(res==Result::WrongSeason) {msg("这类种子不适合当前季节","These seeds need another season");return;}
+  if(res==Result::WrongSeason) {msg("非当季种子可在果园西南种植","Try the southwest orchard plot");return;}
   if (res == Result::Orders || res == Result::Kitchen) {
     open_page(res == Result::Orders ? Page::Orders : Page::Kitchen);
     return;
@@ -773,7 +910,7 @@ void facing_action() {
   if (page == Page::Fishing) {
     if(fishing.phase==FishingSession::Phase::Caught || fishing.phase==FishingSession::Phase::Escaped) {
       if(state.bait && state.energy && state.fish<999 && dewfield_actions::spend_energy(state,4)) {
-        if(dewfield_net::room.active()){dewfield_net::room.local(dewfield_net::Op::FishBegin);fishing=dewfield_net::room.farmers[dewfield_net::room.my_id].fishing;}else fishing.begin(state);changed();
+        feedback(Result::Fish);
       } else {page=Page::Farm;msg("先整理背包或吃点东西，再来钓鱼吧", "Ship your catch or eat before fishing again");}
     } else {
       bool caught;
@@ -909,20 +1046,26 @@ void item_icon(int x, int y, int item) {
     return;
   }
   if (item <= 11) {
-    pocket::sprite(x - 8, y - 10, sprites::seeds);
+    auto &pouch = sprites::seed_pouch;
+    pocket::sprite(x - pouch.w/2, y + 6 - pouch.h, pouch);
     constexpr uint16_t accents[] = {
         art::rgb(224, 183, 139), art::rgb(197, 151, 76), art::rgb(205, 83, 42),
         art::rgb(224, 142, 45)};
-    rect(x + 3, y - 7, 4, 4, accents[item - 8]);
-  } else if (item <= 15) {
-    IconCanvas c;
-    art::produce(c, x, y + 2, item - 12);
-  } else if (item <= 18) {
-    const sprites::Sprite *resource[] = {&sprites::fish, &sprites::logs,
-                                         &sprites::stones};
-    auto &sprite = *resource[item - 16];
-    pocket::sprite(x - sprite.w / 2, y - sprite.h / 2, sprite);
+    rect(x + 1, y - 3, 3, 2, accents[item - 8]);
   } else { IconCanvas c; art::food(c, x, y + 6, item); }
+}
+void inventory_item(farm_ui::Rect cell, int item) {
+  bool stack = item >= 8 && item != 37;
+  // The 12px number glyphs have two blank rows above and below their ink.
+  // Leave one blank pixel between the icon and the eight rows of digits.
+  int baseline = cell.y + cell.h - 10;
+  item_icon(cell.center_x(), stack ? baseline - 7 : cell.y + 12, item);
+  if (stack) {
+    char count[16];
+    std::snprintf(count, sizeof(count), "%u", item_count(state, item));
+    int w = text_width(count);
+    text(cell.x + cell.w - w - 2, baseline - 2, count, Text);
+  }
 }
 void inventory_cell(farm_ui::Rect cell, int slot, bool bag) {
   int item = state.slots[slot];
@@ -937,17 +1080,7 @@ void inventory_cell(farm_ui::Rect cell, int slot, bool bag) {
     outline(cell.x + 1, cell.y + 1, cell.w - 2, cell.h - 2, Sage);
   if (drag_active && drag_from == slot)
     return;
-  item_icon(cell.center_x(), cell.y + 12, item);
-  if (item >= 8) {
-    char count[16];
-    std::snprintf(count, sizeof(count), "%u",
-                  item == 2 ? state.seeds[state.selected]
-                            : item_count(state, item));
-    int w = text_width(count);
-    rect(cell.x + cell.w - w - 2, cell.y + cell.h - 12, w + 1, 12,
-         farm_palette::Paper);
-    text(cell.x + cell.w - w - 2, cell.y + cell.h - 12, count, Text);
-  }
+  inventory_item(cell,item);
 }
 void drag_overlay() {
   if (!drag_active || drag_from < 0)
@@ -1168,14 +1301,19 @@ void hud() {
   std::snprintf(b, sizeof(b), "%s %u",
                 english() ? seasons_en[season()] : seasons_cn[season()],
                 season_day(state.day));
-  text(12, 9, b, Text);
+  int date_y = ui.north_field ? 11 : 9;
+  if (ui.north_field && english())
+    std::snprintf(b,sizeof(b),"%.2s %u",seasons_en[season()],season_day(state.day));
+  text(12, date_y, b, Text);
   std::snprintf(b, sizeof(b), "%02u:%02u", (state.minute / 60) % 24,
                 state.minute % 60);
-  text(110 - text_width(b), 9, b, Muted);
-  coin(13, 26);
-  std::snprintf(b, sizeof(b), "%u G", state.gold);
-  text(24, 23, b, Text);
-  weather_icon(91, 22);
+  text(calendar.x + calendar.w - 6 - text_width(b), date_y, b, Muted);
+  if (!ui.north_field) {
+    coin(13, 26);
+    std::snprintf(b, sizeof(b), "%u G", state.gold);
+    text(24, 23, b, Text);
+    weather_icon(91, 22);
+  }
   }
   char b[96];
   const farm_ui::Icon icons[] = {farm_ui::Icon::Backpack,
@@ -1195,7 +1333,7 @@ void hud() {
   HudLayer layer(vitals);
   panel(vitals.x, vitals.y, vitals.w, vitals.h);
   for (int row = 0; row < 2; ++row) {
-    int y = vitals.y + 4 + row * 12, x = vitals.x + 6;
+    int y = vitals.y + (ui.north_field ? 3 + row * 10 : 4 + row * 12), x = vitals.x + 6;
     if (row == 0) {
       rect(x, y + 3, 5, 3, Sage);
       rect(x + 2, y + 1, 4, 3, Sage);
@@ -1213,6 +1351,7 @@ void hud() {
     if (amount)
       rect(x + 11, y + 4, std::max(1, 31 * amount / maximum), 3,
            row ? (in_mine(state)?art::rgb(185,95,71):farm_palette::Water) : state.energy<20?art::rgb(181,83,53):farm_palette::Sage);
+    if (ui.north_field) continue;
     std::snprintf(b, sizeof(b), "%u", amount);
     text(vitals.x + vitals.w - 7 - text_width(b), y - 1, b,
          row ? (in_mine(state)?art::rgb(185,95,71):farm_palette::Water) : Sage);
@@ -1489,7 +1628,8 @@ void modal() {
                     tr("days", "天"));
       text(x + 37, yy + 12, b, Muted);
       auto r = layout().shop_buy(i);
-      button(r.x, r.y, r.w, r.h, crop_in_season(state.day,i)?tr("BUY", "购买"):tr("OFF", "非当季"),
+      button(r.x, r.y, r.w, r.h, crop_in_season(state.day,i)?tr("BUY", "购买"):
+             seed_available(state,i)?tr("GROW", "果园"):tr("OFF", "非当季"),
              using_controller() && selected_row == i);
     }
     std::snprintf(b, sizeof(b), "%s %uG", tr("Gold:", "余额："), state.gold);
@@ -1607,7 +1747,7 @@ void modal() {
     const char *cn[]={"晴露农场","晴露镇","林间小径","镜光湖畔","农舍","蜜风果园","种子铺","会馆","矿洞","小禾家","阿岚家","澄的家","林婆家"};
     const char *en[]={"Farm","Town","Woods","Lake","Home","Orchard","Seeds","Lodge","Mine","Xiaohe","Alan","Cheng","Lin"};
     for(int i=0;i<RegionCount;++i){auto r=map.world_destination(i);button(r.x,r.y,r.w,r.h,english()?en[i]:cn[i],selected_row==i);}
-    paragraph(x+12,y+174,tr("North is up; indoor places belong to their labelled area.","上北下南，左西右东。室内入口位于标注区域。"),202,2,Muted);
+    paragraph(x+12,y+174,tr("Fields: N farm, SW woods, NW lake.\nSW orchard grows all year.","农场北田、林间西南、湖畔西北\n果园西南有四季田"),202,2,Muted);
   } else if (page == Page::People) {
     for (int i = 0; i < 4; ++i) {
       auto p = npc_pose(state, i);
@@ -1707,7 +1847,7 @@ bool world_touch_start(int x,int y) {
   t.portal=portal_at(state,t.tx,t.ty)!=nullptr;
   farm_ui::Rect actor{int(state.px)-camx-12,int(state.py)-camy-(carrying_item(held_item())?54:33),24,36+(carrying_item(held_item())?21:0)};
   t.food=!t.portal&&food_energy(held_item())&&t.animal<0&&t.npc<0&&actor.contains(x,y);
-  t.interactive=t.animal>=0||t.npc>=0||(!state.region&&plot_index(t.tx,t.ty)>=0)||!walkable(state,t.tx,t.ty)||
+  t.interactive=t.animal>=0||t.npc>=0||plot_index(t.tx,t.ty,state.region)>=0||!walkable(state,t.tx,t.ty)||
     portal_at(state,t.tx,t.ty)||npc_at(state,t.tx,t.ty)>=0||forage_at(state,t.tx,t.ty)>=0||cave_forage_at(state,t.tx,t.ty)>=0||
     (in_mine(state)&&t.tx==25&&t.ty==17)||(!state.region&&t.ty==7&&t.tx==6)||
     (state.region==unsigned(Region::Town)&&t.tx==5&&t.ty==7);
@@ -1776,7 +1916,7 @@ void guide_route(int i) {
   if (i == 6 || i == 7) { open_page(i == 6 ? Page::Orders : Page::Kitchen); return; }
   if (i < 0 || i >= 6) return;
   following_npc = -1;
-  const int goals[][2] = {{10, 9}, {15, 10}, {ShippingX, ShippingY}, {WellX, WellY}, {24, 17}, {RanchX, RanchY}};
+  const int goals[][2] = {{10, 9}, {15, 10}, {ShippingX, ShippingY}, {WellX, WellY}, {PierEnd+1, PierRow}, {RanchX, RanchY}};
   if (i == 4)
     equip_item(state, 7);
   Region r = i == 0 ? Region::Home : i == 1 ? Region::SeedShop : Region::Farm;
@@ -1839,7 +1979,7 @@ void bag_action(int index) {
     open_page(Page::Guide);
     return;
   }
-  int i = state.region ? -1 : plot_index(state.px / 16, state.py / 16);
+  int i = plot_index(state.px / 16, state.py / 16, state.region);
   if (dewfield_actions::craft_sprinkler(state, i))
     msg("洒水器已放置，明早自动浇水", "Sprinkler placed. Active tomorrow");
   else
@@ -1868,7 +2008,9 @@ void character_draw(int x,int y) {
 }
 void shop_action(int index) {
   if (index < 4) {
-    if (dewfield_actions::buy_seed(state, index))
+    if (!seed_available(state,index))
+      msg("先到果园，可购买非当季种子", "Visit the orchard for all seeds");
+    else if (dewfield_actions::buy_seed(state, index))
       msg("种子已放进背包", "Seeds added to backpack");
     else
       msg("金币不足", "Not enough gold");
@@ -2451,6 +2593,7 @@ void pointer(Phase phase, int x, int y) {
   }
 }
 void tick(uint32_t elapsed) {
+  for(auto& step:footprints)step.remaining=elapsed<step.remaining?step.remaining-elapsed:0;
   soundscape(title_screen?0:state.region,title_screen?0:state.weather,title_screen?600:state.minute);
   for(auto &effect:gather_effects)if(effect.remaining) {
     effect.remaining=effect.remaining>elapsed?effect.remaining-elapsed:0;redraw();
@@ -2524,8 +2667,9 @@ void tick(uint32_t elapsed) {
     redraw();
   }
   anim_acc += elapsed;
-  if (anim_acc >= 160) {
-    anim_acc -= 160;
+  unsigned frame_ms = in_mine(state) ? 100 : 160;
+  if (anim_acc >= frame_ms) {
+    anim_acc %= frame_ms;
     ++animation;
     redraw();
   }
@@ -2639,7 +2783,20 @@ void tick(uint32_t elapsed) {
     redraw();
   }
   static unsigned sounded_step=0;
-  if(walking&&walk_distance/24!=sounded_step){sounded_step=walk_distance/24;sound(indoors(state.region)?dewfield_audio::Sfx::StepWood:ground(state,state.px/16,state.py/16)==Ground::Grass?dewfield_audio::Sfx::StepGrass:dewfield_audio::Sfx::StepDirt);}
+  if(walking&&walk_distance/24!=sounded_step) {
+    sounded_step=walk_distance/24;
+    bool interior=indoors(state.region);
+    bool grass=!interior && ground(state,state.px/16,state.py/16)==Ground::Grass;
+    sound(interior?dewfield_audio::Sfx::StepWood:grass?dewfield_audio::Sfx::StepGrass:dewfield_audio::Sfx::StepDirt);
+    if(!interior || in_mine(state)) {
+      using Step=art::fx::Footprint;
+      int side=(sounded_step&1)?1:-1;
+      auto kind=in_mine(state)?Step::Dust:state.rain?Step::Wet:
+                season()==3?Step::Snow:grass?Step::Grass:Step::Dust;
+      footprints[sounded_step%3]={int16_t(state.px+(dir&1 ? 0 : side*3)),
+                                  int16_t(state.py),int8_t(side),kind,Step::Lifetime};
+    }
+  }
   if (walking != was_walking)
     redraw();
 }
@@ -2656,10 +2813,17 @@ void draw() {
   if(page==Page::Intro){draw_intro();return;}
   if(page==Page::Multiplayer&&multiplayer_from_title)cover_background(title_art::pixels,title_art::Width,title_art::Height);
   else scene();
-  if (page != Page::Farm)
+  bool casting = page == Page::Fishing && swing && action_tool == 6 &&
+                 fishing.phase == FishingSession::Phase::Waiting;
+  if (page != Page::Farm && !casting)
     shade();
   begin_ui();
-  if (page == Page::Farm)
+  if (casting) {
+    icon_button(layout().close(), farm_ui::Icon::Close);
+    int baseline = layout().belt().y;
+    panel(WIDTH / 2 - 46, baseline, 92, 22);
+    center_text(WIDTH / 2, baseline + 5, tr("Casting...", "抛竿中…"));
+  } else if (page == Page::Farm)
     hud();
   else {
     modal();

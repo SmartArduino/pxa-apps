@@ -9,10 +9,10 @@ inline constexpr WildTree WildTrees[]={
  {Region::Forest,6,5,1},{Region::Forest,18,5,0},{Region::Forest,24,5,2},
  {Region::Forest,7,10,0},{Region::Forest,18,10,2},{Region::Forest,24,10,1},
  {Region::Forest,6,15,2},{Region::Forest,18,15,1},{Region::Forest,24,15,0},
- {Region::Forest,6,20,1},{Region::Forest,18,19,0},{Region::Forest,24,20,2},{Region::Forest,22,6,0},
+ {Region::Forest,6,20,1},{Region::Forest,18,19,0},{Region::Forest,24,20,2},{Region::Forest,27,6,0},
  {Region::Lake,22,6,1},{Region::Lake,28,15,0},{Region::Lake,22,18,2},{Region::Lake,27,18,0},
  {Region::Orchard,6,7,3},{Region::Orchard,12,7,3},{Region::Orchard,20,7,3},{Region::Orchard,26,7,3},
- {Region::Orchard,6,16,3},{Region::Orchard,12,16,3},{Region::Orchard,20,16,3},{Region::Orchard,26,16,3}};
+ {Region::Orchard,7,16,3},{Region::Orchard,12,16,3},{Region::Orchard,20,16,3},{Region::Orchard,26,16,3}};
 static_assert(sizeof(WildTrees)/sizeof(*WildTrees)==WildTreeCount);
 inline int wild_tree_at(const State&s,int x,int y) {
  for(int i=0;i<WildTreeCount;++i){auto &t=WildTrees[i];if(unsigned(t.region)==s.region&&t.x==x&&t.y==y)return i;}return -1;
@@ -45,11 +45,15 @@ inline bool tree_space(const State&s,Region region,int x,int y,int age) {
  if(season_of(s.day)==3)return false;
  if(unsigned(region)==s.region&&int(s.px)/16==x&&int(s.py)/16==y)return false;
  State probe=s;probe.region=unsigned(region);
- if(region==Region::Farm){int i=plot_index(x,y);if(i>=0&&s.plots[i].tilled)return false;}
+ auto cultivated=[&](int column,int row) {
+  int i=plot_index(column,row,probe.region);
+  return i>=0 && s.plots[i].tilled;
+ };
+ if(cultivated(x,y))return false;
  if(age>=4)for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx)if(dx||dy) {
   auto g=ground(probe,x+dx,y+dy);
   if(g==Ground::Tree||g==Ground::Rock||g==Ground::Wall)return false;
-  if(region==Region::Farm){int i=plot_index(x+dx,y+dy);if(i>=0&&s.plots[i].tilled)return false;}
+  if(cultivated(x+dx,y+dy))return false;
  }
  return true;
 }

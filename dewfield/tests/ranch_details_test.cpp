@@ -48,8 +48,8 @@ int main() {
   art::ranch_shed(clip,X,Y,feed,reinforced,lit);
   for(int y=0;y<47;++y)for(int x=0;x<39;++x)assert(clipped[y*39+x]==p[(Y-40+y)*W+X-17+x]);
  }
- Pixels day{},night{};std::array<uint16_t,65536> tint;tint.fill(0x1111);
- art::Raster rd{day.data(),W,H,0,0,tint.data()},rn{night.data(),W,H,0,0,tint.data()};
+ Pixels day{},night{};art::LightPalette tint;tint.build([](uint16_t){return 0x1111;});
+ art::Raster rd{day.data(),W,H,0,0,&tint},rn{night.data(),W,H,0,0,&tint};
  art::ranch_shed(rd,X,Y,0,true,false);art::ranch_shed(rn,X,Y,0,true,true);
  int glowing=0;for(int y=0;y<H;++y)for(int x=0;x<W;++x)if(day[y*W+x]!=night[y*W+x]) {
   assert(day[y*W+x]);assert((x>=X+8&&x<=X+16&&y>=Y-19&&y<=Y-11)||(x>=X-24&&x<=X-22&&y>=Y-19&&y<=Y-15));++glowing;
