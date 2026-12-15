@@ -70,6 +70,8 @@ tools/dev.sh device --board doit-gamekit-2 pixel-dungeon --port /dev/ttyACM0
 
 真机需已安装对应板型的 PXA 固件，串口名按实际设备修改。更多操作见[工作区开发说明](https://github.com/SmartArduino/pxa-workspace#readme)。
 
+还没有设备？可购买 ESPP4-A 开发板：[淘宝](https://item.taobao.com/item.htm?id=1095988190697)（国内）· [Doiting 商城](https://www.doiting.com/product/esp32-p4-development-board-with-espp4-a-module-dual-core-risc-v-dual-band-wi-fi-6-bluetooth-5-4-mipi/)（海外）。
+
 ## 源码导航
 
 - 应用目录：`package.json`、源码、图标与资源；具体入口以应用说明为准。

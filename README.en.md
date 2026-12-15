@@ -70,6 +70,8 @@ tools/dev.sh device --board doit-gamekit-2 pixel-dungeon --port /dev/ttyACM0
 
 The device must already run PXA firmware for its board. Use your actual serial port. See the [workspace guide](https://github.com/SmartArduino/pxa-workspace#readme) for further operations.
 
+No device yet? Get the ESPP4-A dev board: [Doiting store](https://www.doiting.com/product/esp32-p4-development-board-with-espp4-a-module-dual-core-risc-v-dual-band-wi-fi-6-bluetooth-5-4-mipi/) (international) · [Taobao](https://item.taobao.com/item.htm?id=1095988190697) (mainland China).
+
 ## Source map
 
 - App directories: `package.json`, source code, icons and assets; see each app's guide for its entry points.
