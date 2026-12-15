@@ -20,7 +20,7 @@
   },
   "components": [{
     "id": "main", "kind": "ui",
-    "services": ["clock", "window", "ui", "surface", "storage", "log"],
+    "services": ["clock", "window", "ui", {"name": "surface", "min_version": [0, 2]}, "storage", "log"],
     "cmake_target": "pxa_main",
     "wasi": {"version": "preview1", "libc": "wasi-libc", "features": ["monotonic-clock", "wall-clock"]}
   }]

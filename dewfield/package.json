@@ -37,7 +37,10 @@
       "execution_model": "main-loop",
       "artifact": "both",
       "services": [
-        "surface",
+        {
+          "name": "surface",
+          "min_version": [0, 2]
+        },
         "clock",
         "window",
         {

@@ -37,7 +37,10 @@
       "execution_model": "main-loop",
       "artifact": "aot",
       "services": [
-        "surface",
+        {
+          "name": "surface",
+          "min_version": [0, 2]
+        },
         "window",
         {
           "name": "ui",

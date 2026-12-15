@@ -33,7 +33,10 @@
       "cmake_target": "pxa_main",
       "artifact": "aot",
       "services": [
-        "surface",
+        {
+          "name": "surface",
+          "min_version": [0, 2]
+        },
         {
           "name": "window",
           "min_version": [
