@@ -4,6 +4,44 @@
 #include <cstdio>
 int main() {
     assert(bili::media_position(100,1000000,1100,6)==2500000);
+    bili::PlaybackSync sync;
+    sync.mixer_end=1250000;
+    assert(sync.clock(100,1000000,200,4)==1100000);
+    assert(sync.clock(100,1000000,5100,4)==1250000);
+    assert(sync.clock(100,1000000,300,8)==1250000);
+    // A short delivery gap is covered by queued audio. After an underrun
+    // both tracks must have a reserve before the next packet goes out.
+    assert(!sync.should_wait(1250000,4,1250000,1250000));
+    sync.empty=true;
+    assert(sync.should_wait(1250000,4,1250000,1800000));
+    assert(sync.should_wait(1250000,4,1800000,1250000));
+    sync.waiting=true;
+    assert(sync.should_wait(1250000,4,1500000,1800000));
+    assert(!sync.should_wait(1250000,4,1600000,1600000));
+    assert(sync.should_wait(1250000,8,1600000,1600000));
+    assert(sync.audio_limit(1000000,1040000,4)==1090000);
+    assert(sync.audio_limit(1000000,4000000,4)==1500000);
+    assert(sync.audio_limit(1000000,4000000,4,sync.encoded_lead_us)==1750000);
+    assert(sync.audio_limit(1000000,1040000,4,sync.encoded_lead_us)==1090000);
+    assert(sync.independent_audio_limit(24000000,11000000,4,sync.encoded_lead_us)==11750000);
+    assert(sync.independent_audio_limit(1000000,1100000,4,sync.encoded_lead_us)==1750000);
+    assert(sync.independent_audio_limit(24000000,11000000,8,sync.max_lead_us)==12000000);
+    assert(sync.omit_late_picture(150000,4,35,30000));
+    assert(!sync.omit_late_picture(150000,4,45,30000));
+    assert(!sync.omit_late_picture(90000,4,20,30000));
+    assert(!sync.omit_late_picture(150000,8,20,30000));
+    assert(!sync.omit_late_picture(150000,4,30,70000));
+    // Once the audio clock owns playback, a missing video range has no vote.
+    assert(!sync.should_wait(1250000,4,UINT64_MAX,1600000));
+    assert(sync.should_wait(1250000,4,UINT64_MAX,1300000));
+    auto& observed=sync.mixer_observation;
+    observed.observe(10,200);observed.observe(80,200);observed.observe(150,200);
+    observed.observe(205,200);observed.observe(270,400);
+    assert(observed.holds==1 && observed.held_ms==195 && observed.samples==400);
+    bili::Track reordered;
+    reordered.samples={{100,0,10,40000},{110,80000,10,40000},{120,40000,10,40000}};
+    assert(bili::readable_end(reordered,0,0,200000,[](auto& s){return s.offset!=110;})==40000);
+    assert(bili::readable_end(reordered,0,0,200000,[](auto&){return true;})==120000);
     for(unsigned rate:{2,3,4,5,6,8}){bili::PcmSpeed whole,chunks;int16_t source[18],a[36],b[36];for(int i=0;i<18;++i)source[i]=i;
         size_t n=whole.convert(source,18,1,rate,a,36),first=chunks.convert(source,7,1,rate,b,36),second=chunks.convert(source+7,11,1,rate,b+first,36-first);
         assert(n==first+second&&std::equal(a,a+n,b));}
@@ -25,6 +63,9 @@ int main() {
     assert(!bili::compact_video_window(852,480,320,240));
     assert(!bili::compact_video_window(852,480,854,480));
     assert(!bili::compact_video_window(640,640,480,480));
+    assert(bili::pad_360p_scanout(800,450,800,480));
+    assert(!bili::pad_360p_scanout(640,360,800,480));
+    assert(!bili::pad_360p_scanout(800,450,854,480));
     assert(bili::letterboxed_host_surface(480,270,480,480));
     assert(!bili::letterboxed_host_surface(480,480,480,480));
     assert(!bili::letterboxed_host_surface(360,480,480,480));
