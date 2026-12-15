@@ -89,7 +89,7 @@ translations:
   status.denied: 网络权限被拒绝
   status.unsupported: 当前固件没有网络服务
   status.unavailable: 无法连接商城
-  status.timeout: 商城请求超时
+  status.timeout: 连接超时，请检查网络后重试
   status.limit: 目录响应超过网络上限
   status.protocol: 目录响应异常
   status.not_found: 未找到应用
@@ -97,14 +97,14 @@ translations:
   status.failed: 目录请求失败
   status.install_loading: 正在处理应用，请在系统弹窗中确认安装
   status.install_success: 安装成功
-  status.download_failed: 下载失败，请检查网络或票据
+  status.download_failed: 下载失败，请检查网络并重新下载
   status.install_failed: 安装失败，请重试
   status.transfer_failed: 连接或文件传输失败，请重试
-  status.install_denied: 系统拒绝了安装服务请求
-  status.install_busy: 另一个应用操作尚未完成，请稍后重试
-  status.install_resources: 系统可用内存不足，请稍后重试
+  status.install_denied: 系统未允许安装，请检查安装权限
+  status.install_busy: 正在处理其他应用，请稍后重试
+  status.install_resources: 可用内存不足，请关闭其他应用后重试
   status.install_unsupported: 当前系统不支持应用安装
-  status.storage_full: 存储空间不足，请删除下载记录或不用的应用后重试
+  status.storage_full: 存储空间不足，请移除不用的应用或文件后重试
   status.install_cancelled: 安装已取消或未获授权
   sort.featured: 精选
   sort.updated: 最近更新

@@ -359,7 +359,7 @@ messages:
     context: Transport is unavailable
     max_bytes: 48
   status.timeout:
-    source: Store request timed out
+    source: Timed out. Check your network and try again.
     context: Request exceeded its timeout
     max_bytes: 48
   status.limit:
@@ -397,7 +397,7 @@ messages:
     context: Host installer committed the package
     max_bytes: 48
   status.download_failed:
-    source: Download failed; check the network or ticket
+    source: Download failed. Check your connection and download again.
     context: Host could not download or verify the package
     max_bytes: 96
   status.install_failed:
@@ -405,15 +405,15 @@ messages:
     context: Host could not complete the installation
     max_bytes: 112
   status.install_denied:
-    source: The system denied the installation service request
+    source: Installation was denied. Check app permissions.
     context: A synchronous installer service rejection, not a network failure
     max_bytes: 112
   status.install_busy:
-    source: Another app operation is still in progress; please retry shortly
+    source: Another app operation is in progress. Try again shortly.
     context: Host is already handling a package operation
     max_bytes: 112
   status.install_resources:
-    source: The system has insufficient memory; please retry shortly
+    source: Not enough memory. Close other apps and try again.
     context: Host could not allocate installation resources
     max_bytes: 112
   status.install_unsupported:
@@ -421,7 +421,7 @@ messages:
     context: Simulator or firmware has no installer service
     max_bytes: 112
   status.storage_full:
-    source: Storage is full; delete downloads or unused apps and try again
+    source: Storage is full. Remove unused apps or files and try again.
     context: Host package installer ran out of persistent storage
     max_bytes: 112
   status.install_cancelled:
