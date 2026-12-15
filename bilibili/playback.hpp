@@ -44,6 +44,11 @@ struct PlaybackSync {
     uint64_t clock(uint64_t anchor,uint64_t offset,uint64_t now,unsigned speed) const {
         return std::min(mixer_end,media_position(anchor,offset,now,speed));
     }
+    // Independent DASH audio can arrive while the next video range is
+    // stalled. Bound submissions against both clocks, including at 2x speed.
+    static uint64_t independent_audio_limit(uint64_t media,uint64_t picture,unsigned speed,uint64_t lead) {
+        return std::min(media,picture)+lead*speed/4;
+    }
     static uint64_t audio_limit(uint64_t picture,uint64_t available,unsigned speed,uint64_t lead=max_lead_us) {
         // Leave room for the Host's 400 ms mixer pre-roll. At a missing
         // video packet only a short grace interval can run past the picture.
@@ -88,6 +93,11 @@ inline bool compact_video_window(unsigned sw,unsigned sh,unsigned dw,unsigned dh
     if (dw!=dh || !dw || dw>480 || uint64_t(sw)*sh<=256u*1024u) return false;
     const auto content=fit(sw,sh,dw,dh);
     return (size_t(dw)*dh-size_t(content.width)*content.height)*4>=256u*1024u;
+}
+// On an 800x480 panel, including the two 15-row bars permits direct
+// scanout. Use two buffers so large H.264 reference lists can still fit.
+inline bool pad_360p_scanout(unsigned width,unsigned height,unsigned dw,unsigned dh) {
+    return dw==800 && dh==480 && width==800 && height==450;
 }
 inline bool letterboxed_host_surface(unsigned width,unsigned height,unsigned dw,unsigned dh) {
     // Retain the video rows on small square panels. The UI owns the two bars.

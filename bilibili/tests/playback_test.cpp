@@ -23,6 +23,9 @@ int main() {
     assert(sync.audio_limit(1000000,4000000,4)==1500000);
     assert(sync.audio_limit(1000000,4000000,4,sync.encoded_lead_us)==1750000);
     assert(sync.audio_limit(1000000,1040000,4,sync.encoded_lead_us)==1090000);
+    assert(sync.independent_audio_limit(24000000,11000000,4,sync.encoded_lead_us)==11750000);
+    assert(sync.independent_audio_limit(1000000,1100000,4,sync.encoded_lead_us)==1750000);
+    assert(sync.independent_audio_limit(24000000,11000000,8,sync.max_lead_us)==12000000);
     assert(sync.omit_late_picture(150000,4,35,30000));
     assert(!sync.omit_late_picture(150000,4,45,30000));
     assert(!sync.omit_late_picture(90000,4,20,30000));
@@ -60,6 +63,9 @@ int main() {
     assert(!bili::compact_video_window(852,480,320,240));
     assert(!bili::compact_video_window(852,480,854,480));
     assert(!bili::compact_video_window(640,640,480,480));
+    assert(bili::pad_360p_scanout(800,450,800,480));
+    assert(!bili::pad_360p_scanout(640,360,800,480));
+    assert(!bili::pad_360p_scanout(800,450,854,480));
     assert(bili::letterboxed_host_surface(480,270,480,480));
     assert(!bili::letterboxed_host_surface(480,480,480,480));
     assert(!bili::letterboxed_host_surface(360,480,480,480));

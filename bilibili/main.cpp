@@ -48,8 +48,9 @@ constexpr size_t dash_video_budget=1152*1024,dash_cache_budget=dash_video_budget
 constexpr uint64_t history_checkpoint_interval_ms=60000;
 constexpr unsigned player_hud_ms=4000;
 constexpr int player_header_dp=52, player_controls_dp=96;
-media::Canvas scene{0}; // Billy handles pointer input on the Canvas node.
+media::Canvas scene;
 bili::Client client;
+uint32_t controller_buttons=0;
 constexpr uint64_t theme_token=5;
 bool awaiting_theme=true;
 uint32_t theme_generation=0;
@@ -658,9 +659,11 @@ void create_surface(bool allow_triple=true) {
     mapped_buffer_count=2;
     const bool near_full = surface_w*100u >= display.width*97u &&
         surface_h*100u >= display.height*97u;
+    const bool padded_360 = host_surface && qn==16 &&
+        bili::pad_360p_scanout(surface_w,surface_h,display.width,display.height);
     const bool region_surface = qn==16 && host_surface &&
         bili::letterboxed_host_surface(surface_w,surface_h,display.width,display.height);
-    if ((host_surface && ((display.width<=320 && display.height<=320) || near_full ||
+    if ((host_surface && ((display.width<=320 && display.height<=320) || near_full || padded_360 ||
                           (region_surface && allow_triple))) ||
         (mapped_surface && !region_surface && !compact_video && display.width==display.height && display.width<=480)) {
         output_w=display.width; output_h=display.height;
@@ -675,7 +678,7 @@ void create_surface(bool allow_triple=true) {
     const bool fullscreen = output_w==display.width && output_h==display.height;
     // Host output is allocated against the native Surface budget. One extra
     // slot allows the next picture to be prepared during panel presentation.
-    if (allow_triple && dash_playback && qn==16 && (fullscreen || region_surface)) {
+    if (!padded_360 && allow_triple && dash_playback && qn==16 && (fullscreen || region_surface)) {
         if (host_surface && size_t(output_w)*output_h<=854u*480u) {
             mapped_buffer_count=3;
         } else if (!host_surface && mapped_surface && output_w==output_h && output_w<=480) {
@@ -1113,7 +1116,9 @@ uint64_t audio_submission_limit(uint64_t media_time) {
     // the decoder or the next video range is late. Keep only a bounded lead.
     const bool independent=last_present_ms && play_started && !seeking && !sync_state.silent_intro &&
         (dash_playback || (file_bytes && !cache_offset && http.used==file_bytes));
-    const uint64_t target=(independent ? media_time : picture)+lead*speed_quarters/4;
+    const uint64_t target=independent
+        ? bili::PlaybackSync::independent_audio_limit(media_time,displayed_pts,speed_quarters,lead)
+        : picture+lead*speed_quarters/4;
     uint64_t limit=video_eof ? UINT64_MAX : target;
     if (!independent && !video_eof) {
         auto& end=sync_state.video_cached;
@@ -1864,7 +1869,10 @@ void render(bool incremental=false) {
     bool fresh=!scene.initialized;
     int w=scene.viewport.content.w,h=scene.viewport.content.h;
     scene.begin(w,h,surface?0x000000:bili::ui::colors.background);
-    if (!surface)client.render(scene,client.in_player,message);
+    if (!surface) {
+        client.render(scene,client.in_player,message);
+        client.render_controller_focus(scene);
+    }
     else if (hud) {
         const auto& viewport=scene.viewport;
         const int bottom=std::max(0,viewport.content.y+h-player_controls_dp);
@@ -1938,6 +1946,46 @@ void click(unsigned id) {
         uint64_t current=position();seek(id==22 ? (current>10000000?current-10000000:0) : std::min(duration_us,current+10000000),paused,true);
     }
 }
+bool go_back() {
+    if (client.in_player || surface || job!=Job::none) { stop();return true; }
+    return client.back();
+}
+void open_search_keyboard() {
+    // UI Text Input Focus targets the mounted text control on the primary surface.
+    constexpr uint16_t text_input_focus=12;
+    uint8_t payload[12]{};
+    pxa_ui_write_u32(payload,PXA_UI_PRIMARY_SURFACE);
+    pxa_ui_write_u32(payload+4,30);
+    payload[8]=1;
+    (void)pxa_control_call(PXA_UI_SERVICE,text_input_focus,0,payload,sizeof(payload));
+}
+bool controller_press(uint32_t pressed) {
+    if (!pressed) return true;
+    if (pressed & PXA_CONTROLLER_B) return go_back();
+    if (client.in_player) {
+        if (!surface || dragging) return true;
+        if (pressed & (PXA_CONTROLLER_A | PXA_CONTROLLER_START)) click(20);
+        else if (pressed & PXA_CONTROLLER_LEFT) click(22);
+        else if (pressed & PXA_CONTROLLER_RIGHT) click(23);
+        else if (pressed & PXA_CONTROLLER_X) click(25);
+        else if (pressed & PXA_CONTROLLER_Y) click(24);
+        else if (pressed & PXA_CONTROLLER_UP) show_hud(true);
+        else if (pressed & PXA_CONTROLLER_DOWN) show_hud(false);
+        return true;
+    }
+    if (awaiting_theme || !scene.initialized) return true;
+    if (pressed & (PXA_CONTROLLER_A | PXA_CONTROLLER_START)) {
+        const unsigned shortcut=client.search_input()?115:110;
+        const unsigned action=(pressed & PXA_CONTROLLER_START) && bili::visible_hit(scene,shortcut)
+            ? shortcut : client.focused_action(scene);
+        if (action) client.controller_click(action);
+        if (action==30) open_search_keyboard();
+    } else if (pressed & PXA_CONTROLLER_UP) client.move_controller(scene,0,-1);
+    else if (pressed & PXA_CONTROLLER_DOWN) client.move_controller(scene,0,1);
+    else if (pressed & PXA_CONTROLLER_LEFT) client.move_controller(scene,-1,0);
+    else if (pressed & PXA_CONTROLLER_RIGHT) client.move_controller(scene,1,0);
+    return true;
+}
 void pointer(const pxa_ui_pointer_data_t& p) {
     int x=p.x-scene.viewport.content.x,y=p.y-scene.viewport.content.y;
     if (!surface){
@@ -1946,6 +1994,7 @@ void pointer(const pxa_ui_pointer_data_t& p) {
     }
     if (p.phase==PXA_POINTER_DOWN) {
         if (player_pointer>=0) return;
+        client.leave_controller();
         player_pointer=p.pointer_id;
         if (!hud){show_hud(true);consume_up=true;return;}
     } else {
@@ -2156,10 +2205,14 @@ extern "C" int32_t pxa_app_on_event(const uint8_t *data,uint32_t size) {
          (surface && p.phase!=PXA_POINTER_DOWN && player_pointer==p.pointer_id))) pointer(p);
     uint8_t lifecycle=0;
     if (pxa_lifecycle_parse(&e,&lifecycle)) { background=lifecycle==PXA_SYSTEM_LIFECYCLE_BACKGROUND;
-        if (background) { if(client.in_player)stop();client.suspend();pxa_clock_set_period(0); } else { pxa_clock_set_period(PXA_CLOCK_MIN_PERIOD_MS); dirty=true; } }
-    if (pxa_window_is_back_requested(&e)) {
-        if (client.in_player || surface || job!=Job::none)stop();
-        else if(!client.back())return PXA_EVENT_UNHANDLED;
+        if (background) { controller_buttons=0;if(client.in_player)stop();client.suspend();pxa_clock_set_period(0); } else { pxa_clock_set_period(PXA_CLOCK_MIN_PERIOD_MS); dirty=true; } }
+    if (pxa_window_is_back_requested(&e) && !go_back()) return PXA_EVENT_UNHANDLED;
+    pxa_ui_controller_data_t pad{};
+    if (!background && pxa_ui_parse_controller(&e,&pad) && pad.controller==0) {
+        const auto pressed=pad.buttons & ~controller_buttons;
+        controller_buttons=pad.buttons;
+        if (!pad.connected) client.leave_controller();
+        else if (!controller_press(pressed)) return PXA_EVENT_UNHANDLED;
     }
     if (!background) {
         if(want_surface && decoder && !surface_token)make_surface();

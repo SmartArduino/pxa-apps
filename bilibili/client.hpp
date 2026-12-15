@@ -5,6 +5,7 @@
 #include "covers.hpp"
 #include "http.hpp"
 #include "widgets.hpp"
+#include "controller.hpp"
 #include "../common/media/canvas.hpp"
 #include "pxa_clock.h"
 #include "pxa_storage.h"
@@ -68,6 +69,10 @@ class Client {
     bool merged_damage=false;
     int down_x=0,down_y=0,down_scroll=0,max_scroll=0;
     unsigned down_hit=0;
+    bool controller_active=false;
+    unsigned controller_focus=0;
+    media::Hit focus_before_scroll{};
+    int focus_scroll_direction=0;
     uint8_t pointer_id=0;
     unsigned popular_page=1,search_page=1;
     uint8_t packet[4096]{};
@@ -501,9 +506,10 @@ public:
         uint32_t seconds=finished?selected.duration:uint32_t(std::min<uint64_t>(UINT32_MAX,position_us/1000000));
         history.put(selected,seconds);history_dirty=true;
     }
-    void begin_player(){in_player=true;cancel_api();covers.stop();api.release_body();dirty=true;}
-    void leave_player(){in_player=false;play_request=false;page=Page::detail;dirty=true;}
+    void begin_player(){reset_controller_focus();in_player=true;cancel_api();covers.stop();api.release_body();dirty=true;}
+    void leave_player(){reset_controller_focus();in_player=false;play_request=false;page=Page::detail;dirty=true;}
     bool back() {
+        reset_controller_focus();
         logout_confirm=false;cancel_api();if(page==Page::login)login={};
         if(!trail.empty()){auto state=std::move(trail.back());trail.pop_back();page=state.page;scroll=state.scroll;selected=state.selected;section_context=state.context;
             section=state.section;section_page=state.number;folder_id=state.folder;cursors=std::move(state.cursors);std::snprintf(error,sizeof(error),"%s",state.error.c_str());
@@ -554,6 +560,77 @@ public:
         else if(id>=200 && id<224){const auto& videos=page==Page::search?results:popular;if(id-200<videos.size())open(videos[id-200]);}
         else if(id>=300 && id<306){const auto& list=library_saved?saved:history;if(id-300<list.records.size())open(list.records[id-300].video);}
     }
+    void reset_controller_focus() {
+        controller_focus=0;
+        focus_scroll_direction=0;
+    }
+    void leave_controller() {
+        if (controller_active) dirty=true;
+        controller_active=false;
+        reset_controller_focus();
+    }
+    unsigned focused_action(const media::Canvas& c) const {
+        if (visible_hit(c,controller_focus)) return controller_focus;
+        if (page==Page::detail && visible_hit(c,110)) return 110;
+        if (page==Page::search && visible_hit(c,30)) return 30;
+        const auto [top,bottom]=scroll_bounds(c.h);
+        for (unsigned i=0;i<c.count;++i)
+            if (c.hits[i].h>0 && in_scroll_region(c.hits[i],top,bottom)) return c.hits[i].id;
+        for (unsigned i=0;i<c.count;++i)
+            if (c.hits[i].h>0) return c.hits[i].id;
+        return 0;
+    }
+    void controller_click(unsigned id) {
+        controller_active=true;
+        const auto old_page=page;
+        const auto old_section=section;
+        click(id);
+        if (old_page!=page || old_section!=section || id==105 || id==106)
+            reset_controller_focus();
+        else controller_focus=id;
+        dirty=true;
+    }
+    void move_controller(const media::Canvas& c,int dx,int dy) {
+        if (pointer_down) return;
+        controller_active=true;
+        dirty=true;
+        const auto* current=visible_hit(c,controller_focus);
+        if (!current) { controller_focus=focused_action(c);return; }
+        const auto [top,bottom]=scroll_bounds(c.h);
+        const bool in_body=in_scroll_region(*current,top,bottom);
+        if (in_body && dy) {
+            if (const auto* next=directional_hit(c,*current,dx,dy,top,bottom,true)) {
+                controller_focus=next->id;
+                return;
+            }
+        }
+        const auto* next=directional_hit(c,*current,dx,dy,top,bottom,false);
+        if (dy && (in_body || !next || !in_scroll_region(*next,top,bottom))) {
+            const int offset=std::clamp(scroll+dy*std::max(24,(bottom-top)/2),0,max_scroll);
+            if (offset!=scroll) {
+                if (in_body) {
+                    focus_before_scroll=*current;
+                    focus_before_scroll.y-=offset-scroll;
+                    focus_scroll_direction=dy;
+                }
+                scroll=offset;
+                update_cover_targets=true;
+                return;
+            }
+        }
+        if (next) controller_focus=next->id;
+    }
+    void render_controller_focus(media::Canvas& c) {
+        if (!controller_active || in_player) return;
+        if (focus_scroll_direction) {
+            const auto [top,bottom]=scroll_bounds(c.h);
+            if (const auto* next=directional_hit(c,focus_before_scroll,0,focus_scroll_direction,top,bottom,true))
+                controller_focus=next->id;
+            focus_scroll_direction=0;
+        }
+        controller_focus=focused_action(c);
+        if (const auto* hit=visible_hit(c,controller_focus)) draw_controller_focus(c,*hit,pink);
+    }
     std::pair<int,int> scroll_bounds(int height) const {
         if(page==Page::detail)return {50,height-58};
         if(page==Page::section)return {92,height-12};
@@ -578,6 +655,7 @@ public:
         int x=p.x-c.viewport.content.x,y=p.y-c.viewport.content.y;
         if(p.phase==PXA_POINTER_DOWN){
             if(pointer_down)return;
+            leave_controller();
             pointer_down=true;pointer_id=p.pointer_id;scrolled=false;down_x=x;down_y=y;down_scroll=scroll;down_hit=c.find(x,y);
             const auto [top,bottom]=scroll_bounds(c.h);
             scroll_pointer=max_scroll>0&&y>=top&&y<bottom;
@@ -738,6 +816,7 @@ public:
                 ui::label(c,48,10,w-72,36,"搜索视频 / BV号",muted);c.hit(100,12,8,w-24,42);
             } else if(page==Page::search) {
                 ui::icon(c,"back",20,27,ink,22);c.hit(103,3,5,36,42);c.rect(41,10,w-101,36,ui::colors.surface,16);
+                c.hit(30,44,8,w-106,40);
                 ui::label(c,w-59,8,56,38,"搜索",pink,1);c.hit(115,w-59,5,56,42);
             } else ui::label(c,14,10,w-28,36,"我的",ink,0,1);
             if(page==Page::library) {

@@ -191,6 +191,43 @@ struct ClientTests {
         c.section_data.entries.assign(24,entry);render(480);
         assert(c.scroll==c.max_scroll);
     }
+    static void controller_navigation() {
+        Client c;
+        Video video{};
+        std::strcpy(video.bvid,"BV1J4411v7g6");
+        std::strcpy(video.title,"Test video");
+        c.popular.assign(12,video);
+        media::Canvas canvas;
+        canvas.viewport.width=320;canvas.viewport.height=320;
+        canvas.viewport.content={0,0,320,320};
+        const auto render=[&] {
+            canvas.begin(320,320,0);
+            c.render(canvas,false,"");
+            c.render_controller_focus(canvas);
+            assert(!canvas.frame.failed);
+        };
+        render();
+        c.move_controller(canvas,0,1);render();
+        assert(c.focused_action(canvas)==200);
+        c.move_controller(canvas,1,0);render();
+        assert(c.focused_action(canvas)==201);
+        for (unsigned i=0;i<16 && c.focused_action(canvas)!=211;++i) {
+            c.move_controller(canvas,0,1);
+            render();
+        }
+        assert(c.scroll>0 && c.focused_action(canvas)==211);
+        c.controller_click(c.focused_action(canvas));render();
+        assert(c.page==Page::detail && c.focused_action(canvas)==110);
+        c.controller_click(c.focused_action(canvas));
+        assert(c.play_request);
+        assert(c.back() && c.page==Page::home);
+        c.controller_click(100);render();
+        assert(c.page==Page::search && c.focused_action(canvas)==30);
+        pxa_ui_pointer_data_t touch{};
+        touch.phase=PXA_POINTER_DOWN;
+        c.pointer(canvas,touch);
+        assert(!c.controller_active);
+    }
     static void run(){Client c;c.permission=uint64_t(1)<<32;c.account_loaded=c.history_loaded=c.saved_loaded=c.searches_loaded=true;
         std::string view=R"({"code":0,"data":{"bvid":"BV1J4411v7g6","title":"多 P 视频","cid":1,"aid":10,"owner":{"mid":20,"name":"UP"},"duration":90,"pages":[{"cid":1,"part":"第一 P","duration":90},{"cid":2,"part":"第二 P","duration":120}]}})";
         Video v;std::snprintf(v.bvid,sizeof(v.bvid),"BV1J4411v7g6");std::snprintf(v.title,sizeof(v.title),"加载中");c.open(v);c.click(140);assert(c.page==Page::detail); // A pending view must not expose stale parts.
@@ -216,4 +253,4 @@ struct ClientTests {
     }
 };
 }
-int main(){bili::ClientTests::comment_layout();bili::ClientTests::network();bili::ClientTests::cached_home_and_scroll();bili::ClientTests::avatar_repaints_only_its_region();bili::ClientTests::run();std::puts("Client startup, retry, cached home and details, touch scrolling, avatar decoding and damage, login, folders, QR and UI frames passed");}
+int main(){bili::ClientTests::comment_layout();bili::ClientTests::controller_navigation();bili::ClientTests::network();bili::ClientTests::cached_home_and_scroll();bili::ClientTests::avatar_repaints_only_its_region();bili::ClientTests::run();std::puts("Client startup, retry, cached home and details, touch and controller navigation, avatar decoding and damage, login, folders, QR and UI frames passed");}

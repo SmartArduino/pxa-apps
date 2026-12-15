@@ -1,8 +1,8 @@
 {
   "format": "pxa-package-source-0.2",
   "id": "pxa-bilibili",
-  "version": "0.4.100",
-  "release_sequence": 114,
+  "version": "0.4.103",
+  "release_sequence": 117,
   "min_sdk": [
     2,
     1
@@ -111,6 +111,21 @@
         },
         "min_width": 320,
         "min_height": 240
+      },
+      {
+        "id": "gamepad",
+        "kind": "controller",
+        "complete": true,
+        "min_width": 320,
+        "min_height": 240,
+        "requires": {
+          "up": "press",
+          "down": "press",
+          "left": "press",
+          "right": "press",
+          "a": "press",
+          "b": "press"
+        }
       }
     ]
   }

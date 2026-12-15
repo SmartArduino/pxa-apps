@@ -10,7 +10,7 @@
 extern "C" int32_t pxa_app_start(const uint8_t*,uint32_t);
 extern "C" int32_t pxa_app_on_event(const uint8_t*,uint32_t);
 
-static unsigned frames,transactions,windows;
+static unsigned frames,transactions,windows,keyboard_opens;
 static uint64_t request;
 static uint32_t frame_background,bar_background;
 static bool reject_request,accent_visible;
@@ -24,6 +24,10 @@ extern "C" int32_t pxa_call(uint32_t route,uint64_t token,const uint8_t* data,ui
         assert(bar_background==pxa_load_u32(data+37));
     }
     if(service!=PXA_UI_SERVICE)return 0;
+    if(op==12){
+        assert(size==12&&pxa_load_u32(data)==PXA_UI_PRIMARY_SURFACE&&pxa_load_u32(data+4)==30&&data[8]==1);
+        ++keyboard_opens;
+    }
     if(op==PXA_UI_THEME_GET){request=token;return reject_request?PXA_STATUS_UNSUPPORTED:0;}
     if(op==PXA_UI_TX_BEGIN)++transactions;
     if(op==PXA_UI_CANVAS_BEGIN)commands.clear();
@@ -66,6 +70,16 @@ static void theme(uint32_t generation,bool dark,bool notification,uint32_t backg
     if(notification)event(PXA_UI_SERVICE,PXA_UI_THEME_CHANGED,0,theme,PXA_UI_THEME_WIRE_BYTES);
     else event(PXA_UI_SERVICE,PXA_UI_THEME_GET,request,value.data(),value.size());
 }
+static void controller(uint32_t buttons) {
+    std::array<uint8_t,32> payload{};
+    pxa_store_u32(payload.data(),PXA_UI_PRIMARY_SURFACE);
+    pxa_store_u32(payload.data()+4,1);
+    pxa_store_u32(payload.data()+8,1);
+    pxa_store_u16(payload.data()+12,PXA_UI_EVENT_CONTROLLER_STATE_KIND);
+    payload[25]=1;
+    pxa_store_u32(payload.data()+28,buttons);
+    event(PXA_UI_SERVICE,PXA_UI_EVENT,0,payload.data(),payload.size());
+}
 int main(int argc,char** argv){
     const char *mode=argc>1?argv[1]:"dark";
     reject_request=!std::strcmp(mode,"unsupported");
@@ -105,4 +119,16 @@ int main(int argc,char** argv){
     assert(frames==1&&windows==1);
     theme(3,!dark,true,0x748291ff);
     assert(frames==2&&windows==2&&frame_background==0x748291ff&&bar_background==frame_background);
+    if (!std::strcmp(mode,"controller")) {
+        controller(PXA_CONTROLLER_A); // Open Search from the empty Home page.
+        controller(PXA_CONTROLLER_A);
+        assert(!keyboard_opens);
+        controller(0);
+        controller(PXA_CONTROLLER_A); // Open the mounted search input.
+        assert(keyboard_opens==1);
+        controller(PXA_CONTROLLER_A);
+        assert(keyboard_opens==1);
+        controller(0);
+        controller(PXA_CONTROLLER_B);
+    }
 }
