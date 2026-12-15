@@ -41,7 +41,7 @@
       "name": "start",
       "action": "tap",
       "x": 148,
-      "y": 170
+      "y": 143
     },
     {
       "name": "running",
@@ -284,7 +284,7 @@
       "name": "start",
       "action": "tap",
       "x": 160,
-      "y": 170
+      "y": 143
     },
     {
       "name": "running",
@@ -527,7 +527,7 @@
       "name": "start",
       "action": "tap",
       "x": 240,
-      "y": 366
+      "y": 320
     },
     {
       "name": "running",
@@ -770,7 +770,7 @@
       "name": "start",
       "action": "tap",
       "x": 240,
-      "y": 740
+      "y": 695
     },
     {
       "name": "running",
@@ -1013,7 +1013,7 @@
       "name": "start",
       "action": "tap",
       "x": 240,
-      "y": 740
+      "y": 695
     },
     {
       "name": "running",

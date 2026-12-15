@@ -48,7 +48,7 @@ struct Renderer {
     }
     unsigned stride_skin=runner_count;
     static constexpr int stride_material=57,effect_material=-3;
-    enum class Effect : uint8_t { Shadow, Glow, Spark, Shell, Ripple, Flare, Flame, Sun };
+    enum class Effect : uint8_t { Shadow, Glow, Spark, Shell, Ripple, Flare, Flame, Sun, Ward, Flux, Wake };
     void effect(Effect,V3 center,float span,float height,uint32_t color,uint8_t layer=3);
     void runner_effects(const State&);
     bool gallery_loaded=false, scenery_palette=false,rich_art=false,sanctum_loaded=false,actor_textures=false,mist_palette=false,paving_loaded[3]{},prop_textures=false,tree_textures=false,direct_hud=false,hud_skin_loaded=false,hud_icons_loaded=false;
@@ -102,7 +102,9 @@ struct Renderer {
     }
     bool upload(pxa::game::Renderer& target,bool page_assets=false);
     bool sync_page(pxa::game::Renderer&,bool running);
-    void upload_details(pxa::game::Renderer& target,bool title_fallback=false);
+    void upload_details(pxa::game::Renderer& target);
+    void loading_logo(pxa::game::Frame& frame);
+    bool covered_title(const State& state) const { return state.mode==Mode::Title&&native_menu&&display&&title_background; }
     bool visible_box(V3 center,V3 half_extent) const;
     void render(pxa::game::Frame& f,const State& s,const Save& save);
     void face(V3 a,V3 b,V3 c,V3 d,uint32_t color,float light=1,int material=-1,const float (*mapped_uv)[2]=nullptr);

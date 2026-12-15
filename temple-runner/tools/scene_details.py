@@ -1,4 +1,4 @@
-"""Bake the two wayfinding decals and the eight single-channel light sprites."""
+"""Bake wayfinding decals and single-channel light and skill sprites."""
 import numpy as np
 from PIL import Image, ImageDraw
 
@@ -55,3 +55,41 @@ def effect_masks():
     sun = 84*fade**4+25*fade**2*(1+np.cos(12*angle)) + 124*ring(0,.15)
     atlas = np.hstack([shadow,glow,spark,shell,ripple,mote,flame,sun])
     return np.rint(np.clip(atlas,0,255).reshape(32,4,256,4).mean(axis=(1,3))).astype('uint8').tobytes()
+
+
+def skill_masks():
+    def beam(distance, width):
+        return np.exp(-(distance/width)**2)
+
+    def coverage(alpha):
+        samples = np.clip(alpha,0,255).reshape(-1,4,64,4)
+        return np.rint(samples.mean(axis=(1,3))).astype('uint8')
+
+    vertical, horizontal = (np.mgrid[:256,:256]+.5)/128-1
+    radius = np.hypot(horizontal,vertical)
+    sector = np.abs((np.arctan2(vertical,horizontal)+np.pi/8)%(np.pi/4)-np.pi/8)
+    rim = radius-.83
+    jewel = np.abs(rim)+.82*sector
+    ward = 78*beam(rim,.105)+215*beam(rim,.025)*np.clip((sector-.06)*20,0,1)
+    ward += 188*beam(rim+.088,.017)*np.clip((sector-.18)*12,0,1)
+    ward += 265*beam(jewel-.095,.024)+240*beam(jewel,.048)
+    ward *= np.clip((.965-radius)*18,0,1)
+
+    vertical, horizontal = np.mgrid[:192,:256]+.5
+    across = np.abs(horizontal/128-1)
+    vertical = vertical/96-1
+    field = np.hypot((across-.22)/.65,vertical/.76)
+    flux = 88*beam(field-1,.17)+210*beam(field-1,.04)
+    flux += 195*beam(field-.76,.045)*np.clip((across-.41)*4,0,1)
+    flux += 210*beam(field-1,.085)*beam(np.abs(vertical)-.45,.085)
+    flux *= np.clip((across-.22)*4,0,1)*np.clip((.96-across)*16,0,1)
+
+    wake = np.zeros_like(across)
+    for tip, height, base in ((.95,-.88,-.13),(.86,-.31,.13),(.74,.22,.36),(.59,.68,.54)):
+        along = np.clip((across-.11)/(tip-.11),0,1)
+        taper = np.sin(np.pi*along)**.7
+        spine = vertical-(base+(height-base)*along**2-.05*np.sin(np.pi*along))
+        wake += (64*beam(spine,.15)+250*beam(spine,.021+.033*taper))*np.minimum(1,2*taper)
+        wake += 124*beam(spine-.105*taper,.026)*taper
+    wake *= np.clip((.94-np.abs(vertical))*10,0,1)
+    return coverage(ward), coverage(flux), coverage(wake)

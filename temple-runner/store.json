@@ -11,8 +11,8 @@
     "触屏",
     "手柄"
   ],
-  "description": "第三人称 3D 无限跑酷。穿越丛林石桥、落日神庙和幽蓝古墓，跳过断桥，滑过低门，按路标提前准备急转弯。守陵豹低吼时，变道、跳跃或滑铲都能躲过扑击。\n\n跟随金币路线起跳，集齐同一段的三枚悬空玉印就能获得护盾。连续拾取金币可提升得分倍率，积满能量后进入 7 秒遗迹觉醒。每局可救援一次。\n\n可选寻迹者、巡林人和探洞师，支持触屏滑动和手柄。流畅和精美两档画质可切换，最佳得分、累计金币、角色选择及画质和声音设置会保留。\n\n需要 PXA Core 2.1，Guest 线性内存上限为 1,344 KiB，系统、渲染、深度缓冲和音频另需空间。提供独立 Wasm、S3、S31、P4 和 Linux x86_64 安装包。实际帧率取决于设备和固件。\n\n应用源码、生成工具及许可：https://github.com/SmartArduino/pxa-apps/tree/temple-runner-v1.37.0/temple-runner 。字体采用 Noto OFL；完整声明随安装包分发。",
-  "changelog": "1.37.0：重绘三段山谷天际线、桥面石刻和林冠，加入水面波光、石材凹凸光影与织物细节。铜玉路标更易辨认，调整转角和断桥的衔接。圆屏加大中文提示、加粗数字，暂停和结算复用跑局贴图。高清屏道具与转弯提示更及时。\n\n1.37.0 adds three valley panoramas, rippling water, carved stone, woven fabrics and clearer bronze-and-jade turn markers. Round screens get larger prompts, bolder numbers and lighter pause and results screens. HD displays show turns and power-up changes sooner.",
+  "description": "第三人称 3D 无限跑酷。穿越丛林石桥、落日神庙和幽蓝古墓，跳过断桥，滑过低门，按路标提前准备急转弯。守陵豹低吼时，变道、跳跃或滑铲都能躲过扑击。\n\n跟随金币路线起跳，集齐同一段的三枚悬空玉印就能获得护盾。连续拾取金币可提升得分倍率，积满能量后进入 7 秒遗迹觉醒。每局可救援一次。\n\n可选寻迹者、巡林人和探洞师，支持触屏滑动和手柄。流畅和精美两档画质可切换，最佳得分、累计金币、角色选择及画质和声音设置会保留。\n\n需要 PXA Core 2.1，Guest 线性内存上限为 1,344 KiB，系统、渲染、深度缓冲和音频另需空间。提供独立 Wasm、S3、S31、P4 和 Linux x86_64 安装包。实际帧率取决于设备和固件。\n\n应用源码、生成工具及许可：https://github.com/SmartArduino/pxa-apps/tree/temple-runner-v1.37.1/temple-runner 。字体采用 Noto OFL；完整声明随安装包分发。",
+  "changelog": "1.37.1：冷启动时显示游戏标志，封面和按钮就绪后一起出现。修复切换场景时闪过蓝灰色画面、返回主菜单后封面变糊，以及部分屏幕上面板右边和下边被裁切的问题。护盾、磁铁和遗迹觉醒分别加入环绕光点、吸附光轨和金色尾焰。\n\n1.37.1 shows the game logo while the title screen loads. Fixes flashes during scene changes, blurry covers on return and clipped HUD borders. New orbiting sparks, magnetic trails and a golden wake distinguish the shield, magnet and Relic Rush.",
   "icon": "resources/brand/app-icon-source.png",
   "screenshots": [],
   "cover": "resources/brand/game-cover-landscape-v1.png"

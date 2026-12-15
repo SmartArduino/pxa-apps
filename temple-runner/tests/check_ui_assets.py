@@ -6,7 +6,7 @@ import sys
 from PIL import Image
 root=Path(__file__).resolve().parents[1]/'resources/ui'
 sys.path.insert(0,str(root.parents[1]/'tools'))
-from build_hud_skin import HD, COMPACT
+from build_hud_skin import HD, COMPACT, SKILLS
 def load(name):
     tile=Image.open(root/name).convert('RGBA');w,h=tile.size
     core=tile.crop((2,2,w-2,h-2))
@@ -46,7 +46,7 @@ with Image.open(root/'controls-glyphs.png') as icons:
 image_bytes('hud-type','RGBA',(192,160))
 image_bytes('hud-hd','RGBA',(320,274))
 for regions,width,height,reserved in ((HD,320,274,[(0,146,192,96),(192,146,128,128)]),
-                                       (COMPACT,256,256,[(0,0,192,160)])):
+                                       (COMPACT+SKILLS,256,256,[(0,0,192,160)])):
     for left,top,wide,high in regions:
         assert 0<=left<left+wide<=width and 0<=top<top+high<=height
         for other_x,other_y,other_w,other_h in reserved:
@@ -57,6 +57,11 @@ for regions,width,height,reserved in ((HD,320,274,[(0,146,192,96),(192,146,128,1
 with Image.open(root/'hud-hd.png') as atlas:
     for x,y,w,h in HD[:6]:
         assert all(atlas.getpixel((x+i,y+h//2))[3]>=250 for i in range(w//5,w-w//5))
+        for offset in (0,1):
+            for row in (y+offset,y+h-1-offset):
+                assert all(atlas.getpixel((col,row))[0]>=64 for col in range(x+w//4,x+3*w//4))
+            for col in (x+offset,x+w-1-offset):
+                assert all(atlas.getpixel((col,row))[0]>=64 for row in range(y+h//4,y+3*h//4))
 with Image.open(root/'hud-type.png') as font:
     for i in range(11):
         x,y=i%8*24,i//8*32

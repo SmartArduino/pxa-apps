@@ -119,11 +119,19 @@ void flatten_relief(std::span<std::byte> atlas,int slot){
   restore(128+tile%8*16,224+tile/8*16,16);
  }
 }
-void draw_effect(pxa::game::Frame& frame,Renderer::Effect kind,pxa::game::Sprite sprite,uint16_t color){
- sprite.source_x=uint16_t(int(kind)*32);sprite.source_y=96;
- sprite.source_width=sprite.source_height=32;
+void draw_effect(pxa::game::Frame& frame,Renderer::Effect kind,pxa::game::Sprite sprite,uint16_t color,float hud_scale=1){
+ const bool skill=kind>=Renderer::Effect::Ward;
+ if(skill){
+  static_assert(std::size(hud_skin::skills)==int(Renderer::Effect::Wake)-int(Renderer::Effect::Ward)+1);
+  const auto& region=hud_skin::skills[int(kind)-int(Renderer::Effect::Ward)];
+  sprite.source_x=uint16_t(region[0]*hud_scale);sprite.source_y=uint16_t(region[1]*hud_scale);
+  sprite.source_width=uint16_t(region[2]*hud_scale);sprite.source_height=uint16_t(region[3]*hud_scale);
+ }else{
+  sprite.source_x=uint16_t(int(kind)*32);sprite.source_y=96;
+  sprite.source_width=sprite.source_height=32;
+ }
  pxa::game::SpriteOptions options;options.solid_color=true;options.texel_alpha=true;options.color={color};
- frame.sprites({9},{&sprite,1},options);
+ frame.sprites({uint8_t(skill?15:9)},{&sprite,1},options);
 }
 static bool upload_packed(pxa::game::Upload& u,uint8_t slot,uint16_t w,uint16_t h,std::span<const uint8_t> block,bool* effects=nullptr,bool halve=false,const uint8_t* remap=nullptr,bool flat_rock=false){
   if(effects&&(w!=256||h!=128))return false;
@@ -303,7 +311,7 @@ bool Renderer::sync_page(pxa::game::Renderer& target,bool running){
  upload_details(target);
  return true;
 }
-void Renderer::upload_details(pxa::game::Renderer& target,bool title_fallback){
+void Renderer::upload_details(pxa::game::Renderer& target){
  pxa::game::Upload upload(target,upload_buffer());
  if(!textures&&paged&&run_assets)textures=upload_world(target,upload,mist_palette);
  if(!textures)return;
@@ -334,7 +342,7 @@ void Renderer::upload_details(pxa::game::Renderer& target,bool title_fallback){
   }
  }
  if(!paged||!run_assets){
-  if(!sanctum_loaded&&(!paged||(title_fallback&&!title_background))){
+  if(!sanctum_loaded){
    rich_art=artwork_atlas(10,256,256,scenery::interface_art,art_scale);
    sanctum_loaded=rich_art||upload_packed(upload,10,192,256,materials::sanctum);
   }
@@ -358,11 +366,19 @@ void Renderer::upload_details(pxa::game::Renderer& target,bool title_fallback){
 void Renderer::artwork(pxa::game::Frame& f,uint8_t slot,UiRect b,UiRect src,bool cutout){
  const float scale=slot==15?hud_skin_scale:slot==10&&rich_art?art_scale:slot==11?gallery_scale:slot==8&&half_props?.5f:1.f;
  src={src.x*scale,src.y*scale,src.w*scale,src.h*scale};
+ if(slot==15){
+  const float right=std::round(b.x+b.w),bottom=std::round(b.y+b.h);
+  b.x=std::round(b.x);b.y=std::round(b.y);
+  b.w=right-b.x;b.h=bottom-b.y;
+  if(b.w<=0||b.h<=0)return;
+ }else{
+  src.w-=1;src.h-=1;
+ }
  std::array<pxa::game::Vertex,4> vertices{};
  for(int i=0;i<4;++i){
   bool right=i==1||i==2,lower=i>=2;auto& v=vertices[i];
   v.x_q4=int16_t((b.x+(right?b.w:0))*16);v.y_q4=int16_t((b.y+(lower?b.h:0))*16);
-  v.u_q4=int16_t((src.x+(right?src.w-1:0))*16);v.v_q4=int16_t((src.y+(lower?src.h-1:0))*16);
+  v.u_q4=int16_t((src.x+(right?src.w:0))*16);v.v_q4=int16_t((src.y+(lower?src.h:0))*16);
   v.light=slot>=15?122:slot==11?121:slot==10&&rich_art?117:mist_palette?116:7;
  }
  pxa::game::PolygonOptions opts;opts.painter=true;opts.affine_uv=true;opts.transparent_index0=cutout;
@@ -1605,45 +1621,69 @@ void Renderer::runner_effects(const State& state){
   face(sub(point,side),add(point,up),add(point,side),sub(point,up),color);
  };
  mesh_layer=2;
+ const bool ornate=effects_loaded&&hud_skin_loaded;
  if(state.shield>0){
   const float pulse=.06f*std::sin(clock*(state.shield<2?11.f:4.f));
-  const float tall=2.47f-state.pose_slide*.95f+pulse;
-  effect(Effect::Shell,local(0,0,0),2.1f+pulse,tall,0x58fbe2);
-  const float phase=clock*2.6f,cosine=std::cos(phase),sine=std::sin(phase);
+  const float wide=2.23f+pulse,tall=2.65f-state.pose_slide*1.07f+pulse;
+  effect(ornate?Effect::Ward:Effect::Shell,local(0,0,0),wide,tall,0x64ffeb);
+  if(state.jump<.35f&&on_bridge(state,runner_x,travel+runner_z))
+   effect(Effect::Glow,{runner_x,.04f,runner_z},wide,.53f,0x14eac8);
+  const float phase=clock*1.9f,cosine=std::cos(phase),sine=std::sin(phase);
   auto orbit=[&](int index){
    const auto& ray=actor_ring12[index%12];
-   const float across=ray.x*cosine-ray.z*sine,forward=ray.x*sine+ray.z*cosine;
-   return local(.83f*across,-.12f+.26f*across+.11f*forward,.67f*forward);
+   const float across=ray.x*cosine-ray.z*sine,up=ray.x*sine+ray.z*cosine;
+   return local(.415f*wide*across,.425f*tall*up,0);
   };
   for(int index=0;index<12;index+=3){
-   const V3 head=orbit(index),bend=orbit(index+1),tail=orbit(index+2);
-   face(head,bend,add(bend,{0,.044f,0}),add(head,{0,.08f,0}),0x99fff1);
-   face(bend,tail,tail,add(bend,{0,.044f,0}),0x45d9d0);
-   if(!quality)spark(head,.19f,0xd3fff8);
+   const V3 head=orbit(index);
+   if(!effects_loaded){
+    const V3 bend=orbit(index+1),tail=orbit(index+2);
+    face(head,bend,add(bend,{0,.044f,0}),add(head,{0,.08f,0}),0x99fff1);
+    face(bend,tail,tail,add(bend,{0,.044f,0}),0x45d9d0);
+   }else if(!quality)effect(Effect::Glow,head,.51f,.51f,0x3cfde6);
+   spark(head,index%2?.36f:.46f,0xf5ffde);
   }
  }
- if(state.magnet>0){
-  for(int index=0;index<(quality?4:6);++index){
-   const float phase=clock*1.35f+index*.347f,age=phase-std::floor(phase);
-   const float side=index&1?1.f:-1.f,span=1.24f-.81f*age;
-   const float rise=(index%3-1)*.55f*(1-age)+.18f*std::sin(age*PI);
-   const V3 head=local(side*span,rise,.32f-.62f*age);
-   const V3 tail=local(side*(span+.29f),rise-.19f+.28f*age,.53f-.57f*age);
-   face(head,add(head,{0,.06f,0}),tail,tail,index&1?0xff9b48:0xff6747);
-   spark(head,.22f,0xffde8c);
+ if(state.magnet>0&&state.rush<=0){
+  const float span=1.55f+.09f*std::sin(clock*5.f),rise=.93f-.33f*state.pose_slide;
+  if(ornate)effect(Effect::Flux,local(0,0,0),2*span,2*rise,0xff7846);
+  for(int index=0;index<(quality?2:3);++index){
+   const float phase=clock*1.2f+index*(quality?.5f:1.f/3),age=phase-std::floor(phase);
+   const float angle=(age-.5f)*PI,along=std::sin(angle),outward=std::cos(angle);
+   for(float side:{-1.f,1.f}){
+    const float across=side*span*(.22f+.65f*outward),up=side*rise*.78f*along;
+    const V3 head=local(across,up,0);
+    if(!ornate){
+     const V3 tail=local(across+side*.33f*along,up-side*.26f*outward,0);
+     face(head,add(head,{0,.07f,0}),tail,tail,0xff8146);
+    }else if(!quality)effect(Effect::Glow,head,.46f,.46f,0xff9142);
+    spark(head,.21f+.23f*outward,0xffef97);
+   }
   }
  }
  if(state.rush>0){
-  effect(Effect::Glow,local(0,0,.3f),2.3f,2.84f,0xff9a16);
-  for(int index=0;index<(quality?6:10);++index){
-   const float phase=clock*2.1f+index*.381f,age=phase-std::floor(phase);
-   const float side=index&1?1.f:-1.f,across=side*(.38f+age*.35f+.16f*(index%3));
-   const float rise=(index%5-2)*.27f-.07f;
-   const V3 head=local(across,rise,.47f-age*1.36f);
-   const V3 tail=local(across+side*.30f,rise-.13f,-.7f-age*1.62f);
-   const V3 edge{view_cos*.066f,0,-view_sin*.066f};
-   face(sub(head,edge),add(head,edge),tail,tail,index%3?0xffdf70:0xff8840);
-   if(index<4)spark(head,.25f,0xfff9bc);
+  const float beat=std::sin(clock*8.f),flare=motion::smooth(6.55f,7.f,state.rush);
+  const float span=3.5f+.17f*beat+.55f*flare;
+  effect(Effect::Glow,local(0,-.15f,.25f),span*.84f,2.4f,0xff7918);
+  if(ornate){
+   const float lift=2.1f+.33f*beat,center=-.05f+.08f*beat;
+   effect(Effect::Wake,local(0,center,.1f),span,lift,0xffce56);
+   for(float side:{-1.f,1.f})spark(local(side*.43f*span,center+.37f*lift,.1f),.37f+.09f*beat,0xfff7ab);
+  }
+  for(int index=0;index<(quality?4:8);++index){
+   const float phase=clock*1.86f+index*.381f,age=phase-std::floor(phase);
+   const float side=index&1?1.f:-1.f,across=side*(.39f+age*.68f+.11f*(index%3));
+   const float rise=.15f-(index%4)*.13f-.42f*age;
+   const V3 head=local(across,rise,-age*1.38f);
+   const float size=.46f*(1-age);
+   if(effects_loaded){
+    effect(Effect::Flare,head,size*.6f,size*1.9f,0xff9138);
+   }else{
+    const V3 tail=local(across+side*.25f,rise-.19f,-.65f-age*1.5f);
+    const V3 edge{view_cos*size*.13f,0,-view_sin*size*.13f};
+    face(sub(head,edge),add(head,edge),tail,tail,index%3?0xffdc65:0xff8834);
+   }
+   spark(head,size,0xfff9bc);
   }
  }
  const float pickup_age=(state.distance-(state.next_coin-coin_spacing))/state.speed;
@@ -1658,9 +1698,10 @@ void Renderer::runner_effects(const State& state){
  const bool release=state.feedback==Feedback::Shield||state.feedback==Feedback::Rescue;
  const float duration=state.feedback==Feedback::SealSet?2.f:state.feedback==Feedback::Rescue?1.6f:1.15f;
  const bool burst=(seal||release)&&state.feedback_t>duration-.52f;
- const float age=burst?(duration-state.feedback_t)/.52f:(12.f-std::max(state.shield,state.magnet))/.45f;
+ const bool ignite=!burst&&state.rush>6.55f;
+ const float age=burst?(duration-state.feedback_t)/.52f:ignite?(7.f-state.rush)/.45f:(12.f-std::max(state.shield,state.magnet))/.45f;
  if(age>=0&&age<1){
-  const uint32_t tint=burst&&seal?0xffdf70:(burst||state.shield>=state.magnet)?0x72fff3:0xff9656;
+  const uint32_t tint=ignite||(burst&&seal)?0xffdf70:(burst||state.shield>=state.magnet)?0x72fff3:0xff9656;
   const float radius=.36f+.97f*age;
   effect(Effect::Ripple,local(0,.14f,0),radius*2.1f,radius*1.92f,tint);
   for(int index=0;index<12;index+=quality?2:1){
@@ -1671,6 +1712,30 @@ void Renderer::runner_effects(const State& state){
  mesh_layer=0;
 }
 
+void Renderer::loading_logo(pxa::game::Frame& frame){
+ drawing_ui=false;
+ frame.clear({rgb(0x041b19)});
+ const int center_x=width/2,center_y=height/2;
+ const int unit=std::clamp(std::min(width,height)/200,1,2);
+ if(sanctum_loaded&&(!rich_art||art_scale==1||!direct_hud)){
+  const int half_height=std::min({32,width/6,height/4});
+  artwork(frame,10,{float(center_x-3*half_height),float(center_y-half_height),float(6*half_height),float(2*half_height)},{0,192,192,64},true);
+ }else{
+  text(frame,"遗迹疾奔",center_x,center_y-24,2,GOLD,true);
+  text(frame,"R E L I C   R U N",center_x,center_y+12,1,IVORY,true);
+ }
+ const int baseline=center_y+std::min(height/3,32+12*unit);
+ auto diamond=[&](int offset,int radius,uint32_t color){
+  const auto middle=int16_t((center_x+offset*unit)*16),level=int16_t(baseline*16);
+  const int extent=radius*unit*16;
+  frame.quad({middle,int16_t(level-extent),int16_t(middle+extent),level,middle,int16_t(level+extent),int16_t(middle-extent),level},{rgb(color)});
+ };
+ for(int side:{-1,1}){
+  rect(frame,center_x+(side<0?-42:13)*unit,baseline,29*unit,1,0x84633a);
+  diamond(side*9,2,0xc28c42);
+ }
+ diamond(0,4,GOLD);diamond(0,2,0x2ca780);
+}
 void Renderer::render(pxa::game::Frame& f,const State& s,const Save& save){
  hud_label_index=0;drawing_ui=false;count=0;mesh_layer=0;theme=biome_at(s.distance);roll=s.turn_lean*.038f;
  const bool captured=s.mode==Mode::Dead&&s.failure==Failure::Caught;
@@ -1706,10 +1771,11 @@ void Renderer::render(pxa::game::Frame& f,const State& s,const Save& save){
  travel=s.distance;
  uint32_t sky=theme==1?0xd5a47f:theme==2?0x1b3545:0xa8bda0;
  uint32_t river=materials::river[theme];
- f.clear({rgb(s.mode==Mode::Roster?0x1b312d:river)});
- if(s.mode==Mode::Title&&sanctum_loaded&&!(title_background&&overlay&&display)){
-  // Cover the viewport and preserve the circular architecture.
+ if(covered_title(s)){
+  loading_logo(f);
+ }else if(s.mode==Mode::Title&&sanctum_loaded){
   const float scale=192.f/std::max(width,height),sw=width*scale,sh=height*scale;
+  f.clear({rgb(0x031b19)});
   artwork(f,10,{0,0,float(width),float(height)},{(192-sw)/2,(192-sh)/2,sw,sh});
   if(!title_logo){
    const auto layout=this->layout();
@@ -1719,7 +1785,8 @@ void Renderer::render(pxa::game::Frame& f,const State& s,const Save& save){
     if(h>0)artwork(f,10,{b.cx()-w*.5f,b.cy()-h*.5f,w,h},{0,192,192,64},true);
    }
   }
- }else if(!(s.mode==Mode::Title&&title_background&&overlay&&display)){
+ }else{
+ f.clear({rgb(s.mode==Mode::Roster?0x1b312d:river)});
  if(s.mode==Mode::Roster){
   if(gallery_loaded){
    // Keep the dais centered under the model in both portrait and landscape.
@@ -1845,7 +1912,7 @@ void Renderer::render(pxa::game::Frame& f,const State& s,const Save& save){
    continue;
   }
   if(face.material==effect_material){
-   draw_effect(f,Effect(face.palette),{face.xy[0],face.xy[1],uint16_t(face.xy[2]),uint16_t(face.xy[3])},face.color);
+   draw_effect(f,Effect(face.palette),{face.xy[0],face.xy[1],uint16_t(face.xy[2]),uint16_t(face.xy[3])},face.color,hud_skin_scale);
    continue;
   }
   if(face.material==stride_material){
