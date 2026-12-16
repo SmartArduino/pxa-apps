@@ -598,11 +598,12 @@ public:
         if (!current) { controller_focus=focused_action(c);return; }
         const auto [top,bottom]=scroll_bounds(c.h);
         const bool in_body=in_scroll_region(*current,top,bottom);
-        if (in_body && dy) {
+        if (in_body) {
             if (const auto* next=directional_hit(c,*current,dx,dy,top,bottom,true)) {
                 controller_focus=next->id;
                 return;
             }
+            if (dx) return;
         }
         const auto* next=directional_hit(c,*current,dx,dy,top,bottom,false);
         if (dy && (in_body || !next || !in_scroll_region(*next,top,bottom))) {

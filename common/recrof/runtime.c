@@ -150,6 +150,10 @@ static uint8_t reply_data[PXA_MAX_CONTROL_BYTES];
 static int reply_ready;
 static unsigned audio_rate = 16000, audio_channels = 1;
 #if PORT_NATIVE_PCM
+#ifdef PORT_PCM_REALTIME
+#include "realtime_pcm.h"
+static uint32_t perf_audio_discarded;
+#endif
 static int16_t audio_packet[960 * 2];
 static unsigned audio_fill, audio_epoch;
 static int audio_failed;
@@ -569,6 +573,11 @@ void port_frame_cursor(const uint8_t *p, int w, int h, int pitch,
     port_game_stats();
     perf_since=end; perf_frames=perf_skipped=0; perf_draw_us=0;
     perf_wait_us=0;perf_yields=0;
+#ifdef PORT_PCM_REALTIME
+    if (perf_audio_discarded)
+      port_log("PXA PCM expired_frames=%u",perf_audio_discarded);
+    perf_audio_discarded=0;
+#endif
     perf_audio_wait_us=0;perf_audio_blocks=0;
   }
   port_game_audio();
@@ -716,11 +725,18 @@ void port_pcm(const int16_t *p, unsigned frames, unsigned rate,
         port_log("PXA PCM write failed: %d", status);
         pxa_close_handle(audio); audio = 0; audio_failed = 1; audio_fill = 0; return;
       }
+#ifdef PORT_PCM_REALTIME
+      ++perf_audio_blocks;
+      perf_audio_discarded += port_pcm_keep_latest(audio_packet, packet_frames,
+          channels, p, frames);
+      return;  /* audio_fill stays full, retry once with the next mixer batch. */
+#else
       const uint64_t wait_begin = port_time_us();
       port_sleep(1);
       perf_audio_wait_us += port_time_us() - wait_begin;
       ++perf_audio_blocks;
       if (epoch != audio_epoch) return; /* Lifecycle flush discarded the old packet. */
+#endif
     }
     audio_fill = 0;
   }

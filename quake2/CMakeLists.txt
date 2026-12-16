@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
 project(pxa_quake2 C CXX)
-set(PXA_QUAKE2_ARENA_BYTES 7864320)
+if(PXA_LINEAR_MEMORY_MAXIMUM EQUAL 10420224)
+    set(PXA_QUAKE2_ARENA_BYTES 7602176)
+    set(PXA_QUAKE2_COLD_FLAGS -Oz)
+else()
+    set(PXA_QUAKE2_ARENA_BYTES 7864320)
+    set(PXA_QUAKE2_COLD_FLAGS -Os)
+endif()
 set(PXA_RECROF_ENGINE_STACK_BYTES 65536)
 set(PXA_RECROF_CALLBACK_STACK_BYTES 16384)
 include(../common/recrof/Engine.cmake)
@@ -24,7 +30,7 @@ target_link_options(pxa_main PRIVATE -Wl,--wrap=SP_info_player_intermission)
 
 # Keep the software renderer hot, while reducing PSRAM code/instruction-cache
 # pressure from menus, loaders and game/server code on small-memory devices.
-target_compile_options(pxa_main PRIVATE -Os)
+target_compile_options(pxa_main PRIVATE ${PXA_QUAKE2_COLD_FLAGS})
 file(GLOB RENDER_SOURCES CONFIGURE_DEPENDS ${Q}/ref_soft/*.c)
 set_source_files_properties(${RENDER_SOURCES} ${Q}/game/q_shared.c
     PROPERTIES COMPILE_OPTIONS -O3)

@@ -52,7 +52,8 @@ inline void text(Canvas& d,int x,int y,std::string_view s,Color c=hud_cream,int 
             unsigned bits=glyph->rows[j];
             while (bits) {
                 const int k=__builtin_ctz(bits);
-                d.fill({x+k*scale,y+j*scale,scale,scale},c);
+                if (scale==1) d.pixel(x+k,y+j,c);
+                else d.fill({x+k*scale,y+j*scale,scale,scale},c);
                 bits&=bits-1;
             }
         }
@@ -492,9 +493,11 @@ inline void hud(Canvas& d,const Layout& l,const Game& g,Input input,bool lock_fa
     const Buttons control{d,controller_hints};
     const int x=l.safe.x,y=l.safe.y,bottom=y+l.safe.h;
     const bool compact=l.compact();
-    control(l.pause,"暂停","START");
-    const View next=next_view(g.phase,view);
-    control(l.camera,next==View::overhead ? "俯视" : next==View::cockpit ? "机内" : "追尾","R",mint);
+    if (!controller_hints) {
+        control(l.pause,"暂停","START");
+        const View next=next_view(g.phase,view);
+        control(l.camera,next==View::overhead ? "俯视" : next==View::cockpit ? "机内" : "追尾","R",mint);
+    }
     char info[36];
     if (g.phase==Phase::flight) {
         const bool escort=g.sortie==Sortie::escort;
@@ -531,29 +534,41 @@ inline void hud(Canvas& d,const Layout& l,const Game& g,Input input,bool lock_fa
         const int surface=fleet && !in_deck_operation ? g.surface_lock() : -1;
         const int locked=surface<0 && !in_deck_operation ? g.target(.74f,930) : -1;
         if (!in_deck_operation) sights(d,g,l,view,locked,surface);
-        control(l.fire,"机炮",in_deck_operation ? "" : "A",in_deck_operation ? quiet : hud_cream,
-                input.fire && !in_deck_operation);
-        std::snprintf(info,sizeof info,"导弹 %u",g.rockets);
-        control(l.missile,info,in_deck_operation ? "" : "B",
-                !in_deck_operation && (locked>=0 || surface>=0 || g.surface_aim()) && g.rockets ? mint : quiet);
-        control(l.boost,"加速","X",mint,input.boost);
-        const auto b=l.boost;
-        d.fill({b.x+3,b.y+b.h-4,int((b.w-6)*g.energy),2},mint);
-        if (!duel) control(l.eject,"弹射","Y",ember);
-        control(l.roll,"横滚","L",input.roll ? ember : quiet,input.roll);
-        const int instrument_top=view==View::cockpit ? cockpit_meter_y(l,d.height) : 0;
-        control(l.loop_button(Loop::up,instrument_top),"上筋斗","↑+L",
-               g.can_loop(Loop::up) || g.player.loop==Loop::up ? mint : quiet,
-               g.player.loop==Loop::up);
-        control(l.loop_button(Loop::down,instrument_top),"下筋斗","↓+L",
-               g.can_loop(Loop::down) || g.player.loop==Loop::down ? mint : quiet,
-               g.player.loop==Loop::down);
-        const bool ready_to_land=fleet && g.can_approach_deck();
-        if (fleet) {
-            const char* action=deck==DeckPhase::parked ? "起飞" : deck==DeckPhase::approach ? "取消" : "着舰";
-            control(l.deck,action,deck==DeckPhase::parked ? "A" : "SELECT",
-                    ready_to_land || deck==DeckPhase::parked ? mint : quiet,
-                    ready_to_land || deck==DeckPhase::parked);
+        if (controller_hints) {
+            // Preserve ammo and throttle information without any touch targets.
+            const int right=x+l.safe.w;
+            const bool ready=!in_deck_operation && (locked>=0 || surface>=0 || g.surface_aim()) && g.rockets;
+            std::snprintf(info,sizeof info,"导弹 %u",g.rockets);
+            d.tint({right-48,y,48,20},hud_dark,24);
+            text(d,right-44,y+1,info,ready ? mint : hud_cream);
+            d.fill({right-44,y+15,40,2},hud_line);
+            d.fill({right-44,y+15,int(40*saturate(g.energy)),2},input.boost ? ember : mint);
+            if (input.roll) text(d,right-44,y+21,"ROLL",ember);
+        } else {
+            control(l.fire,"机炮",in_deck_operation ? "" : "A",in_deck_operation ? quiet : hud_cream,
+                    input.fire && !in_deck_operation);
+            std::snprintf(info,sizeof info,"导弹 %u",g.rockets);
+            control(l.missile,info,in_deck_operation ? "" : "B",
+                    !in_deck_operation && (locked>=0 || surface>=0 || g.surface_aim()) && g.rockets ? mint : quiet);
+            control(l.boost,"加速","X",mint,input.boost);
+            const auto b=l.boost;
+            d.fill({b.x+3,b.y+b.h-4,int((b.w-6)*g.energy),2},mint);
+            if (!duel) control(l.eject,"弹射","Y",ember);
+            control(l.roll,"横滚","L",input.roll ? ember : quiet,input.roll);
+            const int instrument_top=view==View::cockpit ? cockpit_meter_y(l,d.height) : 0;
+            control(l.loop_button(Loop::up,instrument_top),"上筋斗","↑+L",
+                   g.can_loop(Loop::up) || g.player.loop==Loop::up ? mint : quiet,
+                   g.player.loop==Loop::up);
+            control(l.loop_button(Loop::down,instrument_top),"下筋斗","↓+L",
+                   g.can_loop(Loop::down) || g.player.loop==Loop::down ? mint : quiet,
+                   g.player.loop==Loop::down);
+            const bool ready_to_land=fleet && g.can_approach_deck();
+            if (fleet) {
+                const char* action=deck==DeckPhase::parked ? "起飞" : deck==DeckPhase::approach ? "取消" : "着舰";
+                control(l.deck,action,deck==DeckPhase::parked ? "A" : "SELECT",
+                        ready_to_land || deck==DeckPhase::parked ? mint : quiet,
+                        ready_to_land || deck==DeckPhase::parked);
+            }
         }
         const bool low_altitude=g.player.pos.y-g.world.ground(g.player.pos)<27;
         const char* duel_status=!duel ? nullptr : g.duel.waiting ? "等待网络同步" :
@@ -596,17 +611,17 @@ inline void hud(Canvas& d,const Layout& l,const Game& g,Input input,bool lock_fa
         const char* message=g.phase==Phase::pickup ? "救援机接收" :
             g.phase==Phase::parachute ? (g.rescue_visible ? "救援机接近" : "降落伞已展开") : "飞行员已弹射";
         text(d,x+6,y+6,message,g.phase==Phase::ejection ? ember : mint);
-        if (g.phase==Phase::ejection) control(l.fire,"开伞","A",ember);
+        if (!controller_hints && g.phase==Phase::ejection) control(l.fire,"开伞","A",ember);
     }
-    if (g.phase==Phase::flight || g.phase==Phase::parachute) stick(d,l,input);
+    if (!controller_hints && (g.phase==Phase::flight || g.phase==Phase::parachute)) stick(d,l,input);
     if (view==View::cockpit) return;
     const bool flight=g.phase==Phase::flight;
     const Vec p=flight ? g.player.pos : g.pilot;
     const int speed=flight ? int(g.speed*3.6f) : int(std::hypot(g.drift.x,g.drift.z)*3.6f);
     const int tape_w=compact ? 42 : 53;
     const int free=l.boost.x-(l.stick.x+l.radius);
-    const int tape_x=compact ? x+l.safe.w-tape_w : free>=tape_w+8 ? l.boost.x-tape_w-5 : x;
-    const int tape_y=compact ? y+54 : free>=tape_w+8 ? bottom-34 : l.roll.y-39;
+    const int tape_x=controller_hints ? x : compact ? x+l.safe.w-tape_w : free>=tape_w+8 ? l.boost.x-tape_w-5 : x;
+    const int tape_y=controller_hints ? bottom-34 : compact ? y+54 : free>=tape_w+8 ? bottom-34 : l.roll.y-39;
     panel(d,{tape_x,tape_y,tape_w,34},mint);
     std::snprintf(info,sizeof info,"%03d M",std::max(0,int(p.y-g.world.ground(p))));
     centered(d,tape_x+tape_w/2,tape_y+2,info,mint);

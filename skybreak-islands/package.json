@@ -1,8 +1,8 @@
 {
   "format": "pxa-package-source-0.2",
   "id": "pxa-skybreak-islands",
-  "version": "0.5.1",
-  "release_sequence": 18,
+  "version": "0.5.3",
+  "release_sequence": 21,
   "name": "云峡巡航",
   "description": "驾驶像素战机巡航群岛、护送运输船或突袭敌方舰队。可着舰补给和再次起飞。",
   "icon": "assets/icon-runtime.png",

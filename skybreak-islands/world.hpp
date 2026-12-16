@@ -39,10 +39,13 @@ constexpr Color rgb(unsigned hex) {
     return Color(((hex >> 8)&0xf800) | ((hex >> 5)&0x07e0) | ((hex >> 3)&0x001f));
 }
 inline Color blend(Color a, Color b, int t) {
-    const unsigned inv = 32-t;
-    const unsigned rb = (((a&0xf81f)*inv + (b&0xf81f)*t) >> 5)&0xf81f;
-    const unsigned g = (((a&0x07e0)*inv + (b&0x07e0)*t) >> 5)&0x07e0;
-    return Color(rb | g);
+    // Separate RGB565 channels by five spare bits for the 0..32 weights.
+    // Unsigned arithmetic also handles a negative channel delta exactly.
+    constexpr std::uint32_t mask=0x07e0f81fu;
+    const std::uint32_t x=(std::uint32_t(a)*0x10001u)&mask;
+    const std::uint32_t y=(std::uint32_t(b)*0x10001u)&mask;
+    const std::uint32_t mixed=(((x<<5)+(y-x)*std::uint32_t(t))>>5)&mask;
+    return Color(mixed | (mixed>>16));
 }
 constexpr std::uint32_t hash(std::uint32_t x, std::uint32_t z) {
     std::uint32_t h = x*0x9e3779b1u ^ z*0x85ebca6bu;

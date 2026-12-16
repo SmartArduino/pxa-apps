@@ -13,7 +13,26 @@ void port_pcm(const int16_t *p,unsigned count,unsigned rate,unsigned channels) {
   }
 }
 #include "audio_convert.h"
+#include "realtime_pcm.h"
+
+static void test_keep_latest(void) {
+  enum { capacity = 220 };
+  int16_t packet[capacity * 2], incoming[capacity * 4];
+  for (unsigned channels = 1; channels <= 2; ++channels) {
+    for (unsigned frames = 0; frames <= 2 * capacity; ++frames) {
+      for (unsigned i = 0; i < capacity * channels; ++i)
+        packet[i] = (int16_t)i;
+      for (unsigned i = 0; i < frames * channels; ++i)
+        incoming[i] = (int16_t)(capacity * channels + i);
+      assert(port_pcm_keep_latest(packet, capacity, channels, incoming, frames) == frames);
+      for (unsigned i = 0; i < capacity * channels; ++i)
+        assert(packet[i] == (int16_t)(frames * channels + i));
+    }
+  }
+}
+
 int main(void) {
+  test_keep_latest();
   uint8_t ring[4096];
   /* Exhaust every stereo pair, including exact negative/positive rounding. */
   for(unsigned a=0;a<256;++a) {

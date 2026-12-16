@@ -13,8 +13,8 @@
     0
   ],
   "id": "pxa-browser",
-  "version": "0.1.42",
-  "release_sequence": 46,
+  "version": "0.1.43",
+  "release_sequence": 47,
   "name": "PXA 浏览器",
   "localizations": {
     "en": {
@@ -113,7 +113,7 @@
           "wall-clock"
         ]
       },
-      "artifact": "wasm"
+      "artifact": "both"
     }
   ],
   "permissions": [

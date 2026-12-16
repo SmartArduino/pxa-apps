@@ -24,6 +24,8 @@ inline const media::Hit* directional_hit(const media::Canvas& canvas, const medi
         const auto& hit = canvas.hits[i];
         if (hit.id == from.id || hit.w <= 0 || hit.h <= 0 ||
             (scroll_only && !in_scroll_region(hit, top, bottom))) continue;
+        // A short viewport can put a toolbar button closer than the next card.
+        if (dx && scroll_only && (hit.y >= from.y + from.h || from.y >= hit.y + hit.h)) continue;
         const int x = 2 * (hit.x - from.x) + hit.w - from.w;
         const int y = 2 * (hit.y - from.y) + hit.h - from.h;
         const int along = dx * x + dy * y;

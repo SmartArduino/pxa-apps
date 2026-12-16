@@ -26,7 +26,34 @@ int main() {
     assert(sync.independent_audio_limit(24000000,11000000,4,sync.encoded_lead_us)==11750000);
     assert(sync.independent_audio_limit(1000000,1100000,4,sync.encoded_lead_us)==1750000);
     assert(sync.independent_audio_limit(24000000,11000000,8,sync.max_lead_us)==12000000);
-    assert(sync.omit_late_picture(150000,4,35,30000));
+    // With an advancing picture 700 ms late the original cap left just
+    // 50 ms, too little to restart a buffered Host after an underrun.
+    assert(sync.independent_audio_limit(1700000,1000000,4,sync.encoded_lead_us,true)==2450000);
+    assert(sync.independent_audio_limit(1700000,1000000,4,sync.encoded_lead_us,false)==1750000);
+    assert(sync.independent_audio_limit(24000000,11000000,4,sync.encoded_lead_us,true)==24750000);
+    assert(sync.independent_audio_limit(1700000,1000000,4,sync.max_lead_us,true)==1500000);
+    assert(sync.independent_audio_limit(1700000,1000000,8,sync.encoded_lead_us,true)==2500000);
+    for (uint64_t lag=0;lag<=2500000;lag+=10000) {
+        const uint64_t now=1000000+lag;
+        const auto limit=sync.independent_audio_limit(now,1000000,4,sync.encoded_lead_us,true);
+        assert(limit==now+sync.encoded_lead_us);
+    }
+    assert(!sync.replaceable_picture(true,false,1320000,1000000));
+    assert(sync.replaceable_picture(true,false,1320001,1000000));
+    assert(!sync.replaceable_picture(false,false,2000000,1000000));
+    assert(!sync.replaceable_picture(true,true,2000000,1000000));
+    assert(!sync.replaceable_picture(true,false,900000,1000000));
+    assert(sync.omit_late_picture(150000,4,15,12000));
+    assert(!sync.omit_late_picture(150000,4,35,30000));
+    assert(!sync.omit_late_picture(150000,4,40,40000));
+    assert(!sync.omit_late_picture(150000,4,20,40000));
+    assert(!sync.omit_late_picture(150000,4,25,12000));
+    assert(!sync.disposable_late(1040000,1000000,40000));
+    assert(sync.disposable_late(1040001,1000000,40000));
+    assert(!sync.disposable_late(999999,1000000,33333));
+    assert(!sync.disposable_late(1002000,1000000,33333));
+    assert(!sync.disposable_late(1100000,1000000,0));
+    assert(sync.disposable_late(1100001,1000000,0));
     assert(!sync.omit_late_picture(150000,4,45,30000));
     assert(!sync.omit_late_picture(90000,4,20,30000));
     assert(!sync.omit_late_picture(150000,8,20,30000));
@@ -38,6 +65,19 @@ int main() {
     observed.observe(10,200);observed.observe(80,200);observed.observe(150,200);
     observed.observe(205,200);observed.observe(270,400);
     assert(observed.holds==1 && observed.held_ms==195 && observed.samples==400);
+    observed.observe(400,500,true);observed.observe(500,500,true);
+    observed.observe(600,501,false);observed.observe(720,550,true);
+    assert(observed.underruns==2);
+    assert(!sync.omit_late_picture(150000,4,32,10000));
+    assert(!sync.omit_late_picture(150000,4,10,54000));
+    assert(!sync.omit_late_picture(250000,4,40,40000));
+    assert(!sync.omit_late_picture(450000,4,40,40000));
+    assert(!sync.omit_late_picture(450000,4,45,40000));
+    assert(!sync.omit_late_picture(450000,4,40,50000));
+    assert(sync.omit_late_picture(350000,4,15,15999));
+    assert(!sync.omit_late_picture(350000,4,16,15999));
+    assert(!sync.omit_late_picture(350000,4,0,16000));
+    assert(!sync.omit_late_picture(350000,4,0,52000));
     bili::Track reordered;
     reordered.samples={{100,0,10,40000},{110,80000,10,40000},{120,40000,10,40000}};
     assert(bili::readable_end(reordered,0,0,200000,[](auto& s){return s.offset!=110;})==40000);

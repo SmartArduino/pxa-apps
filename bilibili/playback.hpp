@@ -11,20 +11,31 @@ inline uint64_t media_position(uint64_t anchor_ms,uint64_t offset_us,uint64_t no
 struct PlaybackSync {
     static constexpr uint64_t max_lead_us=500000, encoded_lead_us=750000, video_grace_us=50000;
     static constexpr uint64_t low_water_us=90000, resume_us=320000;
-    // Present regularly even when decoding cannot keep pace. A newer picture
-    // must already be available to decode before omitting a late conversion.
+    // The Host buffers both compressed packets and PCM. Submit in batches,
+    // leaving enough room for the mixer to restart after an underrun.
+    static constexpr uint64_t refill_us=600000;
+    // With fused submission the next decode overlaps the current present.
+    // Only coalesce bursts if both the decode and the actual display interval
+    // are short. A near-zero display interval alone need not mean fast decode.
     static bool omit_late_picture(uint64_t lag_us,unsigned speed,uint64_t since_present_ms,
                                   uint64_t decode_us) {
-        return lag_us>120000ULL*speed/4 && since_present_ms<45 &&
-            decode_us<90000-since_present_ms*1000;
+        return lag_us>120000ULL*speed/4 && since_present_ms<16 && decode_us<16000;
+    }
+    // Interleaved B-pictures are usually cheaper to decode than reference
+    // frames. Only reject a disposable picture after its interval has ended.
+    static bool disposable_late(uint64_t media,uint64_t pts,uint64_t duration) {
+        return media>pts && media-pts>(duration ? duration : 100000);
     }
     // Count repeated renderer samples across snapshots. Sub-query gaps are
     // invisible to this diagnostic. Reset when the output session changes.
     struct {
-        uint64_t samples=0,last_progress_ms=0,counted_ms=0,held_ms=0;
-        unsigned holds=0;
-        void observe(uint64_t now,uint64_t consumed) {
+        uint64_t samples=0,last_progress_ms=0,counted_ms=0,held_ms=0,queued_ms=0;
+        unsigned holds=0,underruns=0;
+        bool dry=false;
+        void observe(uint64_t now,uint64_t consumed,bool empty_queue=false) {
             if (!consumed) return;
+            if (empty_queue && !dry) ++underruns;
+            dry=empty_queue;
             if (consumed!=samples) {
                 samples=consumed;
                 last_progress_ms=now;
@@ -44,10 +55,18 @@ struct PlaybackSync {
     uint64_t clock(uint64_t anchor,uint64_t offset,uint64_t now,unsigned speed) const {
         return std::min(mixer_end,media_position(anchor,offset,now,speed));
     }
-    // Independent DASH audio can arrive while the next video range is
-    // stalled. Bound submissions against both clocks, including at 2x speed.
-    static uint64_t independent_audio_limit(uint64_t media,uint64_t picture,unsigned speed,uint64_t lead) {
+    // Once playback has started a DASH AAC stream has its own cache and
+    // consumption clock. Throttling it to a late picture repeatedly empties
+    // the mixer. Keep the lead bounded by actual audio progress instead.
+    static uint64_t independent_audio_limit(uint64_t media,uint64_t picture,unsigned speed,
+                                             uint64_t lead,bool dash_aac=false) {
+        if (dash_aac && speed==4 && lead==encoded_lead_us) return media+lead;
         return std::min(media,picture)+lead*speed/4;
+    }
+    // A fused submission can otherwise consume the entire expired GOP
+    // before the player ever checks the next random access point.
+    static bool replaceable_picture(bool fused,bool prepared,uint64_t media,uint64_t picture) {
+        return fused && !prepared && media>picture && media-picture>320000;
     }
     static uint64_t audio_limit(uint64_t picture,uint64_t available,unsigned speed,uint64_t lead=max_lead_us) {
         // Leave room for the Host's 400 ms mixer pre-roll. At a missing

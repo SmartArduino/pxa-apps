@@ -325,7 +325,14 @@ private:
                 continue;
             }
             const auto* source=reduced.pixels+source_y*reduced.stride;
-            for (int x=0;x<full.width;++x) row[x]=source[x*2/5];
+            // Two source pixels expand to a 3+2 run. Keep exact nearest
+            // neighbour sampling at the right edge on odd-width surfaces.
+            int x=0;
+            for (;x+5<=full.width;x+=5,source+=2) {
+                row[x]=row[x+1]=row[x+2]=source[0];
+                row[x+3]=row[x+4]=source[1];
+            }
+            for (int i=0;x<full.width;++x,++i) row[x]=source[i>=3];
             old_source=source_y;
         }
     }
@@ -346,12 +353,14 @@ private:
     }
     void adjust_detail(std::int64_t spent,std::uint64_t interval) {
         if (menu!=Menu::none) return;
-        const int down=scene_scale==RenderScale::full ? 36000 : scene_scale==RenderScale::half ? 47000 : 63000;
-        const int up=scene_scale==RenderScale::half ? 9000 : scene_scale==RenderScale::two_fifths ? 23000 : 24500;
-        const bool slow_present=interval>74000 && interval<210000 && spent>23000 &&
-                                scene_scale==RenderScale::half;
-        slow_frames=spent>down || slow_present ? slow_frames+1 : 0;
-        fast_frames=spent>0 && spent<up && interval<63000 ? fast_frames+1 : 0;
+        // Budget for simulation and presentation as well as drawing. Sustained
+        // 45-60 ms intervals used to fall below the 63 ms downgrade threshold.
+        constexpr int budget=loop_options.frame_period_ms*1000;
+        const int up=scene_scale==RenderScale::half ? 8000 : 19500;
+        const bool slow=spent>budget+3000 ||
+                        (interval>budget+9000 && interval<210000 && spent>budget-6000);
+        slow_frames=slow ? slow_frames+1 : std::max(0,slow_frames-1);
+        fast_frames=spent>0 && spent<up && interval<budget+6000 ? fast_frames+1 : 0;
         if (scene_scale<RenderScale::third && slow_frames>=5) {
             scene_scale=RenderScale(int(scene_scale)+1); slow_frames=fast_frames=0;
         }
@@ -740,6 +749,8 @@ private:
     }
     void show_controller_hints(bool shown) {
         if (controller_hints==shown) return;
+        // A captured touch must never keep steering or firing behind a hidden HUD.
+        if (shown) clear_contacts();
         controller_hints=shown;
         dirty=true;
     }
@@ -772,8 +783,15 @@ private:
         const int px=pxa::ui::canvas_to_surface_coordinate(e.x,display)-offset_x;
         const int py=pxa::ui::canvas_to_surface_coordinate(e.y,display)-offset_y;
         const Point p{px>=0 ? px/scale : -1,py>=0 ? py/scale : -1};
-        if (e.action()==PointerPhase::down && p.x>=0 && p.x<surface->width() && p.y>=0 && p.y<surface->height())
+        if (e.action()==PointerPhase::down && p.x>=0 && p.x<surface->width() && p.y>=0 && p.y<surface->height()) {
+            const bool reveal=controller_hints && menu==Menu::none && game.in_air() &&
+                              !(duel_active && game.duel.result);
             show_controller_hints(false);
+            // Do not activate an invisible button (especially eject) on the reveal tap.
+            // A drag starting on the stick can steer immediately.
+            if (reveal && layout.action(game.phase,menu,p.x,p.y,game.sortie==Sortie::fleet)!=Action::steer)
+                return;
+        }
         if (menu==Menu::lan || (duel_active && game.duel.result && menu==Menu::none)) {
             if (e.action()==PointerPhase::up) {
                 if (menu==Menu::lan) lobby_touch(p);

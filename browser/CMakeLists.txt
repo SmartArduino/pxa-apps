@@ -13,7 +13,9 @@ pxa_add_component(pxa_main CPP COMPONENT_ID main SOURCES main.cpp browser_script
 # bounded network chunks, without larger per-architecture lookup tables.
 target_compile_definitions(pxa_main PRIVATE Z_SOLO Z_TESTW=0)
 pxa_add_component(pxa_script CPP COMPONENT_ID script SOURCES browser_script_service.cpp browser_script.cpp browser_script_common.cpp)
-target_compile_definitions(pxa_script PRIVATE PXA_SCRIPT_INTERPRETED=1)
+if("$ENV{PXA_PACKAGE_ARTIFACT_MODE}" STREQUAL "wasm")
+    target_compile_definitions(pxa_script PRIVATE PXA_SCRIPT_INTERPRETED=1)
+endif()
 include(PxaCppDiagnostics)
 pxa_use_bounded_libcpp_diagnostics(pxa_main)
 pxa_use_bounded_libcpp_diagnostics(pxa_script)

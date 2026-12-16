@@ -191,17 +191,17 @@ struct ClientTests {
         c.section_data.entries.assign(24,entry);render(480);
         assert(c.scroll==c.max_scroll);
     }
-    static void controller_navigation() {
+    static void controller_navigation(int height) {
         Client c;
         Video video{};
         std::strcpy(video.bvid,"BV1J4411v7g6");
         std::strcpy(video.title,"Test video");
         c.popular.assign(12,video);
         media::Canvas canvas;
-        canvas.viewport.width=320;canvas.viewport.height=320;
-        canvas.viewport.content={0,0,320,320};
+        canvas.viewport.width=320;canvas.viewport.height=height;
+        canvas.viewport.content={0,0,320,height};
         const auto render=[&] {
-            canvas.begin(320,320,0);
+            canvas.begin(320,height,0);
             c.render(canvas,false,"");
             c.render_controller_focus(canvas);
             assert(!canvas.frame.failed);
@@ -211,7 +211,12 @@ struct ClientTests {
         assert(c.focused_action(canvas)==200);
         c.move_controller(canvas,1,0);render();
         assert(c.focused_action(canvas)==201);
-        for (unsigned i=0;i<16 && c.focused_action(canvas)!=211;++i) {
+        c.move_controller(canvas,1,0);render();
+        assert(c.focused_action(canvas)==201);
+        c.move_controller(canvas,-1,0);render();
+        assert(c.focused_action(canvas)==200);
+        c.move_controller(canvas,1,0);render();
+        for (unsigned i=0;i<32 && c.focused_action(canvas)!=211;++i) {
             c.move_controller(canvas,0,1);
             render();
         }
@@ -253,4 +258,4 @@ struct ClientTests {
     }
 };
 }
-int main(){bili::ClientTests::comment_layout();bili::ClientTests::controller_navigation();bili::ClientTests::network();bili::ClientTests::cached_home_and_scroll();bili::ClientTests::avatar_repaints_only_its_region();bili::ClientTests::run();std::puts("Client startup, retry, cached home and details, touch and controller navigation, avatar decoding and damage, login, folders, QR and UI frames passed");}
+int main(){bili::ClientTests::comment_layout();bili::ClientTests::controller_navigation(240);bili::ClientTests::controller_navigation(320);bili::ClientTests::network();bili::ClientTests::cached_home_and_scroll();bili::ClientTests::avatar_repaints_only_its_region();bili::ClientTests::run();std::puts("Client startup, retry, cached home and details, touch and controller navigation, avatar decoding and damage, login, folders, QR and UI frames passed");}

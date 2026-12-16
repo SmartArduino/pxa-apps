@@ -40,6 +40,21 @@ inline DashRange dash_range(const DashStream& stream,size_t limit) {
     return range;
 }
 
+// Keep the usual window, then use spare space for adjacent short segments.
+// sidx can include a small leading fragment and timestamps rounded by a frame.
+inline DashRange dash_opening_range(const DashStream& stream,size_t normal,size_t budget) {
+    auto range=dash_range(stream,normal);
+    const auto start=stream.segments[stream.next].pts;
+    while (range.next<stream.segments.size() && range.bytes<budget) {
+        const auto& next=stream.segments[range.next];
+        if (next.offset!=range.offset+range.bytes || next.end<start ||
+            next.end-start>11000000 || next.bytes>budget-range.bytes) break;
+        range.bytes+=next.bytes;
+        ++range.next;
+    }
+    return range;
+}
+
 inline bool https_url(media::json::Value value, std::string& url) {
     char text[2049];
     bool truncated = false;
@@ -381,6 +396,39 @@ inline size_t dash_segment_at(const DashStream& stream, uint64_t time) {
     auto it = std::upper_bound(stream.segments.begin(), stream.segments.end(), time,
         [](uint64_t value, const Segment& segment) { return value < segment.pts; });
     return it == stream.segments.begin() ? 0 : size_t(it - stream.segments.begin() - 1);
+}
+
+// Avoid spending a whole HTTPS request on a GOP that will expire before
+// the first usable picture arrives. Only cross a boundary marked for random
+// access. A resident or in-flight window is always handled by the caller.
+inline size_t dash_video_request_index(const DashStream& stream,uint64_t media,uint64_t picture) {
+    const auto first=stream.next;
+    if (first>=stream.segments.size() || media<=picture || media-picture<=600000 ||
+        media<=stream.segments[first].pts) return first;
+    constexpr uint64_t fetch_lead_us=2500000;
+    const auto horizon=media+std::min(fetch_lead_us,UINT64_MAX-media);
+    const size_t candidate=dash_segment_at(stream,horizon);
+    return candidate>first && stream.segments[candidate].random_access ? candidate : first;
+}
+
+// A timed-out, empty HTTP window has no sample references to preserve.
+// "next" is already past the request being retried. Stay within its existing
+// allocation and never replace a partially downloaded range or unverified GOP.
+inline size_t dash_retry_index(const DashStream& stream, uint64_t media,
+                               size_t received, size_t capacity) {
+    const size_t none=stream.segments.size();
+    if (received || !stream.next || stream.next>=none ||
+        media<stream.segments[stream.next-1].end) return none;
+    const uint64_t horizon=media+std::min<uint64_t>(2500000,UINT64_MAX-media);
+    const size_t current=dash_segment_at(stream,media);
+    const size_t ahead=dash_segment_at(stream,horizon);
+    for (size_t i : {ahead,current}) {
+        const auto& segment=stream.segments[i];
+        if (i>=stream.next && segment.random_access && segment.bytes && segment.bytes<=capacity &&
+            segment.end>media && segment.pts<=horizon)
+            return i;
+    }
+    return none;
 }
 
 inline bool dash_contains_segment(const Segment& segment, uint64_t start, size_t bytes) {

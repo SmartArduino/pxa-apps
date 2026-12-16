@@ -13,14 +13,14 @@
     1
   ],
   "id": "pxa-sunbreak-kart",
-  "version": "0.7.5",
+  "version": "0.7.6",
   "name": "晴湾卡丁车",
   "description": "在四条赛道完成杯赛、计时和特技挑战，解锁四款各有驾驶手感的赛车。支持触屏虚拟摇杆、双摇杆手柄和三级漂移加速。",
   "publisher": {
     "handle": "lucinhu",
     "display_name": "lucinhu"
   },
-  "release_sequence": 28,
+  "release_sequence": 29,
   "build": {
     "system": "cmake",
     "source_dir": ".",

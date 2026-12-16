@@ -13,7 +13,7 @@
     1
   ],
   "id": "pxa-openlara",
-  "version": "0.7.12",
+  "version": "0.7.13",
   "name": "OpenLara",
   "description": "OpenLara with automatically installed original PC demo media and app-private saves",
   "build": {
@@ -72,7 +72,7 @@
       "artifact": "aot"
     }
   ],
-  "release_sequence": 214,
+  "release_sequence": 215,
   "permissions": [
     {
       "name": "audio.playback",

@@ -1,10 +1,10 @@
 {
   "format": "pxa-package-source-0.1",
-  "id": "tide-pact",
+  "id": "pxa-tide-pact",
   "name": "大航路时代：潮汐之约",
   "description": "自由航行、跨港贸易、绘制海图，在十五世纪末的海路追查失踪的制图师。",
-  "version": "1.49.5",
-  "release_sequence": 74,
+  "version": "1.49.6",
+  "release_sequence": 75,
   "icon": "assets/icon.png",
   "min_sdk": [2, 0],
   "target_sdk": [2, 0],

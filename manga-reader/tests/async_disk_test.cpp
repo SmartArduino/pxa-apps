@@ -12,7 +12,15 @@ extern "C" std::int32_t pxa_test_control(const std::uint8_t* data,std::uint32_t 
  auto p=reinterpret_cast<const std::byte*>(data);assert(size>=20);
  commands.push_back({wire::get16(p),wire::get16(p+2),wire::get64(p+4),{p+20,p+size}});return 0;
 }
-extern "C" std::int32_t pxa_io(std::uint64_t,std::uint32_t,std::uint8_t*,std::uint32_t){assert(false);return -1;}
+static unsigned legacy_bytes;
+static bool reject_write;
+extern "C" std::int32_t pxa_io(std::uint64_t id,std::uint32_t op,std::uint8_t* data,std::uint32_t n){
+ assert(id==UINT64_C(0x500000001)&&op==2&&n>0&&n<=2048);
+ if(reject_write)return static_cast<int>(Error::io_error);
+ for(unsigned i=0;i<n;++i)assert(data[i]==17);
+ legacy_bytes+=n;
+ return n;
+}
 struct App {
  manga::AsyncDisk disk;static inline App* current=nullptr;
  Result<void> on_start(Context&){current=this;return {};}
@@ -36,7 +44,7 @@ static Command take(unsigned service,unsigned op){
 }
 static void reply(const Command& c,int status=0,std::uint64_t value=0){
  std::array<std::byte,12> body{};wire::put32(body.data(),std::uint32_t(status));unsigned n=4;
- if(!status&&((c.service==5&&c.op==20)||(c.service==4&&c.op==2))){n=12;wire::put64(body.data()+4,value);}
+ if(!status&&((c.service==5&&(c.op==20||c.op==1))||(c.service==4&&c.op==2))){n=12;wire::put64(body.data()+4,value);}
  if(!status&&c.service==5&&c.op==21){n=8;wire::put32(body.data()+4,value);}
  event(c.service,c.op,c.token,std::span{body}.first(n));
 }
@@ -57,6 +65,18 @@ int main(){
  assert(finished==0);reply(take(5,22));assert(finished==1);clean();
  // Invalid short acknowledgement is never published and still cleans up.
  event(99,1);reply(take(5,20),0,UINT64_C(0x400000001));reply(take(5,21),0,0);assert(finished==2&&last_error==Error::protocol_error);reply(take(5,23));clean();
+ // Hosts may provide only ordinary writes and atomic replacement.
+ event(99,1);reply(take(5,20),int(Error::unsupported));
+ reply(take(5,1),0,UINT64_C(0x500000001));
+ assert(legacy_bytes==2048);reply(take(4,2));assert(legacy_bytes==4096);
+ reply(take(4,2));assert(legacy_bytes==source.size());take(1,2);
+ reply(take(5,8));assert(finished==3);clean();
+ // A failed or cancelled write must close the temporary without replacing the book.
+ reject_write=true;event(99,1);reply(take(5,1),0,UINT64_C(0x500000001));
+ take(1,2);assert(commands.empty()&&finished==4&&last_error==Error::io_error);clean();
+ reject_write=false;event(99,1);reply(take(5,1),0,UINT64_C(0x500000001));take(4,2);
+ event(99,2);take(1,2);take(1,1);assert(commands.empty()&&finished==4);clean();
+ App::current->disk.use_legacy_writes=false;
  event(99,1);take(5,20);Runtime::stop(0);assert(task_pool_stats().active_slots==0);
  puts("Async disk: progress during delayed I/O, late begin cancellation, copied chunks, abort retry, atomic commit, malformed acknowledgement and teardown PASS");
 }
