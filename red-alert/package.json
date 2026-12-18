@@ -13,7 +13,7 @@
     1
   ],
   "id": "pxa-red-alert",
-  "version": "0.2.19+pxa07",
+  "version": "0.2.20+pxa07",
   "name": "Red Alert",
   "description": "Community game port with automatically installed demo assets, without original music",
   "build": {
@@ -21,6 +21,7 @@
     "source_dir": ".",
     "linear_memory": {
       "maximum_bytes": 9633792,
+      "maximum_bytes_by_target": {"esp32s31": 10485760},
       "pinned": true
     }
   },
@@ -85,7 +86,7 @@
       "scope": "media"
     }
   ],
-  "release_sequence": 220,
+  "release_sequence": 221,
   "publisher": {
     "handle": "lucinhu",
     "display_name": "lucinhu"

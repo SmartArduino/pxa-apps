@@ -58,8 +58,10 @@ void S9xMainLoop()
       }
 
       if(snes_rom_active){
-         unsigned pc=(unsigned)(CPU.PC-CPU.PCBase);
-         if(snes_rom_fetch_guard || ((ICPU.ShiftedPB|(pc&65535))>>12)!=snes_rom_fetch_block || (pc&4095)>4091)
+         /* One unsigned range check covers crossing either end, an operand
+          * straddling the page, and the instruction after a guarded fetch. */
+         uint32_t pc=(uint16_t)((uintptr_t)CPU.PC-(uintptr_t)CPU.PCBase);
+         if(snes_rom_fetch_needs_rebase(ICPU.ShiftedPB|pc))
             snes_rom_fetch_rebase();
       }
       CPU.PCAtOpcodeStart = CPU.PC;

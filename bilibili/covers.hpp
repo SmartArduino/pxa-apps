@@ -17,7 +17,7 @@ class Covers {
         unsigned priority=0;
         uint16_t path_size=0;
         PictureSize size=PictureSize::original;
-        bool disk_miss=false;
+        bool disk_miss=false,stream_only=false;
     };
     // Leave Assets handles available for the rest of the UI.
     static constexpr unsigned cover_slots=16,avatar_slots=12;
@@ -90,7 +90,7 @@ class Covers {
     }
 public:
     void begin(){next_priority=0;for(auto& e:entries)e.priority=0;}
-    uint64_t want(const char *picture,PictureSize size,bool enqueue) {
+    uint64_t want(const char *picture,PictureSize size,bool enqueue,bool persist=true) {
         const auto path=picture_path(picture);
         if(path.empty())return 0;
         const bool avatar=size==PictureSize::avatar;
@@ -110,7 +110,7 @@ public:
             auto& e=entries[chosen];
             if(e.image)pxa_close_handle(e.image);
             e={};std::memcpy(e.url,url,std::strlen(url)+1);
-            e.disk_miss=avatar;e.size=size;e.path_size=path.size();
+            e.stream_only=avatar||!persist;e.disk_miss=e.stream_only;e.size=size;e.path_size=path.size();
             e.priority=++next_priority;e.touched=++used_clock;e.cache_key=hash(url);
             // Reuse one valid larger cache entry after upgrading; new downloads are small.
             if(size==PictureSize::small&&picture_url(picture,url,sizeof(url),PictureSize::regular))e.legacy_key=hash(url);
@@ -211,7 +211,7 @@ private:
                 policy.defer(now+retry);fail();return;}
             const bool avatar=entries[active].size==PictureSize::avatar;
             if(r.body_length_known&&r.body_length>decode_options().max_encoded_bytes){fail(!avatar);return;}
-            if(cache_write_disabled||avatar){decode(false);return;}
+            if(cache_write_disabled||entries[active].stream_only){decode(false);return;}
             file_token=++sequence;phase=Phase::write_open;mark_header(0);
             if(pxa_fs_request_open(file_token,path,std::strlen(path),
                                    PXA_FS_OPEN_READ|PXA_FS_OPEN_WRITE|PXA_FS_OPEN_CREATE|PXA_FS_OPEN_TRUNCATE)){

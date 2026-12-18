@@ -22,6 +22,8 @@ int main(int argc,char **argv) {
     assert(!std::strcmp(url,"https://i0.hdslb.com/bfs/archive/test.jpg@320w_180h_1c.jpg"));
     assert(bili::picture_url("//i0.hdslb.com/bfs/archive/test.jpg",url,sizeof(url),bili::PictureSize::small));
     assert(!std::strcmp(url,"https://i0.hdslb.com/bfs/archive/test.jpg@160w_90h_1c.jpg"));
+    assert(bili::picture_url("//i0.hdslb.com/bfs/archive/test.jpg",url,sizeof(url),bili::PictureSize::compact_card));
+    assert(!std::strcmp(url,"https://i0.hdslb.com/bfs/archive/test.jpg@144w_80h_1c.jpg"));
     assert(bili::picture_url("http://i1.hdslb.com/bfs/face/up.png",url,sizeof(url),bili::PictureSize::avatar));
     assert(!std::strcmp(url,"https://i1.hdslb.com/bfs/face/up.png@64w_64h_1c.jpg"));
     assert(bili::picture_url("http://i0.hdslb.com/bfs/a.jpg",url,sizeof(url)));

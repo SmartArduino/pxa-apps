@@ -89,7 +89,12 @@ static char save_path[40], save_tmp[48];
 static uint8_t *rom_data, *save_data;
 static size_t rom_size, rom_used, save_size, save_used;
 static pxa_rom_file_t rom_file;
+enum { T_ROM_REWIND = T_ROM + 102 };
+static unsigned rom_stream_capacity,rom_stream_calls;
+static uint64_t rom_load_started;
 static unsigned rom_paged;
+static rom_cache_t rom_preload;
+static unsigned rom_prime_stride;
 static uint32_t rom_stream_crc;
 static uint32_t saved_crc, pending_save_crc;
 static unsigned save_baseline_valid;
@@ -534,7 +539,11 @@ static void start_save(void) {
 /* Capture the initial battery image once, after loading the cartridge/save.
  * Snapshot restoration deliberately keeps the previous baseline so restored
  * progress is persisted on the next pause. No work is added to game frames. */
-#define legacy_core_close gb_core_close
+static void close_cartridge(void){
+    rom_cache_close(&rom_preload);
+    gb_core_close();
+}
+#define legacy_core_close close_cartridge
 #define legacy_audio_clear() gb_audio_fifo_clear(&audio_fifo)
 #include "../common/emulator/legacy_library_return.h"
 #undef legacy_audio_clear
@@ -568,17 +577,18 @@ static void game_ready(void) {
     gb_audio_reset(&audio_state);
     if(audio)gb_audio_configure(&audio_state,audio_rate,audio_channels);
     gb_audio_fifo_clear(&audio_fifo);
-    gb_port_log("GB READY name=%s model=%u hz_x10000=%u bytes=%u crc=%08x sram=%u",
+    gb_port_log("GB READY name=%s model=%u hz_x10000=%u bytes=%u crc=%08x sram=%u load_us=%llu read_calls=%u",
                 names[selected], gb_core_model(), (unsigned)(UINT64_C(10000)*GB_CLOCK_HZ/GB_FRAME_CYCLES), (unsigned) rom_size,
-                gb_core_checksum(), (unsigned) gb_core_sram_size());
+                gb_core_checksum(), (unsigned) gb_core_sram_size(), (unsigned long long)(micros()-rom_load_started),rom_stream_calls);
 }
 
 static void finish_rom(void) {
     const char *error;
     if(rom_paged){
         memset(&rom_file,0,sizeof(rom_file));rom_file.handle=file;file=0;
-        rom_source_t source={&rom_file,pxa_rom_read,rom_size,rom_stream_crc};
-        error=gb_core_load_source(&source,256u*1024u);
+        rom_preload.source.checksum=rom_stream_crc;
+        error=gb_core_load_prepared(&rom_preload);
+        rom_cache_close(&rom_preload);
         free(rom_data);rom_data=NULL;
     }else {close_handle(&file);error=gb_core_load(rom_data,rom_size);}
     if(!error && gb_core_rom_cache()->error)error="Cartridge paging read failed";
@@ -586,7 +596,6 @@ static void finish_rom(void) {
     snprintf(save_path, sizeof(save_path), "gnuboy-%08x.sav", gb_core_checksum());
     snprintf(save_tmp, sizeof(save_tmp), "%s.tmp", save_path);
     saved_crc = 0; save_baseline_valid = 0;
-    if(!gb_core_save_size()){game_ready();return;}
     if (!gb_core_save_size()) { game_ready(); return; }
     reading_save = 1;
     int r = pxa_fs_request_open(rom_load_token(T_SAVE_READ), save_path, strlen(save_path), PXA_FS_OPEN_READ);
@@ -596,6 +605,7 @@ static void finish_rom(void) {
 static void select_rom(unsigned n) {
     if (mode != MENU || n >= count || save_pending || writing_save || save_replace_pending) return;
     rom_size = rom_used = 0;
+    rom_load_started=micros();rom_stream_calls=0;
     selected = n;
     mode = LOADING;
     redraw = 1;
@@ -702,16 +712,24 @@ static __attribute__((noinline)) void io_tick(void) {
     drain_audio();
     if(pending_buffer>=0)present((unsigned)pending_buffer);
     uint64_t started = micros();
-    if (file && rom_data && !reading_save && mode == LOADING) {
-        for (unsigned k = 0; k < 8 && micros() - started < 4000; ++k) {
-            size_t left = rom_size - rom_used;
-            if (left > 4096) left = 4096;
-            int r = pxa_fs_read(file, rom_data + (rom_paged?0:rom_used), left);
-            if (r == PXA_STATUS_WOULD_BLOCK) break;
-            if (r <= 0 || (unsigned) r > left) { close_handle(&file); fail("ROM read failed or truncated"); break; }
-            if(rom_paged)rom_stream_crc=rom_crc32(rom_stream_crc,rom_data,(unsigned)r);
-            rom_used += r;
-            if (rom_used == rom_size) { finish_rom(); break; }
+    if(file && rom_data && !reading_save && mode==LOADING && rom_used<rom_size){
+        for(unsigned k=0;k<PXA_ROM_STREAM_CALLS && micros()-started<PXA_ROM_STREAM_SLICE_US;++k){
+            ++rom_stream_calls;
+            int r=pxa_rom_stream_read(file,rom_data+(rom_paged?0:rom_used),rom_size-rom_used,&rom_stream_capacity);
+            if(r==PXA_STATUS_WOULD_BLOCK)break;
+            if(r<=0){close_handle(&file);fail("ROM read failed or truncated");break;}
+            if(rom_paged){
+                rom_cache_prime(&rom_preload,rom_used,rom_data,(unsigned)r,rom_prime_stride);
+                rom_stream_crc=rom_crc32(rom_stream_crc,rom_data,(unsigned)r);
+            }
+            rom_used+=r;
+            if(rom_used==rom_size){
+                if(!rom_paged)finish_rom();
+                else if(pxa_fs_request_seek(rom_load_token(T_ROM_REWIND),file,0,PXA_FS_SEEK_START)){
+                    close_handle(&file);fail("Cannot rewind verified ROM");
+                }
+                break;
+            }
         }
     }
     if (file && reading_save) {
@@ -1090,7 +1108,7 @@ int32_t pxa_app_start(const uint8_t *config, uint32_t size) {
 
 void pxa_app_stop(uint32_t reason) {
     (void) reason;
-    gb_core_close();
+    close_cartridge();
     close_handle(&rom_file.handle);
     free(rom_data);
     free(save_data);
@@ -1343,14 +1361,31 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             pxa_fs_seek_result_t r;
             if (!pxa_fs_parse_seek(&e, e.token, &r) || r.status) { close_handle(&file); fail("Cannot seek ROM"); return PXA_EVENT_HANDLED; }
         }
+        if(rom_event==T_ROM_REWIND){
+            pxa_fs_seek_result_t r;
+            if(!file || !rom_paged || rom_used!=rom_size)return PXA_EVENT_HANDLED;
+            if(!pxa_fs_parse_seek(&e,e.token,&r) || r.status || r.position){
+                close_handle(&file);fail("Cannot rewind verified ROM");
+            }else finish_rom();
+            return PXA_EVENT_HANDLED;
+        }
         if (rom_event == T_ROM || rom_event == T_ROM + 101) {
             if (rom_size < 0x150 || rom_size > GB_ROM_LIMIT) { close_handle(&file); fail("ROM size invalid (max 8 MiB)"); return PXA_EVENT_HANDLED; }
-            rom_paged=0;rom_stream_crc=0;
-            void *reserve=malloc(512u*1024u);
-            rom_data=reserve?malloc(rom_size):NULL;
-            free(reserve);
-            if(!rom_data){rom_paged=1;rom_data=malloc(4096);}
-            if (!rom_data) { close_handle(&file); fail("Not enough memory for ROM"); }
+            rom_stream_crc=0;
+            rom_data=pxa_rom_stream_buffer(rom_size,&rom_paged,&rom_stream_capacity);
+            if(!rom_data){close_handle(&file);fail("Not enough memory for ROM");return PXA_EVENT_HANDLED;}
+            if(rom_paged){
+                /* Each 16 KiB switchable bank has four 4 KiB windows.
+                 * Warm as many banks as fit, prioritizing their entry pages.
+                 * No extra allocation is needed after the verification pass. */
+                rom_source_t image={&rom_file,pxa_rom_read,rom_size,0};
+                if(!rom_cache_init(&rom_preload,&image,4096,2u*1024u*1024u,8)){
+                    close_handle(&file);fail("Not enough memory for cartridge cache");
+                    return PXA_EVENT_HANDLED;
+                }
+                rom_prime_stride=rom_preload.pages<=rom_preload.count?1:
+                    rom_preload.pages<=2*rom_preload.count?2:4;
+            }
             return PXA_EVENT_HANDLED;
         }
         if (rom_event == T_SAVE_READ) {

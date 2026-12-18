@@ -597,6 +597,11 @@ void SCR_BeginLoadingPlaque (void)
 	SCR_UpdateScreen ();
 	cls.disable_screen = Sys_Milliseconds ();
 	cls.disable_servercount = cl.servercount;
+#ifdef PORT_PAK_MEDIA_HANDLES
+	/* The engine suppresses normal frames while the level is streaming. */
+	extern void port_loading_restart(const char *);
+	port_loading_restart("Reading level and textures");
+#endif
 }
 
 /*

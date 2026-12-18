@@ -32,8 +32,9 @@
                 else
                 {
                    /* MUL rd, rm, rs */
-                   if (!arm_fuse_multiply(opcode, pc_address_block, cycles_remaining,
-                                          n_flag, z_flag, c_flag, v_flag))
+                   if ((opcode!=0xe009019e && opcode!=0xe00e0199) ||
+                       !arm_try_block<arm_fuse_multiply>(
+                           cycles_remaining, n_flag, z_flag, c_flag, v_flag, opcode, pc_address_block))
                      arm_multiply(no_op, no);
                 }
              }
@@ -322,6 +323,9 @@
              break;
 
           case 0x0C:
+             if (opcode==0xe0c120b2 &&
+                 arm_try_block<arm_fuse_fill>(
+                     cycles_remaining, n_flag, z_flag, c_flag, v_flag, 2, pc_address_block)) break;
              if((opcode & 0x90) == 0x90)
              {
                 if(opcode & 0x20)
@@ -359,8 +363,9 @@
 
                    case 2:
                       /* LDRSB rd, [rn], +imm */
-                      if (!arm_fuse_direct_sample(opcode, pc_address_block, cycles_remaining,
-                                                   n_flag, z_flag, c_flag, v_flag))
+                      if (opcode!=0xe0d300d1 ||
+                          !arm_try_block<arm_fuse_direct_sample>(
+                              cycles_remaining, n_flag, z_flag, c_flag, v_flag, opcode, pc_address_block))
                         arm_access_memory(load, no_op, half_imm, s8, yes, + offset);
                       break;
 
@@ -587,8 +592,9 @@
              else
              {
                 /* CMP rn, reg_op */
-                if (!arm_fuse_copy(opcode, pc_address_block, cycles_remaining,
-                                   n_flag, z_flag, c_flag, v_flag))
+                if ((opcode!=0xe1520004 && opcode!=0xe152000c && opcode!=0xe153000c) ||
+                    !arm_try_block<arm_fuse_copy>(
+                        cycles_remaining, n_flag, z_flag, c_flag, v_flag, opcode, pc_address_block))
                   arm_data_proc_test_sub(reg[rn], reg_sh, reg);
              }
              break;
@@ -713,8 +719,8 @@
              {
                 /* MOVS rd, reg_op. A signed right shift can begin PCM8 saturation. */
                 if ((opcode & 0xffff0070u) != 0xe1b00040u ||
-                    !arm_fuse_pcm8(opcode, pc_address_block, cycles_remaining,
-                                   n_flag, z_flag, c_flag, v_flag))
+                    !arm_try_block<arm_fuse_pcm8>(
+                        cycles_remaining, n_flag, z_flag, c_flag, v_flag, opcode, pc_address_block))
                    arm_data_proc_logic_flags(reg_sh, reg);
              }
              break;
@@ -802,6 +808,8 @@
              break;
 
           case 0x20:
+             if (opcode==0xe2068cff &&
+                 arm_try_block<arm_fuse_texels>(cycles_remaining, pc_address_block)) break;
              /* AND rd, rn, imm */
              arm_data_proc(reg[rn] & imm, imm);
              break;
@@ -883,6 +891,9 @@
 
           case 0x30:
           case 0x31:
+             if (opcode==0xe3170080 &&
+                 arm_try_block<arm_fuse_lz_literals>(
+                     cycles_remaining, n_flag, z_flag, c_flag, v_flag, true, pc_address_block)) break;
              /* TST rn, imm */
              arm_data_proc_test_logic(reg[rn] & imm, imm);
              break;
@@ -994,6 +1005,9 @@
              break;
 
           case 0x48:
+             if (opcode==0xe4812004 &&
+                 arm_try_block<arm_fuse_fill>(
+                     cycles_remaining, n_flag, z_flag, c_flag, v_flag, 4, pc_address_block)) break;
              /* STR rd, [rn], +imm */
              arm_access_memory(store, no_op, imm, u32, yes, + offset);
              break;
@@ -1019,6 +1033,9 @@
              break;
 
           case 0x4D:
+             if (opcode==0xe4d02001 &&
+                 arm_try_block<arm_fuse_lz_literals>(
+                     cycles_remaining, n_flag, z_flag, c_flag, v_flag, false, pc_address_block)) break;
              /* LDRB rd, [rn], +imm */
              arm_access_memory(load, no_op, imm, u8, yes, + offset);
              break;
@@ -1074,6 +1091,9 @@
              break;
 
           case 0x58:
+             if (opcode==0xe5857630 &&
+                 arm_try_block<arm_fuse_mix_output>(
+                     cycles_remaining, n_flag, z_flag, c_flag, v_flag, pc_address_block)) break;
              /* STR rd, [rn + imm] */
              arm_access_memory(store, + offset, imm, u32, no, no_op);
              break;
@@ -1099,6 +1119,8 @@
              break;
 
           case 0x5D:
+             if (opcode==0xe5d60000 &&
+                 arm_try_block<arm_fuse_lz_header>(cycles_remaining, pc_address_block)) break;
              /* LDRB rd, [rn + imm] */
              arm_access_memory(load, + offset, imm, u8, no, no_op);
              break;
@@ -1259,6 +1281,9 @@
              break;
 
           case 0x7D:
+             if ((opcode==0xe7d32006 || opcode==0xe7d2500a) &&
+                 arm_try_block<arm_fuse_lz_run>(
+                     cycles_remaining, n_flag, z_flag, c_flag, v_flag, opcode, pc_address_block)) break;
              /* LDRB rd, [rn + reg_op] */
              arm_access_memory(load, + reg_offset, reg, u8, no, no_op);
              break;

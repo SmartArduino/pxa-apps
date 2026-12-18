@@ -5,13 +5,23 @@
 #include <fstream>
 static uint64_t image_http_token,decode_token;
 static unsigned file_opens;
+static bool compact_decode;
+static uint64_t glyph_token;
+static unsigned glyph_calls,glyph_code,glyph_pixels;
+static int glyph_status;
 static constexpr uint64_t image_stream=uint64_t(1)<<32;
 extern "C" int32_t pxa_call(uint32_t route,uint64_t token,const uint8_t* data,uint32_t size){
+    if(route==(PXA_FONT_SERVICE|(PXA_FONT_GLYPH<<16))){
+        assert(token&&size==8);
+        glyph_token=token;glyph_code=pxa_load_u32(data);glyph_pixels=pxa_load_u16(data+4);
+        ++glyph_calls;return glyph_status;
+    }
     if(route==(PXA_NET_SERVICE|(PXA_HTTP_OPEN<<16)))image_http_token=token;
     if(route==(PXA_FS_SERVICE|(PXA_FS_OPEN<<16)))++file_opens;
     if(route==(PXA_ASSETS_SERVICE|(PXA_ASSETS_DECODE_IMAGE<<16))){
         assert(size==24&&pxa_load_u16(data+8)==PXA_IMAGE_SOURCE_STREAM);
-        assert(pxa_load_u16(data+12)==64&&pxa_load_u16(data+14)==64&&pxa_load_u32(data+16)==4096);
+        if(compact_decode)assert(pxa_load_u16(data+12)==320&&pxa_load_u16(data+14)==180&&pxa_load_u32(data+16)==57600);
+        else assert(pxa_load_u16(data+12)==64&&pxa_load_u16(data+14)==64&&pxa_load_u32(data+16)==4096);
         decode_token=token;
     }
     return 0;
@@ -78,35 +88,36 @@ struct ClientTests {
         assert(restarted.event(cached)&&restarted.popular.size()==2&&
                !std::strcmp(restarted.popular.front().title,"Cached first"));
 
+        restarted.popular.resize(8);
         media::Canvas canvas;
         canvas.viewport.content={0,0,320,240};
         canvas.begin(320,240,0xffffff);
         restarted.render(canvas,false,"");
         pxa_ui_pointer_data_t pointer{};
         pointer.x=65;pointer.y=154;pointer.phase=PXA_POINTER_DOWN;
-        restarted.pointer(canvas,pointer);
+        restarted.pointer(canvas,pointer,restarted.now);
         assert(restarted.scroll_busy());
         pointer.pointer_id=1;pointer.phase=PXA_POINTER_UP;pointer.y=110;
-        restarted.pointer(canvas,pointer);
+        restarted.pointer(canvas,pointer,restarted.now);
         assert(restarted.scroll_busy()&&restarted.scroll==0);
         pointer.pointer_id=0;
         pointer.y=110;pointer.phase=PXA_POINTER_UP;
-        restarted.pointer(canvas,pointer);
+        restarted.pointer(canvas,pointer,restarted.now);
         assert(restarted.page==Page::home&&restarted.scroll>0&&restarted.scroll_changed);
         assert(restarted.incremental_frame_due());
         canvas.begin(320,240,0xffffff);
         restarted.render(canvas,false,"");
         restarted.scroll_changed=false;
-        restarted.pump(64,0,true);
+        restarted.pump(Client::scroll_settle_ms,0,true);
         assert(restarted.scroll_busy()&&restarted.update_cover_targets);
-        restarted.pump(65,0,true);
+        restarted.pump(Client::scroll_settle_ms+1,0,true);
         assert(!restarted.scroll_busy()&&!restarted.update_cover_targets&&!restarted.refresh_picture_targets);
         const auto region=restarted.scroll_region(canvas);
-        assert(region.x==12&&region.y==88&&region.width==296&&region.height==87);
+        assert(region.x==12&&region.y==51&&region.width==296&&region.height==140);
         const pxa_canvas_dirty_rect_t* damage=nullptr;
         assert(!restarted.picture_regions(damage)&&!restarted.incremental_frame_due());
         file_opens=0;
-        restarted.pump(66,0,true);
+        restarted.pump(Client::scroll_settle_ms+2,0,true);
         assert(file_opens==1);
     }
     static void avatar_repaints_only_its_region(){
@@ -191,6 +202,152 @@ struct ClientTests {
         c.section_data.entries.assign(24,entry);render(480);
         assert(c.scroll==c.max_scroll);
     }
+    static void compact_covers(){
+        Client c;
+        c.initial_fetch=true;c.permission=image_stream;
+        c.popular.resize(4);
+        std::strcpy(c.popular.front().pic,"https://i0.hdslb.com/test.jpg");
+        media::Canvas canvas;
+        canvas.viewport.content={0,0,409,281};
+        canvas.density=51200;
+        assert(c.persist_cover(PictureSize::compact_card));
+        c.popular_page=2;
+        assert(!c.persist_cover(PictureSize::compact_card)&&c.persist_cover(PictureSize::regular));
+        canvas.begin(409,281,0);c.render(canvas,false,"");
+        image_http_token=decode_token=0;file_opens=0;
+        c.pump(100,image_stream,true);
+        assert(image_http_token&&!file_opens);
+        uint8_t opened[12]{};
+        pxa_store_u64(opened+4,image_stream);
+        pxa_event_t event{};
+        event.service=PXA_NET_SERVICE;event.opcode=PXA_HTTP_OPEN;event.token=image_http_token;
+        event.payload=opened;event.payload_size=sizeof(opened);
+        assert(c.event(event));
+        compact_decode=true;c.pump(101,image_stream,true);compact_decode=false;
+        assert(decode_token>image_http_token&&!file_opens);
+        c.home_section=Section::dynamic;
+        assert(c.persist_cover(PictureSize::compact_card));
+        c.home_page=2;assert(!c.persist_cover(PictureSize::compact_card));
+        c.permission=0;assert(c.persist_cover(PictureSize::compact_card));
+    }
+    static void captions(){
+        Client c;
+        c.popular.resize(4);
+        std::strcpy(c.popular[2].title,"新新 A 字");
+        std::strcpy(c.popular[2].author,"林");
+        media::Canvas canvas;
+        canvas.viewport.content={0,0,409,281};
+        canvas.density=51200;
+        canvas.begin(409,281,0);
+        c.render(canvas,false,"");
+        c.pointer_down=true;c.warm_caption();c.pointer_down=false;
+        c.fling_ms=240;c.warm_caption();c.fling_ms=0;
+        c.in_player=true;c.warm_caption();c.in_player=false;
+        c.page=Page::detail;c.warm_caption();c.page=Page::home;
+        c.settle_scroll();c.warm_caption();
+        assert(!glyph_calls);
+        c.now=c.scroll_quiet_until;
+        c.warm_caption();c.warm_caption();
+        assert(glyph_calls==1&&glyph_code==U'新'&&glyph_pixels==9);
+        pxa_event_t e{};
+        e.service=PXA_FONT_SERVICE;e.opcode=PXA_FONT_GLYPH;e.token=glyph_token+1;
+        assert(!c.event(e));c.warm_caption();assert(glyph_calls==1);
+        e.token=glyph_token;assert(c.event(e));c.warm_caption();
+        assert(glyph_calls==2&&glyph_code==U'字');
+        e.token=glyph_token;assert(c.event(e));c.warm_caption();
+        assert(glyph_calls==3&&glyph_code==U'林');
+        c.captions.reset();
+        std::strcpy(c.popular[2].title,"更新");
+        c.warm_caption();assert(glyph_calls==3);
+        e.token=glyph_token;assert(c.event(e));
+        glyph_status=PXA_STATUS_UNSUPPORTED;
+        c.warm_caption();c.warm_caption();glyph_status=0;
+        assert(glyph_calls==4&&glyph_code==U'更'&&!c.captions.pending);
+        c.scroll=172;canvas.begin(409,281,0);c.render(canvas,false,"");
+        assert(std::string_view(reinterpret_cast<const char*>(canvas.frame.data),canvas.frame.length).find("更新")!=std::string_view::npos);
+    }
+    static void momentum(){
+        Client c;
+        c.popular.resize(20);
+        media::Canvas canvas;
+        for(unsigned density:{51200u,52428u,52429u})for(int y=-100;y<300;++y){
+            const auto pixels=[&](int v){return int64_t(v)*density/65536;};
+            const int h=Client::native_span(y,80,density);
+            assert(pixels(y+h)-pixels(y)==80);
+        }
+        canvas.viewport.content={0,0,409,281};
+        canvas.density=51200;
+        auto render=[&]{
+            canvas.begin(409,281,0);
+            c.render(canvas,false,"");
+            c.scroll_changed=false;
+            assert(!canvas.frame.failed);
+        };
+        render();
+        assert(c.home_cover_size==PictureSize::compact_card);
+        assert(c.top_strip.size&&c.bottom_strip.size);
+        const std::vector<uint8_t> first(canvas.frame.data,canvas.frame.data+canvas.frame.length);
+        const unsigned hit_count=canvas.count,records=canvas.frame.records;
+        canvas.begin(409,281,0);
+        c.render(canvas,false,"",true);
+        assert(!canvas.frame.failed&&canvas.frame.records==records&&canvas.count==hit_count);
+        assert(canvas.frame.length==first.size()&&!std::memcmp(first.data(),canvas.frame.data,first.size()));
+        c.popular_page=2;render();
+        assert(canvas.frame.length!=first.size()||std::memcmp(first.data(),canvas.frame.data,first.size()));
+        c.popular_page=1;render();
+        const auto [top,bottom]=c.scroll_bounds(canvas);
+        assert(bottom-top>=163&&bottom-top<=172);
+        assert(canvas.find(65,bottom-5)==200&&canvas.find(65,bottom+4)==101);
+        assert(canvas.find(20,20)==100&&canvas.find(70,20)==120);
+        assert(canvas.find(298,20)==105&&canvas.find(350,20)==106&&canvas.find(383,20)==104);
+        assert(canvas.find(100,120)==200&&canvas.find(300,252)==102);
+        auto touch=[&](unsigned phase,int y,unsigned ms){
+            pxa_ui_pointer_data_t p{};
+            p.x=70;p.y=y;p.timestamp_us=ms*1000;p.phase=phase;
+            c.pointer(canvas,p,ms);
+        };
+        auto flick=[&](unsigned ms){
+            touch(PXA_POINTER_DOWN,190,ms);
+            touch(PXA_POINTER_MOVE,140,ms+40);
+            touch(PXA_POINTER_UP,110,ms+65);
+            assert(c.fling_ms&&c.scroll_busy());
+        };
+        flick(10);assert(c.scroll==80);
+        c.pump(120,0,true);
+        assert(c.scroll>80&&c.scroll_changed);
+        render();
+        touch(PXA_POINTER_DOWN,122,130);
+        touch(PXA_POINTER_UP,122,150);
+        assert(!c.fling_ms&&c.page==Page::home);
+        flick(165);c.pump(700,0,true);
+        assert(!c.fling_ms&&c.scroll_busy());
+        c.pump(790,0,true);assert(c.scroll_busy());
+        c.pump(700+Client::scroll_settle_ms,0,true);assert(!c.scroll_busy());
+        touch(PXA_POINTER_DOWN,162,1000);touch(PXA_POINTER_MOVE,108,1034);touch(PXA_POINTER_UP,108,1140);
+        assert(!c.fling_ms);
+        flick(1200);c.move_controller(canvas,0,1);assert(!c.fling_ms);
+        c.scroll=c.max_scroll-100;
+        flick(1400);c.pump(1550,0,true);
+        assert(c.scroll==c.max_scroll&&!c.fling_ms);
+        c.scroll=0;
+        flick(1600);c.suspend();assert(!c.scroll_busy()&&!c.cover_network_at);
+        c.scroll=0;
+        touch(PXA_POINTER_DOWN,190,2000);
+        touch(PXA_POINTER_MOVE,170,2040);
+        touch(PXA_POINTER_UP,72,2175); // merged motion, last paint was 135 ms ago
+        assert(c.fling_ms&&c.fling_start==2175&&c.scroll==118);
+        c.pump(2175,0,true);
+        assert(c.scroll==118);
+        c.pump(2200,0,true);assert(c.scroll>118);
+        c.pump(2650,0,true);
+        assert(!c.fling_ms&&c.cover_network_at>c.scroll_quiet_until);
+        c.pump(c.scroll_quiet_until,0,true);
+        assert(!c.scroll_busy()&&c.now<c.cover_network_at);
+        touch(PXA_POINTER_DOWN,190,3100);
+        touch(PXA_POINTER_MOVE,125,3140);
+        touch(PXA_POINTER_UP,124,3390); // held before releasing
+        assert(!c.fling_ms);
+    }
     static void controller_navigation(int height) {
         Client c;
         Video video{};
@@ -230,7 +387,7 @@ struct ClientTests {
         assert(c.page==Page::search && c.focused_action(canvas)==30);
         pxa_ui_pointer_data_t touch{};
         touch.phase=PXA_POINTER_DOWN;
-        c.pointer(canvas,touch);
+        c.pointer(canvas,touch,c.now);
         assert(!c.controller_active);
     }
     static void run(){Client c;c.permission=uint64_t(1)<<32;c.account_loaded=c.history_loaded=c.saved_loaded=c.searches_loaded=true;
@@ -258,4 +415,4 @@ struct ClientTests {
     }
 };
 }
-int main(){bili::ClientTests::comment_layout();bili::ClientTests::controller_navigation(240);bili::ClientTests::controller_navigation(320);bili::ClientTests::network();bili::ClientTests::cached_home_and_scroll();bili::ClientTests::avatar_repaints_only_its_region();bili::ClientTests::run();std::puts("Client startup, retry, cached home and details, touch and controller navigation, avatar decoding and damage, login, folders, QR and UI frames passed");}
+int main(){bili::ClientTests::compact_covers();bili::ClientTests::captions();bili::ClientTests::momentum();bili::ClientTests::comment_layout();bili::ClientTests::controller_navigation(240);bili::ClientTests::controller_navigation(320);bili::ClientTests::network();bili::ClientTests::cached_home_and_scroll();bili::ClientTests::avatar_repaints_only_its_region();bili::ClientTests::run();std::puts("Client startup, retry, cached home and details, touch and controller navigation, avatar decoding and damage, login, folders, QR and UI frames passed");}

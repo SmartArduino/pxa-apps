@@ -32,7 +32,9 @@ int main(int argc,char **argv) {
     uint8_t block[32768];size_t n;uint32_t crc=0;
     while((n=fread(block,1,sizeof(block),f)))crc=emu_port_crc32(crc,block,n);
     if(ferror(f))return 2;
-    rom_source_t source={f,read_file,size,crc};const char *error=emu_core_load_source(&source,EMU_ROM_CACHE_BUDGET);
+    unsigned kib=argc>5?strtoul(argv[5],NULL,10):EMU_ROM_CACHE_BUDGET/1024u;
+    if(!kib || kib>EMU_ROM_CACHE_BUDGET/1024u)return 2;
+    rom_source_t source={f,read_file,size,crc};const char *error=emu_core_load_source(&source,kib*1024u);
     if(error){fprintf(stderr,"%s\n",error);return 1;}
     unsigned frames=argc>2?strtoul(argv[2],NULL,10):300,interval=argc>3?strtoul(argv[3],NULL,10):1;
     assert(frames&&interval);uint64_t samples=0;unsigned signal=0;

@@ -15,6 +15,9 @@ typedef struct {
     uint32_t interval_q16, credit_q16;
     unsigned minimum, buffer_limited;
     unsigned feedback, every;
+#ifdef EMU_PACER_SLOW_FRAME_US
+    unsigned slow_frame;
+#endif
 #ifdef EMU_PACER_IDLE_PICTURE
     unsigned unchanged_pictures;
 #endif
@@ -31,6 +34,9 @@ static inline void emu_pacer_resume(emu_pacer_t *p) {
     p->checked_at = 0;
     p->last_draw_at = 0;
     p->window_frames = 0;
+#ifdef EMU_PACER_SLOW_FRAME_US
+    p->slow_frame = 0;
+#endif
 #ifdef EMU_PACER_IDLE_PICTURE
     p->unchanged_pictures = 0;
 #endif
@@ -52,6 +58,9 @@ static inline uint32_t emu_pacer_average(uint32_t previous,uint64_t elapsed) {
 }
 
 static inline void emu_pacer_observe(emu_pacer_t *p,int drawn,uint64_t elapsed) {
+#ifdef EMU_PACER_SLOW_FRAME_US
+    p->slow_frame=elapsed>=EMU_PACER_SLOW_FRAME_US;
+#endif
     if(drawn) {
         p->draw_us=emu_pacer_average(p->draw_us,elapsed);
         if(p->draws_since_skip<UINT32_MAX)++p->draws_since_skip;
@@ -143,6 +152,14 @@ static inline void emu_pacer_tick(emu_pacer_t *p,uint64_t now,
         else if(emu_pacer_expensive_draw(p))visible_interval=2u*65536;
         if(interval>visible_interval)interval=visible_interval;
     }
+#ifdef EMU_PACER_SLOW_FRAME_US
+    /* Under sustained CPU pressure a fractional 2.x cadence frequently
+     * leaves a third simulation step between pictures. Prefer a steady
+     * pair when the skipped step alone already exceeds one frame. */
+    if(p->feedback>=3 && p->skip_us>=period &&
+       interval>2u*65536 && interval<=2u*65536+65536/2)
+        interval=2u*65536;
+#endif
     if(!requested)requested=1;
     if(requested>16)requested=16;
     if(interval<requested*65536)interval=requested*65536;
@@ -176,6 +193,12 @@ static inline int emu_pacer_due(emu_pacer_t *p,uint64_t now) {
      * costly startup sample can select continuous drawing forever and never
      * discover that skipping became useful. Caught-up games are unaffected. */
     if(p->since_draw==1 && p->feedback>=3 && p->draws_since_skip>=30)return 0;
+#ifdef EMU_PACER_SLOW_FRAME_US
+    /* One slow frame can signal the start of a burst of decompression.
+     * React before the moving average catches up. Honour the explicit
+     * divisor, expensive-draw guards and periodic skip probe above. */
+    if(p->slow_frame && p->since_draw>=p->minimum)return 1;
+#endif
     /* When even a skipped frame is too expensive, keep a bounded opportunity
      * for visual feedback. This is a maximum gap, not a fixed low-FPS mode. */
     return p->since_draw>=p->minimum && (p->credit_q16>=p->interval_q16 ||

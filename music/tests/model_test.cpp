@@ -36,6 +36,20 @@ int main(int argc, char **argv) {
          !std::strcmp(restored.name, t[0].name));
   for (size_t i = 0; i < n; ++i)
     assert(!load_track(buf, i, restored));
+  // 123 bytes + " / " leaves one byte for the next three-byte character.
+  // A partial artist name used to make the Host reject the entire result frame.
+  std::string long_artist;
+  for (unsigned i = 0; i < 41; ++i)
+    long_artist += "歌";
+  const std::string duet =
+      R"({"id":7,"name":"曲\u0001目","artists":[{"name":")" + long_artist +
+      R"("},{"name":"合唱"}]})";
+  assert(parse_track({(const uint8_t *)duet.data(), duet.size()}, restored));
+  assert(restored.artist == long_artist && !std::strcmp(restored.name, "曲 目"));
+  // Favorites written before the fix can contain an incomplete final character.
+  std::strcpy(restored.artist, "歌手\xe5\x90");
+  n = save_track(restored, buf, sizeof(buf));
+  assert(n && load_track(buf, n, restored) && !std::strcmp(restored.artist, "歌手"));
   const char *escaped = R"("[00:00]first\n[00:01]next")";
   char text[100];
   assert(

@@ -36,5 +36,23 @@ int main(int argc,char **argv){
         assert(mem_getpage(0xc000/MEM_PAGESIZE)[100]==bank);
     }
     assert(!nes_core_rom_cache()->error && nes_core_rom_cache()->evictions>1000);
+    nes_core_close();
+    /* Mapper snapshots store logical offsets, never a distance from the
+     * first allocation. Exercise PRG and CHR in every 64 KiB segment. */
+    assert(!nes_core_load_source(&source,256*1024));
+    unsigned seen=0;
+    for(unsigned bank=0;bank<127;++bank){
+        mmc_bankprg(32,0x8000,bank,PRG_ROM);
+        mmc_bankchr(1,0,bank*7,CHR_ROM);
+        unsigned kind;uint32_t off;
+        assert(nes_port_rom_offset(mem_getpage(0x8000/MEM_PAGESIZE)+100,&kind,&off));
+        assert(!kind && off==bank*32768+100);
+        const rom_cache_t *cache=nes_core_rom_cache();
+        seen|=1u<<(cache->lookup[off/cache->page_size]/cache->slots_per_bank);
+        assert(nes_port_rom_offset(ppu_getpage(0)+42,&kind,&off));
+        assert(kind && off==bank*7*1024+42);
+        assert(!nes_port_rom_offset(data,&kind,&off));
+    }
+    assert(seen==15 && !nes_core_rom_cache()->error);
     nes_core_close();free(data);puts("NES >4 MiB cartridge / 64 KiB cache: banks, video/PCM and snapshot replay passed");
 }

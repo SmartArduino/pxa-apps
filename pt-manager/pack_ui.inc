@@ -72,7 +72,8 @@ Task<void> pack(std::string name) {
     ZipWriter writer;
     writer.output = std::move(*f);
     auto clock = std::time(nullptr);
-    if (auto *d = std::localtime(&clock); d && d->tm_year >= 80 && d->tm_year < 208) {
+    // WASI has no configured time zone. Avoid loading TZ from the environment.
+    if (auto *d = std::gmtime(&clock); d && d->tm_year >= 80 && d->tm_year < 208) {
         writer.day = ((d->tm_year - 80) << 9) | ((d->tm_mon + 1) << 5) | d->tm_mday;
         writer.time = (d->tm_hour << 11) | (d->tm_min << 5) | (d->tm_sec / 2);
     }

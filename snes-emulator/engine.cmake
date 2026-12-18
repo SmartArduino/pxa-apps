@@ -8,6 +8,9 @@ set(EMU_ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/core.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/snes_profile.c" ${EMU_SNES_SOURCES})
 set(EMU_ENGINE_INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/vendor/snes9x" "${EMU_SNES_ROOT}")
 set(EMU_ENGINE_DEFINITIONS RIGHTSHIFT_IS_SAR NO_ZERO_LUT)
+if(NOT EMU_NATIVE_TEST AND PXA_LINEAR_MEMORY_MAXIMUM)
+    list(APPEND EMU_ENGINE_DEFINITIONS EMU_LINEAR_MEMORY=${PXA_LINEAR_MEMORY_MAXIMUM})
+endif()
 # cpuops.c includes the execution loop so instruction bodies share its AOT
 # memory state. Generate enum IDs and switch cases from the same mode tables.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)

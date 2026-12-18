@@ -1,0 +1,8 @@
+{
+  "name": "GBA 模拟器（测试版）",
+  "summary": "【测试版】GBA 模拟器，支持触屏、手柄、声音和多个存档。部分游戏可能运行不流畅。",
+  "description": "【测试版】部分游戏可能运行不流畅。\n\n基于 gpSP 可移植解释器的 Game Boy Advance 模拟器。支持 .gba 卡带、SD 卡或应用私有目录加载、按比例放大、手柄和触摸输入。提供电池存档和多个即时存档槽位，音频通过 PXA Host 混音。ROM 使用有界分页缓存，无需全部载入内存。\n\n内置开源替代 BIOS，不附带商业游戏 ROM。截图来自真实 PXA 产品模拟器，列表中的 PXA-Color-Test 是自行编写的诊断卡带，不随安装包提供。性能依设备和游戏而异，不保证所有游戏满速。当前不支持联机和外部 BIOS。\n\nWasm 版本供支持相应 PXA 服务的 Host 使用；浏览器尚未提供本应用所需的全部资源能力。完整源码与构建方式：https://github.com/SmartArduino/pxa-apps/tree/bc0520dfbc052942e15da7cbbe6c926968356478/gba-emulator",
+  "kind": "app",
+  "category": "tools",
+  "language": "zh-CN"
+}

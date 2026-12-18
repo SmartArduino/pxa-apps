@@ -146,8 +146,9 @@ inline size_t keyframe(const Track& t,uint64_t pts) {
     }
     return chosen;
 }
-inline const uint8_t *window(const Sample& sample,uint64_t start,const uint8_t *data,size_t used) {
-    if(start==UINT64_MAX || sample.offset<start)return nullptr;
+template<class Byte>
+inline Byte *window(const Sample& sample,uint64_t start,Byte *data,size_t used) {
+    if(!data || start==UINT64_MAX || sample.offset<start)return nullptr;
     uint64_t delta=sample.offset-start;
     return delta<=used && sample.size<=used-size_t(delta)?data+size_t(delta):nullptr;
 }

@@ -98,7 +98,7 @@ static void test_cartridge_stream(void) {
     assert(rom_used == first_slice && cartridge_reads == ROM_STREAM_MAX_CALLS + 1);
     cartridge_blocked = 0;
     cartridge_short_read = 137;
-    cartridge_read_us = 550;
+    cartridge_read_us = ROM_STREAM_SLICE_US / 8 + 1;
     cartridge_capacity = PXA_ROM_LEGACY_READ_BYTES;
     io_tick();
     /* One rejected large call, then seven successful partial reads at the
@@ -535,6 +535,48 @@ static void test_menu_pointer_contract(void) {
     puts("PASS: bounded UTF-8 text, button release, touch selection and hidden-controls pause");
 }
 
+#ifdef EMU_LIBRARY_NOTICE
+static void test_library_notice(void) {
+    const pxa_i18n_t saved_i18n = i18n;
+    const unsigned saved_mode = mode, saved_count = count;
+    mode = MENU;
+    count = 0;
+    const char *locales[] = {"en-US", "zh-CN", "zh"};
+    for (unsigned i = 0; i < 3; ++i) {
+        const pxa_system_configuration_event_t config = {
+            .locale = (const uint8_t *)locales[i], .locale_size = strlen(locales[i])
+        };
+        assert(pxa_i18n_apply_configuration(&i18n, &config));
+        const char *notice = pxa_i18n_cstr(&i18n, EMU_LIBRARY_NOTICE);
+        assert(strstr(UI_TITLE, i ? "测试版" : "Beta"));
+        assert(!strcmp(notice, i ? "部分游戏可能运行不流畅" : "Some games may stutter."));
+        assert(emu_ui_width(UI_TITLE) <= menu_inner_width());
+        assert(emu_ui_width(notice) <= menu_inner_width());
+
+        /* The retained menu must send both lines in full before the tabs. */
+        uint8_t data[8192];
+        pxa_canvas_frame_t frame;
+        pxa_canvas_begin(&frame, data, sizeof(data));
+        menu_commands = &frame;
+        paint_menu(NULL);
+        menu_commands = NULL;
+        assert(!frame.failed && frame.records > 2);
+        const uint8_t *record = data;
+        const char *labels[] = {UI_TITLE, notice};
+        for (unsigned line = 0; line < 2; ++line) {
+            size_t n = strlen(labels[line]);
+            assert(record[0] == 12 && pxa_load_u16(record + 2) == 24 + n);
+            assert(!memcmp(record + 28, labels[line], n));
+            assert(pxa_load_u32(record + 8) + pxa_load_u32(record + 16) <= menu_dp(MENU_TAB_TOP));
+            record += 28 + n;
+        }
+    }
+    mode = saved_mode;
+    count = saved_count;
+    i18n = saved_i18n;
+}
+#endif
+
 static void test_menu_layout_and_sources(void) {
     const emu_display_rect_t saved_area = menu_area;
     const uint32_t saved_zoom = menu_zoom_q16;
@@ -550,6 +592,9 @@ static void test_menu_layout_and_sources(void) {
         assert(menu_hit(menu_slot_confirmation(1), remove.x + remove.w / 2, remove.y + 5));
     }
     menu_area = (emu_display_rect_t){0, 0, 240, 240};
+#ifdef EMU_LIBRARY_NOTICE
+    test_library_notice();
+#endif
     uint8_t icon_bytes[48];
     pxa_canvas_frame_t icon_frame;
     pxa_canvas_begin(&icon_frame, icon_bytes, sizeof(icon_bytes));

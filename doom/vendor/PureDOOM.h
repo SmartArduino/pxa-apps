@@ -36917,6 +36917,42 @@ void R_GenerateComposite(int texnum)
 //
 // R_GenerateLookup
 //
+#ifdef PORT_FREEDOOM
+// Only startup metadata is needed here. Do not fill the purgeable zone
+// with megabytes of sprite and texture pixels before the first level.
+static patch_t* Pxa_PatchHeader(int lump, int columns)
+{
+    enum { slots = 32, words = 2 + 256 };
+    static struct { int tag; unsigned data[words]; } recent[slots];
+    static unsigned sprite[2];
+    if ((unsigned)lump >= (unsigned)numlumps || lumpinfo[lump].size < 8)
+        I_Error("Invalid patch header");
+    lumpinfo_t* l = &lumpinfo[lump];
+    if (!l->handle || lumpcache[lump])
+        return W_CacheLumpNum(lump, PU_CACHE);
+    unsigned slot = (unsigned)lump % slots;
+    if (columns && recent[slot].tag == lump + 1)
+        return (patch_t*)recent[slot].data;
+    int size = columns ? (int)sizeof(recent[slot].data) : 8;
+    if (size > l->size) size = l->size;
+    void* data = columns ? recent[slot].data : sprite;
+    if (doom_seek(l->handle, l->position, DOOM_SEEK_SET) ||
+        doom_read(l->handle, data, size) != size)
+        I_Error("Cannot read patch header");
+    if (columns) {
+        int width = SHORT(((patch_t*)data)->width);
+        if (width <= 0 || width > (l->size - 8) / 4)
+            I_Error("Invalid patch width");
+        if (width > 256) {
+            recent[slot].tag = 0;
+            return W_CacheLumpNum(lump, PU_CACHE);
+        }
+        recent[slot].tag = lump + 1;
+    }
+    return (patch_t*)data;
+}
+#endif
+
 void R_GenerateLookup(int texnum)
 {
     texture_t* texture;
@@ -36951,7 +36987,11 @@ void R_GenerateLookup(int texnum)
          i < texture->patchcount;
          i++, patch++)
     {
+#ifdef PORT_FREEDOOM
+        realpatch = Pxa_PatchHeader(patch->patch, 1);
+#else
         realpatch = W_CacheLumpNum(patch->patch, PU_CACHE);
+#endif
         x1 = patch->originx;
         x2 = x1 + SHORT(realpatch->width);
 
@@ -37249,7 +37289,11 @@ void R_InitSpriteLumps(void)
         if (!(i & 63))
             doom_print(".");
 
+#ifdef PORT_FREEDOOM
+        patch = Pxa_PatchHeader(firstspritelump + i, 0);
+#else
         patch = W_CacheLumpNum(firstspritelump + i, PU_CACHE);
+#endif
         spritewidth[i] = SHORT(patch->width) << FRACBITS;
         spriteoffset[i] = SHORT(patch->leftoffset) << FRACBITS;
         spritetopoffset[i] = SHORT(patch->topoffset) << FRACBITS;
@@ -46113,6 +46157,19 @@ void W_Reload(void)
 // The name searcher looks backwards, so a later file
 //  does override all earlier ones.
 //
+#ifdef PORT_FREEDOOM
+// One-based links preserve the last-WAD-wins rule. Oversized custom
+// directories keep the original backwards scan.
+static unsigned short pxa_bucket[4096], pxa_previous[8192];
+static int pxa_indexed;
+static unsigned Pxa_LumpBucket(const char* name)
+{
+    unsigned h = 2166136261u;
+    for (int i = 0; i < 8; ++i)
+        h = (h ^ (unsigned char)name[i]) * 16777619u;
+    return h & 4095u;
+}
+#endif
 void W_InitMultipleFiles(char** filenames)
 {
     int                size;
@@ -46137,6 +46194,18 @@ void W_InitMultipleFiles(char** filenames)
         I_Error("Error: Couldn't allocate lumpcache");
 
     doom_memset(lumpcache, 0, size);
+#ifdef PORT_FREEDOOM
+    pxa_indexed = 0;
+    if (numlumps <= 8192 && !reloadname) {
+        doom_memset(pxa_bucket, 0, sizeof(pxa_bucket));
+        for (int i = 0; i < numlumps; ++i) {
+            unsigned hash = Pxa_LumpBucket(lumpinfo[i].name);
+            pxa_previous[i] = pxa_bucket[hash];
+            pxa_bucket[hash] = i + 1;
+        }
+        pxa_indexed = numlumps;
+    }
+#endif
 }
 
 
@@ -46192,6 +46261,16 @@ int W_CheckNumForName(char* name)
     v2 = name8.x[1];
 
 
+#ifdef PORT_FREEDOOM
+    if (pxa_indexed && pxa_indexed == numlumps) {
+        for (int link = pxa_bucket[Pxa_LumpBucket(name8.s)]; link; link = pxa_previous[link - 1]) {
+            lump_p = &lumpinfo[link - 1];
+            if (*(int*)lump_p->name == v1 && *(int*)&lump_p->name[4] == v2)
+                return link - 1;
+        }
+        return -1;
+    }
+#endif
     // scan backwards so patch lump files take precedence
     lump_p = lumpinfo + numlumps;
 

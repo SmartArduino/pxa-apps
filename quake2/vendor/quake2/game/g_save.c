@@ -510,7 +510,9 @@ void WriteGame (char *filename, qboolean autosave)
 	for (i=0 ; i<game.maxclients ; i++)
 		WriteClient (f, &game.clients[i]);
 
-	fclose (f);
+	int failed = ferror (f);
+	if (fclose (f) || failed)
+		gi.error ("Couldn't finish %s", filename);
 }
 
 void ReadGame (char *filename)

@@ -23,7 +23,7 @@ struct DashPrefetch {
     size_t first=0,end=0;
     bili::DashRange paged{};
     bool continuation=false;
-    uint64_t retry_at=0;
+    uint64_t retry_at=0,mirror_retry_offset=UINT64_MAX;
     void discard() { response.cancel();response.release_body();retry_at=0; }
     bool pending() const { return response.active || response.done; }
     void yield_connection() {
@@ -156,6 +156,7 @@ void close_audio_output() {
 }
 void discard_prefetch() {
     video_prefetch.discard();audio_prefetch.discard();
+    video_prefetch.mirror_retry_offset=audio_prefetch.mirror_retry_offset=UINT64_MAX;
 }
 void status(const char *s) { std::snprintf(message,sizeof(message),"%s",s); dirty=true; if(!client.in_player)client.notice(s); pxa_log_write(PXA_LOG_LEVEL_INFO,s); }
 void browser_window() {
@@ -314,7 +315,10 @@ void reset_video_range() {
     paged_video={};
     video_range_parser={}; range_started_early=false;
     video_range_retries=0;
-    if (http.active) http.deadline=std::min(http.deadline,now_ms()+dash_video_first_byte_ms);
+    // This deadline applies only until the first progress. A stalled
+    // opening can move to the alternate CDN before the normal 12 s timeout.
+    const auto first_byte=dash_opening&&!dash_video.backup_url.empty()?5000u:dash_video_first_byte_ms;
+    if (http.active) http.deadline=std::min(http.deadline,now_ms()+first_byte);
     video.samples.clear(); video.sync_samples.clear(); vi=0;
 }
 void reset_audio_range() {
@@ -428,6 +432,7 @@ bool fetch_dash(bool audio_stream) {
         cache_offset=range.offset;
         reset_video_range();
         if (range.bytes>video_page_limit()) paged_video=range;
+        if (prime && !paged_video.bytes) opening_reserve_started=now_ms();
     }
     if (dash_opening) {
         char line[122];
@@ -500,7 +505,7 @@ bool video_cache_fits(size_t extra_video,size_t extra_audio) {
     const size_t display_bytes=extra_display_bytes();
     return video_bytes<=dash_video_budget-display_bytes && video_bytes+audio_bytes<=dash_cache_budget-display_bytes;
 }
-void trim_video_cache() {
+void trim_video_cache(size_t extra_video,size_t extra_audio) {
     if (paged_video.bytes) return;
     if (vi>=video.samples.size()) {
         http.release_body();
@@ -509,16 +514,32 @@ void trim_video_cache() {
     uint64_t first_unread=video.samples[vi].offset;
     for (size_t i=vi+1;i<video.samples.size();++i)
         first_unread=std::min(first_unread,video.samples[i].offset);
-    if (first_unread<http.start || first_unread-http.start<64*1024) return;
+    if (first_unread<http.start || first_unread-http.start<64*1024 || first_unread-http.start>=http.used) return;
+    // Moving the residual window is a large synchronous PSRAM copy. Do it
+    // only once enough data has been consumed to admit the pending range.
     const auto capacity=http.body_capacity();
+    const auto remaining=http.used-size_t(first_unread-http.start);
+    const auto display=extra_display_bytes();
+    const auto video_after=remaining+video_prefetch.response.body_capacity()+extra_video;
+    if (video_after+display>dash_video_budget ||
+        video_after+display+audio_http.body_capacity()+audio_prefetch.response.body_capacity()+extra_audio>dash_cache_budget)
+        return;
     http.discard_cached_prefix(size_t(first_unread-http.start));
     if (capacity!=http.body_capacity()) pxa_log_write(PXA_LOG_LEVEL_INFO,"BILI_PREFETCH released consumed video bytes");
 }
-bool start_dash_prefetch(bool audio_stream,uint64_t now,const bili::VideoPage *page=nullptr) {
+bool start_dash_prefetch(bool audio_stream,uint64_t now,const bili::VideoPage *page=nullptr,
+                         bool group_video=false) {
     auto& stream=audio_stream ? dash_audio : dash_video;
     auto& prefetched=audio_stream ? audio_prefetch : video_prefetch;
     const size_t limit=audio_stream ? dash_audio_group : dash_video_group;
     auto range=page ? bili::DashRange{page->offset,page->bytes,stream.next} : bili::dash_range(stream,limit);
+    const auto normal=range;
+    // Coalesce adjacent short GOPs without trimming either live window or
+    // increasing the two-window budget. A failed allocation can retry small.
+    if (group_video && !page && !audio_stream && !compact_video && !limit_video_pages) {
+        const auto larger=bili::dash_opening_range(stream,limit,dash_video_budget/2);
+        if (larger.next>range.next && video_cache_fits(larger.bytes,0)) range=larger;
+    }
     // Use the same total cache budget. Fewer TLS handshakes leave more time
     // for video, but an oversized audio range must never displace current data.
     if (audio_stream && !page && qn==16 && compact_software_video() && encoded_audio) {
@@ -530,16 +551,24 @@ bool start_dash_prefetch(bool audio_stream,uint64_t now,const bili::VideoPage *p
     const size_t extra_video=audio_stream ? 0 : bytes;
     const size_t extra_audio=audio_stream ? bytes : 0;
     if (!video_cache_fits(extra_video,extra_audio)) {
-        trim_video_cache();
+        trim_video_cache(extra_video,extra_audio);
         if (!video_cache_fits(extra_video,extra_audio)) {
             prefetched.retry_at=now+250;
             return false;
         }
     }
     defer_danmaku();
-    if (!prefetched.response.begin(++serial,stream.url.c_str(),net_permission,now,bytes,true,range.offset,
-                                   nullptr,nullptr,dash_transfer_timeout_ms)) {
-        prefetched.discard();prefetched.retry_at=now+4000;return false;
+    int32_t status=0;
+    auto begin=[&](size_t length) {
+        return prefetched.response.begin(++serial,stream.url.c_str(),net_permission,now,length,true,
+            range.offset,nullptr,nullptr,dash_transfer_timeout_ms,&status);
+    };
+    if (!begin(bytes)) {
+        if (audio_stream || range.next==normal.next || status!=PXA_STATUS_RESOURCE_LIMIT ||
+            !begin(normal.bytes)) {
+            prefetched.discard();prefetched.retry_at=now+4000;return false;
+        }
+        range=normal;
     }
     prefetched.first=stream.next;
     prefetched.end=range.next;
@@ -561,6 +590,14 @@ void prefetch_dash(uint64_t media_time) {
             bili::buffered_through(audio_track,ai,audio_http.start,audio_http.used,until);
         if (audio_buffered && bili::buffered_through(video,vi,http.start,http.used,until)) return;
     }
+    // A transient audio failure gets one short turn on the shared HTTPS
+    // slot. Starting a new multi-second speculative video GET in this gap
+    // can starve the mixer. Do not block a demand read or a long backoff.
+    if (audio_prefetch.retry_at>now && audio_prefetch.retry_at-now<=350 &&
+        !dash_audio_end() && !audio_track.samples.empty() &&
+        audio_track.samples.back().pts<=media_time+15000000ULL*speed_quarters/4 &&
+        bili::buffered_through(video,vi,http.start,http.used,media_time+500000ULL*speed_quarters/4))
+        return;
     const bool video_remaining=dash_video.next<dash_video.segments.size();
     const bool large_next_video=video_remaining && dash_video.segments[dash_video.next].bytes>512*1024;
     // A large range can hold the one HTTPS slot for several seconds.
@@ -595,12 +632,21 @@ void prefetch_dash(uint64_t media_time) {
     // Allow for connection setup before a large video request takes the slot.
     const bool audio_due=audio_end!=UINT64_MAX &&
         audio_end<=media_time+(prefer_audio ? 15000000ULL : 5000000ULL)*speed_quarters/4;
-    const bool video_first=!audio_due && video_end<audio_end && (!large_next_video || audio_end==UINT64_MAX);
+    const bool urgent=prefer_audio && audio_due && video_remaining &&
+        bili::urgent_video_range(media_time,video_end,audio_end,dash_video.segments[dash_video.next].bytes,
+                                 audio_track,ai,audio_http.start,audio_http.used);
+    const bool video_first=urgent ||
+        (!audio_due && video_end<audio_end && (!large_next_video || audio_end==UINT64_MAX));
     auto video_request=[&] {
         const auto previous=dash_video.next;
-        if (prefer_audio && !paged_video.bytes && !video_prefetch.pending())
+        if (prefer_audio && !urgent && !paged_video.bytes && !video_prefetch.pending())
             dash_video.next=bili::dash_video_request_index(dash_video,media_time,displayed_pts);
-        if (!start_dash_prefetch(false,now)) { dash_video.next=previous;return false; }
+        const bool group=prefer_audio && !audio_due && !paged_video.bytes &&
+            (dash_audio_end() || (audio_prefetch.usable() && audio_prefetch.response.done &&
+                audio_prefetch.response.used==audio_prefetch.response.limit) ||
+             (!audio_track.samples.empty() && audio_track.samples.back().pts>media_time &&
+              audio_track.samples.back().pts-media_time>=15000000));
+        if (!start_dash_prefetch(false,now,nullptr,group)) { dash_video.next=previous;return false; }
         // The old window and decoder references stay live until the normal
         // random-access handoff. No audio state changes on this path.
         if (dash_video.next!=previous)
@@ -619,11 +665,11 @@ bool catch_up_dash(uint64_t media_time,bool fused) {
     const auto end=dash_video.segments[dash_video.next-1].end;
     const bool behind=media_time>displayed_pts && media_time-displayed_pts>320000;
     if (media_time<end && (!behind || end-media_time>180000ULL*speed_quarters/4)) return false;
-    // Promote the resident next GOP even if audio has already passed it.
-    // Asking for a later, unverified access point can strand a complete IDR.
+    // Preserve every useful prefetched GOP, including multi-segment ranges.
     const bool have_next=!video_prefetch.continuation && video_prefetch.first==dash_video.next &&
         video_prefetch.usable() && video_prefetch.response.used;
-    const auto target=have_next ? dash_video.next : bili::dash_segment_at(dash_video,std::max(end,media_time));
+    const auto target=bili::dash_catchup_index(dash_video,std::max(end,media_time),
+                                              have_next ? video_prefetch.end : 0);
     auto& segment=dash_video.segments[target];
     if (target<dash_video.next) return false;
     const auto& pending=video_prefetch.response;
@@ -633,11 +679,10 @@ bool catch_up_dash(uint64_t media_time,bool fused) {
     const bool ready=matching &&
         (pending.done || (pending.active && pending.used>=32*1024));
     if (!segment.random_access && !segment.access_checked && matching && ready &&
-        video_prefetch.usable() && bili::dash_contains_segment(segment,pending.start,pending.used)) {
-        const bili::Bytes bytes{pending.data(),pending.used};
-        segment.random_access=bili::starts_with_idr(bytes.subspan(segment.offset-pending.start,segment.bytes),
-                                                  dash_video,video);
-        segment.access_checked=true;
+        video_prefetch.usable() && segment.offset==pending.start) {
+        const size_t received=std::min<size_t>(segment.bytes,pending.used);
+        segment.random_access=bili::starts_with_idr({pending.data(),received},dash_video,video,segment.bytes);
+        segment.access_checked=segment.random_access || received==segment.bytes;
     }
     if (!segment.random_access) return false;
     if (media_time<=end+500000 && (!behind || !ready)) return false;
@@ -688,6 +733,19 @@ bool try_open_dash_video() {
         const auto target=video.samples[vi].pts+reserve_us*speed_quarters/4;
         if (elapsed<3000 && !bili::buffered_through(video,vi,http.start,http.used,target))
             return false;
+    }
+    // During compact playback the entire opening window is already local.
+    // Avoid overlapping the first IDR burst with a speculative TLS transfer.
+    // Only delay video prefetch. Audio, seeks and demand reads stay immediate.
+    if (compact_software_video() && opening_reserve_started && speed_quarters==4 &&
+        !paged_video.bytes && !video_range_retries && http.used==http.limit &&
+        dash_video.next<dash_video.segments.size() && !audio_track.samples.empty() &&
+        !audio_http.active && !audio_http.failed && audio_http.used==audio_http.limit) {
+        const auto now=now_ms();
+        const auto next=bili::dash_opening_range(dash_video,dash_video_group,dash_video_budget/2);
+        const auto delay=bili::opening_prefetch_delay_ms(video.samples.back().pts,
+            audio_track.samples.back().pts,now-opening_reserve_started,http.used,next.bytes);
+        if (delay) video_prefetch.retry_at=now+delay;
     }
     dash_opening=false;
     open_video();
@@ -810,6 +868,14 @@ void make_surface() {
     create_surface();
 }
 void complete_http() {
+    if ((job==Job::dash_audio_init || job==Job::dash_video_init) &&
+        (http.failed || http.used!=http.limit)) {
+        auto& track=job==Job::dash_audio_init ? dash_audio : dash_video;
+        if (track.retry_init()) {
+            request(track.url.c_str(),job,track.init_bytes,true,0);
+            return;
+        }
+    }
     if (job==Job::playurl && http.failed && !playurl_retried &&
         (!http.status || http.status==200 || http.status>=500)) {
         playurl_retried=true;
@@ -933,10 +999,10 @@ void complete_http() {
     }
 }
 void show_hud(bool visible);
-const uint8_t *cached(const bili::Sample& sample,bool audio_sample=false) {
+uint8_t *cached(const bili::Sample& sample,bool audio_sample=false) {
     if (dash_playback) {
-        const auto& part=audio_sample ? audio_http : http;
-        const auto *data=bili::window(sample,part.start,part.data(),part.used);
+        auto& part=audio_sample ? audio_http : http;
+        auto *data=bili::window(sample,part.start,part.data(),part.used);
         if (!data && !audio_sample) continue_video_page(&sample);
         return data;
     }
@@ -1565,7 +1631,16 @@ void pump() {
         auto& response=prefetched->response;
         response.pump_with_idle(now,dash_prefetch_idle_ms);
         if (response.done && !prefetched->usable()) {
-            prefetched->discard();prefetched->retry_at=now+4000;
+            // Switch a failed empty request to a supplied mirror. A valid prefix stays
+            // eligible for promotion and range resumption on its original URL.
+            auto& stream=prefetched==&video_prefetch ? dash_video : dash_audio;
+            const bool alternate=response.can_retry_empty_prefetch() && !stream.backup_url.empty() &&
+                prefetched->mirror_retry_offset!=response.start;
+            if (alternate) {
+                prefetched->mirror_retry_offset=response.start;
+                stream.url.swap(stream.backup_url);
+            }
+            prefetched->discard();prefetched->retry_at=now+(alternate ? 250 : 4000);
         }
     }
     net_us+=now_us()-net_started;
@@ -1743,7 +1818,7 @@ void pump() {
         // Retain H.264 decode order while the Host overlaps the queued call.
         for (unsigned scanned=0; scanned<6 && vi<video.samples.size(); ++scanned) {
             const auto& sample=video.samples[vi];
-            const uint8_t* data=cached(sample);
+            uint8_t* data=cached(sample);
             if (!data) {
                 if (prepare_with_next) show_frame();
                 return;
@@ -1762,9 +1837,10 @@ void pump() {
                 bili::PlaybackSync::disposable_late(media_time,sample.pts,sample.duration);
             bili::CachedAvcPacket packet;
             static_assert(bili::Http::headroom>=bili::CachedAvcPacket::header_bytes);
-            // cached() has verified that this complete DASH sample is in http.
-            const bool borrowed=dash_playback && video.nal_bytes==4 &&
-                packet.bind({http.data()+(sample.offset-http.start)-packet.header_bytes,
+            // Both HTTP windows reserve framing space, including progressive
+            // MP4 video interleaved with audio. Restore it before the next read.
+            const bool borrowed=video.nal_bytes==4 &&
+                packet.bind({data-packet.header_bytes,
                              packet.header_bytes+sample.size},capability.max_packet_bytes,non_reference);
             if (!borrowed && !bili::annexb({data,sample.size},video.nal_bytes,compressed,
                                           capability.max_packet_bytes,&non_reference,late,scan_nal4)) {
@@ -1942,6 +2018,38 @@ void present_danmaku() {
 void time_text(uint64_t us,char *out,size_t bytes) {
     bili::duration_text(us/1000000,out,bytes);
 }
+// Bind the optional stream to this Canvas instance only. A refused or
+// interrupted write falls back to a fresh generation on the packet path.
+struct HomeStream {
+    uint64_t handle=0;
+    uint32_t pending=0,sequence=0;
+    bool attempted=false;
+    void reset() { close(handle);pending=0;attempted=false; }
+    void receive(const pxa_event_t& e) {
+        uint32_t id=0;uint64_t ready=0;int32_t result=0;
+        if(!pxa_canvas_parse_stream_ready(&e,&id,&ready,&result))return;
+        if(id!=pending){close(ready);return;}
+        pending=0;handle=ready;
+    }
+    bool present(const pxa_canvas_dirty_rect_t* damage,uint8_t count,bool home) {
+        const bool fresh=!scene.initialized;
+        if(fresh||!home)reset();
+        if(handle){
+            if(scene.content_clip){scene.unclip();scene.content_clip=false;}
+            uint8_t initialized=1;
+            if(pxa_canvas_present_stream_regions(handle,2,&scene.frame,&scene.generation,&initialized,
+                scene.scratch,sizeof(scene.scratch),scene.scratch,sizeof(scene.scratch),damage,count))return true;
+            reset();attempted=true;
+        }
+        const bool ok=scene.present(damage,count);
+        if(ok&&home&&!attempted){
+            attempted=true;
+            if(!++sequence)++sequence;
+            if(pxa_canvas_stream_open(sequence,2))pending=sequence;
+        }
+        return ok;
+    }
+} home_stream;
 void render(bool incremental=false) {
     bool editing=!surface && client.search_input();
     if (scene.input_mode!=editing) {scene.input_mode=editing;scene.invalidate();}
@@ -1949,7 +2057,7 @@ void render(bool incremental=false) {
     int w=scene.viewport.content.w,h=scene.viewport.content.h;
     scene.begin(w,h,surface?0x000000:bili::ui::colors.background);
     if (!surface) {
-        client.render(scene,client.in_player,message);
+        client.render(scene,client.in_player,message,incremental&&!fresh);
         client.render_controller_focus(scene);
     }
     else if (hud) {
@@ -1991,7 +2099,7 @@ void render(bool incremental=false) {
         else if(!(region_count=client.picture_regions(regions)))return;
     }
     client.scroll_changed=false;
-    bool presented=scene.present(regions,region_count);
+    bool presented=home_stream.present(regions,region_count,!surface&&!client.in_player&&client.page==bili::Page::home);
     if(presented&&surface)overlay();
     bool input_ok=true;
     if (fresh && editing)input_ok=scene.input(30,49,12,std::max(40,w-113),client.query,sizeof(client.query)-1,bili::ui::colors.surface,bili::ui::colors.text);
@@ -2069,7 +2177,7 @@ void pointer(const pxa_ui_pointer_data_t& p) {
     int x=p.x-scene.viewport.content.x,y=p.y-scene.viewport.content.y;
     if (!surface){
         if(client.in_player && p.phase==PXA_POINTER_UP && scene.find(x,y)==103){stop();return;}
-        client.pointer(scene,p);return;
+        client.pointer(scene,p,now_ms());return;
     }
     if (p.phase==PXA_POINTER_DOWN) {
         if (player_pointer>=0) return;
@@ -2116,6 +2224,7 @@ extern "C" int32_t pxa_app_start(const uint8_t *data,uint32_t size) {
 }
 extern "C" int32_t pxa_app_on_event(const uint8_t *data,uint32_t size) {
     pxa_event_t e{}; if (!pxa_parse_event(data,size,&e)) return PXA_EVENT_UNHANDLED;
+    if(e.service==PXA_UI_SERVICE && e.opcode==PXA_UI_CANVAS_STREAM_READY)home_stream.receive(e);
     if (surface_retry_at && e.service==PXA_SURFACE_SERVICE && e.opcode==PXA_SURFACE_RELEASED) {
         pxa_surface_released_t released{};
         if (pxa_surface_parse_released(&e,&released) && released.handle==surface) surface_retry_at=0;
@@ -2312,6 +2421,7 @@ extern "C" int32_t pxa_app_on_event(const uint8_t *data,uint32_t size) {
         if(!awaiting_theme){
             if(dirty)render();
             else if(!client.in_player&&client.incremental_frame_due())render(true);
+            else if(e.service==PXA_CLOCK_SERVICE&&e.opcode==PXA_CLOCK_TICK)client.warm_caption();
         }
         present_danmaku();
     }

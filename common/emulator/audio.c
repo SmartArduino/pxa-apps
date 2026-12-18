@@ -38,10 +38,40 @@ static unsigned convert_mono_half_rate(emu_audio_t *a, const int16_t *src, size_
     return stored;
 }
 
+/* For mono downsampling, visit only interpolation points. Keep the two
+ * channel roundings before downmixing, including at a chunk boundary. */
+static unsigned convert_mono_down(emu_audio_t *a, const int16_t *src, size_t frames,
+                                  int16_t *dst, unsigned capacity) {
+    uint32_t phase=a->phase,end=(uint32_t)frames<<16;
+    unsigned written=0;
+    while(phase<end) {
+        if(written<capacity) {
+            unsigned i=phase>>16;
+            const int16_t *cur=src+2*i,*prev=i?cur-2:a->previous;
+            int32_t t=phase&65535u,s=65536-t;
+            int32_t left=(prev[0]*s+cur[0]*t)>>16;
+            int32_t right=(prev[1]*s+cur[1]*t)>>16;
+            dst[written++]=(int16_t)((left+right)/2);
+        }
+        phase+=a->step;
+    }
+    a->phase=phase-end;
+    if(frames) {
+        a->previous[0]=src[2*frames-2];
+        a->previous[1]=src[2*frames-1];
+    }
+    return written;
+}
+
 unsigned emu_audio_convert(emu_audio_t *a,const int16_t *src,size_t frames,int16_t *dst,unsigned capacity) {
     if (a->channels == 1 && a->step == 2u * 65536 && a->have_previous &&
         !a->fade_remaining && (a->phase == 0 || a->phase == 65536u))
         return convert_mono_half_rate(a, src, frames, dst, capacity);
+
+    /* Limit both terms so the final Q16 addition cannot wrap. */
+    if (a->channels==1 && a->have_previous && !a->fade_remaining &&
+        a->step>=65536u && a->step<=0x7fffffffu && frames<=32768)
+        return convert_mono_down(a,src,frames,dst,capacity);
 
     unsigned produced=0;
     for(size_t i=0;i<frames;++i){

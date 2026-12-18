@@ -8,3 +8,4 @@ int filestream_close(RFILE *file);
 int64_t filestream_get_size(RFILE *file);
 int64_t filestream_seek(RFILE *file,int64_t offset,int whence);
 int64_t filestream_read(RFILE *file,void *out,int64_t bytes);
+int64_t filestream_read_page(RFILE *file,void *out);

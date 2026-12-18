@@ -26,6 +26,9 @@ def function(source, name):
     return source[start:end]
 
 
+# Exercise the actual game selector, including its ammo and wrap rules.
+sector = (apps / 'duke3d/vendor/Game/src/sector.c').read_text()
+selector = sector.split('if(j == 10 || j == 11)', 1)[1].split('k = -1;', 1)[0]
 source = r'''
 #include <assert.h>
 #include <stdbool.h>
@@ -70,6 +73,15 @@ handler = function(keyboard, 'keyhandler')
 handler = handler.split('#elif ESP_PLATFORM\n', 1)[1].split('#else\n', 1)[0]
 source += 'static void keyhandler(void){\n' + handler + '}\n'
 source += r'''
+enum { KNEE_WEAPON=0, PISTOL_WEAPON=1, SHOTGUN_WEAPON=2, SHRINKER_WEAPON=6, GROW_WEAPON=11 };
+struct inventory { int curr_weapon, subweapon, gotweapon[12], ammo_amount[12]; };
+static void addweapon(struct inventory *p,int weapon){p->curr_weapon=weapon;}
+static int cycle(struct inventory *p,int j){
+  int i,k;
+  if(j==10 || j==11)
+''' + selector + r'''
+  return j;
+}
 static port_controller_t weapon_pad;
 static uint8_t active_keys[256];
 static void reset(int in_menu){
@@ -117,6 +129,34 @@ int main(void){
   keyhandler();assert(KB_KeyPressed(sc_DownArrow)&&!KB_KeyPressed(sc_Enter));
   keyhandler();assert(KB_KeyPressed(sc_Enter));
 
+  /* A short WPN touch must survive rendering polls, including touch UP. */
+  reset(0);port_game_key('q',1);port_game_key('q',0);
+  for(int i=0;i<12;++i){keyhandler();assert(KB_KeyPressed(sc_P));}
+  finish_action_sample();keyhandler();assert(!KB_KeyPressed(sc_P));no_actions();
+  reset(1);port_game_key('q',1);port_game_key('q',0);keyhandler();
+  assert(!KB_KeyPressed(sc_P));
+
+  /* At spawn only the boot and pistol are owned. A loaded shotgun should
+   * be selected before wraparound, and an empty one must be skipped. */
+  struct inventory inv={.curr_weapon=1,.gotweapon={1,1},.ammo_amount={0,48}};
+  assert(cycle(&inv,11)==0 && cycle(&inv,10)==0);
+  inv.curr_weapon=0;assert(cycle(&inv,11)==1 && cycle(&inv,10)==1);
+  inv.curr_weapon=1;inv.gotweapon[2]=1;assert(cycle(&inv,11)==0);
+  inv.ammo_amount[2]=3;assert(cycle(&inv,11)==2 && cycle(&inv,10)==0);
+  inv.curr_weapon=2;assert(cycle(&inv,10)==1 && cycle(&inv,11)==0);
+
+  for(int next=0;next<=1;++next){
+    const uint32_t face=next?PXA_CONTROLLER_X:PXA_CONTROLLER_B;
+    const unsigned sc=next?sc_P:sc_O;
+    reset(0);buttons(PXA_CONTROLLER_SELECT|face,1);keyhandler();
+    assert(KB_KeyPressed(sc));no_actions();
+    assert(!port_controller_advance(&weapon_pad,100000,0).y);
+    finish_action_sample();keyhandler();assert(!KB_KeyPressed(sc));
+    buttons(face,1);keyhandler();no_actions();
+    assert(!port_controller_advance(&weapon_pad,100000,0).y);
+    buttons(0,1);buttons(face,1);
+    assert(port_controller_advance(&weapon_pad,100000,0).y);
+  }
   /* SELECT+R reaches the engine's next-weapon scancode without firing,
    * jumping or using. Full-state refreshes and holds do not repeat it. */
   reset(0);buttons(PXA_CONTROLLER_SELECT,1);keyhandler();no_actions();

@@ -226,7 +226,7 @@ struct Canvas {
   }
   bool input(unsigned id, int x, int y, int width, const char *value,
              unsigned max = 96, uint32_t bg = 0x1b2533,
-             uint32_t fg = 0xf5f1ea) {
+             uint32_t fg = 0xf5f1ea, bool submit = false) {
     const int right = std::min(w, x + width);
     x = std::max(x, viewport.touch_left);
     width = right - x;
@@ -255,7 +255,8 @@ struct Canvas {
         pxa_ui_set_u8(&tx, id, PXA_UI_PROPERTY_TEXT_SINGLE_LINE, 1) &&
         pxa_ui_set_u32(&tx, id, PXA_UI_PROPERTY_TEXT_MAX_BYTES, max) &&
         pxa_ui_set_text(&tx, id, value, std::strlen(value)) &&
-        pxa_ui_set_event_mask(&tx, id, PXA_UI_EVENT_MASK_TEXT) &&
+        pxa_ui_set_event_mask(&tx, id, PXA_UI_EVENT_MASK_TEXT |
+                              (submit ? PXA_UI_EVENT_MASK_CLICK : 0)) &&
         pxa_ui_transaction_commit(&tx);
     if (ok)
       ui_generation = next;

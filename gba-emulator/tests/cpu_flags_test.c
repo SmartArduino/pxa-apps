@@ -135,6 +135,25 @@ static void thumb_alu_run_test(void) {
     idle_loop_target_pc = ~0u;
 }
 
+static void banked_register_test(void) {
+    init_cpu();
+    set_cpu_mode(MODE_SYSTEM);
+    for(unsigned i=8;i<=14;++i)reg[i]=0x100+i;
+    set_cpu_mode(MODE_FIQ);
+    for(unsigned i=8;i<=14;++i)reg[i]=0x200+i;
+    set_cpu_mode(MODE_IRQ);
+    for(unsigned i=8;i<=12;++i)assert(reg[i]==0x100+i);
+    for(unsigned i=8;i<=14;++i)reg[i]=0x300+i;
+    set_cpu_mode(MODE_SYSTEM);
+    for(unsigned i=8;i<=12;++i)assert(reg[i]==0x300+i);
+    assert(reg[REG_SP]==0x10d && reg[REG_LR]==0x10e);
+    set_cpu_mode(MODE_FIQ);
+    for(unsigned i=8;i<=14;++i)assert(reg[i]==0x200+i);
+    set_cpu_mode(MODE_IRQ);
+    for(unsigned i=8;i<=14;++i)assert(reg[i]==0x300+i);
+    set_cpu_mode(MODE_SYSTEM);
+}
+
 int main(int argc,char **argv) {
     assert(argc==2);FILE *f=fopen(argv[1],"rb");assert(f);
     u8 *rom=malloc(32768);assert(rom&&fread(rom,1,32768,f)==32768);fclose(f);
@@ -181,6 +200,6 @@ int main(int argc,char **argv) {
         execute_arm_vram(10000);
         assert(reg[REG_PC]==0x18&&REG_SPSR(MODE_IRQ)==(flags|0x1f));
     }
-    shifter_test();condition_test();thumb_alu_run_test();emu_core_close();free(rom);
+    banked_register_test();shifter_test();condition_test();thumb_alu_run_test();emu_core_close();free(rom);
     puts("PASS: NZCV, PSR control writes, ARM/Thumb changes, scalar/block stores, SWI and IRQ");
 }

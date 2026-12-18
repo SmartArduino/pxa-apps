@@ -13,6 +13,7 @@
 #include "visual_fx.hpp"
 #include "font.hpp"
 #include "runtime.hpp"
+#include "frame_clock.hpp"
 #include "pointer_capture.hpp"
 #include "scene_lighting.hpp"
 #include "terrain.hpp"
@@ -72,7 +73,8 @@ constexpr int BestiaryPageSize = 4;
 constexpr int GuidePages = 4 + (EnemyCount - 1 + BestiaryPageSize - 1) / BestiaryPageSize;
 static_assert(art::CreatureCount == EnemyCount - 1);
 View view = Title;
-uint32_t animation = 0, autosave = 0, event_at = 0, last_event = 0, paint = 0;
+uint32_t animation = 0, autosave = 0, event_at = 0, last_event = 0;
+starsoil::PaintClock paint;
 int cx = 0, cy = 0, selected = 0, recipe = 0, recipe_page = 0, guide_page = 0,
     npc = 0;
 int touch = -1, aim_x = -1, aim_y = -1;
@@ -1850,7 +1852,6 @@ void pointer(Phase phase, int x, int y, uint32_t id) {
 void tick(uint32_t ms) {
   ms = std::min(ms, 100u);
   animation += ms;
-  paint += ms;
   if (touch_down && inventory_touch.source >= 0 && !inventory_touch.cancelled &&
       !inventory_touch.dragging) {
     inventory_touch.elapsed += uint16_t(ms);
@@ -1905,8 +1906,7 @@ void tick(uint32_t ms) {
   }
   auto held_item=s.bag[s.selected].item;
   if(held_item!=last_held_item) {last_held_item=held_item;held_label_until=animation+1200;}
-  if (paint >= 33) {
-    paint %= 33;
+  if (paint.due(ms)) {
     pocket::redraw();
   }
 }

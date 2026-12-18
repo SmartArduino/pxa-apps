@@ -407,6 +407,11 @@ void S_EndRegistration (void)
 	// load everything in, as long as it fits in the sound cache budget: the
 	// other sounds are loaded when played
 	preload = S_CacheBudget () * 3 / 4;
+	// Registration runs before the BSP and model hunks are allocated.
+	// Avoid filling the arena with speculative sounds that will be purged
+	// seconds later. Keep the normal playback cache and active channels.
+	if (preload > 320 * 1024)
+		preload = 320 * 1024;
 	for (i=0, sfx=known_sfx ; i < num_sfx ; i++,sfx++)
 	{
 		if (!sfx->name[0])

@@ -362,26 +362,25 @@ u8 gamepak_backup[1024 * 128];
 u32 dma_bus_val;
 dma_transfer_type dma[4];
 
-// ROM memory is allocated in blocks of 1MB to better map the native block
-// mapping system. We will try to allocate 32 of them to allow loading
-// ROMs up to 32MB, but we might fail on memory constrained systems.
-
-u8 *gamepak_buffers[32];    /* Pointers to malloc'ed blocks */
-u32 gamepak_buffer_count;   /* Value between 1 and 32 */
+// Only resident pages need queue slots. The sticky bitmap below instead
+// uses physical page numbers across the entire 32 MiB address space.
+static u8 *gamepak_buffers[ROM_BUFFER_SIZE * 1024 * 1024 / 32768];
+u32 gamepak_buffer_count;
+u8 *gamepak_page(unsigned slot) {
+  return slot < gamepak_buffer_count * GAMEPAK_PAGES_PER_BANK ? gamepak_buffers[slot] : NULL;
+}
+static u32 scan_bytes, scan_bits, verified_bytes;
+static u8 scan_tail[9];
 u32 gamepak_size;           /* Size of the ROM in bytes */
 u32 gamepak_file_blocks;    /* Physical payload size in 32KB blocks */
 bool gamepak_mirror_1m;     /* 1MiB Classic NES/Famicom Mini mirror mode */
-static u8 *gamepak_mini_rom;
-bool gamepak_mini_materialized;
 bool gamepak_header_nonstandard;
-// We allocate in 1MB chunks.
-const unsigned gamepak_buffer_blocksize = 1024*1024;
 
 // LRU queue with the loaded blocks and what they map to
 struct {
   u16 next_lru;             /* Index in the struct to the next LRU entry */
   s16 phy_rom;              /* ROM page number (-1 means not mapped) */
-} gamepak_blk_queue[1024];
+} gamepak_blk_queue[ROM_BUFFER_SIZE * 32];
 
 u16 gamepak_lru_head;
 u16 gamepak_lru_tail;
@@ -391,7 +390,7 @@ u16 gamepak_lru_tail;
 u32 gamepak_sticky_bit[1024/32];
 
 #define gamepak_sb_test(idx) \
- (gamepak_sticky_bit[((unsigned)(idx)) >> 5] & (1 << (((unsigned)(idx)) & 31)))
+ (gamepak_sticky_bit[((unsigned)(idx)) >> 5] & (1u << (((unsigned)(idx)) & 31)))
 
 // This is global so that it can be kept open for large ROMs to swap
 // pages from, so there's no slowdown with opening and closing the file
@@ -1529,6 +1528,17 @@ static time_t rtc_current_time(void)
 }
 
 
+/* The PXA WASI guest has no TZ environment. Keep the original UTC
+ * clock without pulling in the host environment via newer wasi-libc. */
+static struct tm *rtc_calendar(const time_t *seconds)
+{
+#ifdef __wasi__
+  return gmtime(seconds);
+#else
+  return localtime(seconds);
+#endif
+}
+
 // Rumble trackin vars, not really preserved (it's just aproximate)
 static u32 rumble_enable_tick, rumble_ticks;
 
@@ -1609,7 +1619,7 @@ static void write_rtc(u8 old, u8 new)
           {
             struct tm *current_time;
             time_t current_time_flat = rtc_current_time();
-            current_time = localtime(&current_time_flat);
+            current_time = rtc_calendar(&current_time_flat);
 
             rtc_state = RTC_OUTPUT_DATA;
             rtc_data_bits = 56;
@@ -1626,7 +1636,7 @@ static void write_rtc(u8 old, u8 new)
           {
             struct tm *current_time;
             time_t current_time_flat = rtc_current_time();
-            current_time = localtime(&current_time_flat);
+            current_time = rtc_calendar(&current_time_flat);
 
             rtc_state = RTC_OUTPUT_DATA;
             rtc_data_bits = 24;
@@ -2095,10 +2105,15 @@ const dma_region_type dma_region_map[17] =
 #define dma_write_ext(type, tfsize)                                           \
   write_memory##tfsize(type##_ptr, read_value)                                \
 
+#ifdef HAVE_DYNAREC
 #define dma_write_ewram(type, tfsize)                                         \
   address##tfsize(ewram, type##_ptr & 0x3FFFF) = eswap##tfsize(read_value);   \
   if (address##tfsize(ewram, (type##_ptr & 0x3FFFF) + 0x40000))               \
-    alerts |= CPU_ALERT_SMC;                                                  \
+    alerts |= CPU_ALERT_SMC;
+#else
+#define dma_write_ewram(type, tfsize)                                         \
+  address##tfsize(ewram, type##_ptr & 0x3FFFF) = eswap##tfsize(read_value)
+#endif
 
 #define print_line()                                                          \
   dma_print(src_op, dest_op, tfsize);                                         \
@@ -2428,15 +2443,15 @@ cpu_alert_type dma_transfer(unsigned dma_chan, int *usedcycles)
 
 // Be sure to do this after loading ROMs.
 
-#define map_rom_entry(type, idx, ptr, mirror_blocks) {                        \
-  unsigned mcount;                                                            \
-  for(mcount = 0; mcount < 1024; mcount += (mirror_blocks)) {                 \
-    memory_map_##type[(0x8000000 / (32 * 1024)) + (idx) + mcount] = (ptr);    \
-    memory_map_##type[(0xA000000 / (32 * 1024)) + (idx) + mcount] = (ptr);    \
-  }                                                                           \
-  for(mcount = 0; mcount <  512; mcount += (mirror_blocks)) {                 \
-    memory_map_##type[(0xC000000 / (32 * 1024)) + (idx) + mcount] = (ptr);    \
-  }                                                                           \
+/* Bound the final partial mirror to its own bus window. In particular a
+ * non-power-of-two cartridge must not overwrite another region's mapping. */
+static void map_rom_page(u32 page, u8 *ptr, u32 stride)
+{
+  for (u32 i = page; i < 1024; i += stride) {
+    memory_map_read[0x08000000 / 32768 + i] = ptr;
+    memory_map_read[0x0A000000 / 32768 + i] = ptr;
+    if (i < 512) memory_map_read[0x0C000000 / 32768 + i] = ptr;
+  }
 }
 
 #define map_region(type, start, end, mirror_blocks, region)                   \
@@ -2465,115 +2480,140 @@ cpu_alert_type dma_transfer(unsigned dma_chan, int *usedcycles)
   }                                                                           \
 
 
+static u8 *cache_page(u32 slot)
+{
+  return gamepak_buffers[slot];
+}
+
 static u32 evict_gamepak_page(void)
 {
-  u32 ret;
-  s16 phyrom;
-  do {
-    // Return the index to the last used entry
-    u32 newhead = gamepak_blk_queue[gamepak_lru_head].next_lru;
-    phyrom = gamepak_blk_queue[gamepak_lru_head].phy_rom;
-    ret = gamepak_lru_head;
-
-    // Second elem becomes head now
-    gamepak_lru_head = newhead;
-
-    // The evicted element goes at the end of the queue
-    gamepak_blk_queue[gamepak_lru_tail].next_lru = ret;
-    gamepak_lru_tail = ret;
-    // If this page is marked as sticky, we keep going through the list
-  } while (phyrom >= 0 && gamepak_sb_test(phyrom));
-
-  // We unmap the ROM page if it was mapped, ensure we do not access it
-  // without triggering a "page fault"
-  if (phyrom >= 0) {
-    map_rom_entry(read, phyrom, NULL, gamepak_size >> 15);
+  /* The interpreter can still be executing from its borrowed page during a
+   * data read or DMA. Only that page is indispensable. If all pages have
+   * been touched in one frame, a second pass may recycle other code pages. */
+  const u32 pc_page = reg[REG_PC] >> 15;
+  const u8 *executing = pc_page >= 0x08000000 / 32768 && pc_page < 0x0E000000 / 32768
+                      ? memory_map_read[pc_page] : NULL;
+  const unsigned slots = gamepak_buffer_count * GAMEPAK_PAGES_PER_BANK;
+  for (unsigned attempt = 0; ; ++attempt) {
+    u32 slot = gamepak_lru_head;
+    s16 old = gamepak_blk_queue[slot].phy_rom;
+    gamepak_lru_head = gamepak_blk_queue[slot].next_lru;
+    gamepak_blk_queue[gamepak_lru_tail].next_lru = slot;
+    gamepak_lru_tail = slot;
+    if (old < 0) return slot;
+    if (cache_page(slot) == executing || (attempt < slots && gamepak_sb_test(old))) continue;
+    map_rom_page(old, NULL, gamepak_file_blocks);
+    return slot;
   }
-
-  return ret;
 }
 
 u8 *load_gamepak_page(u32 physical_index)
 {
-  u32 rom_blocks = gamepak_size >> 15;
-  if (rom_blocks == 0)
-    return &gamepak_buffers[0][0];
-
-  // Mirror accesses that land outside the physical ROM size.
-  // Classic NES/Famicom Mini titles rely on this behavior extensively.
-  if (physical_index >= rom_blocks)
-    physical_index %= rom_blocks;
-
+  if (!gamepak_file_blocks) return gamepak_buffers[0];
+  /* All four aliases of a 1 MiB Mini cartridge share one physical page.
+   * Never evict a second copy of the same page or re-read its mirrors. */
+  if (physical_index >= gamepak_file_blocks) physical_index %= gamepak_file_blocks;
+  u8 *resident = memory_map_read[0x08000000 / 32768 + physical_index];
+  if (resident) return resident;
   u32 entry = evict_gamepak_page();
-  u32 block_idx = entry / 32;
-  u32 block_off = entry % 32;
-  u8 *swap_location = &gamepak_buffers[block_idx][32 * 1024 * block_off];
-
-  // Fill in the entry
+  u8 *location = cache_page(entry);
   gamepak_blk_queue[entry].phy_rom = physical_index;
-
-  u32 file_index = physical_index;
-  if (gamepak_mirror_1m && gamepak_file_blocks != 0)
-    file_index %= gamepak_file_blocks;
-
-  filestream_seek(gamepak_file_large, file_index * (32 * 1024), SEEK_SET);
-  {
-    s64 result = filestream_read(gamepak_file_large, swap_location, (32 * 1024));
-    u32 read_len = result > 0 ? (u32)result : 0;
-    if (read_len < (32 * 1024))
-      memset(swap_location + read_len, 0xFF, (32 * 1024) - read_len);
-  }
-
-  // Map it to the read handlers now
-  map_rom_entry(read, physical_index, swap_location, rom_blocks);
-
-  // When mapping page 0, we might need to reflect the GPIO regs.
-  if (physical_index == 0)
-    update_gpio_romregs();
-
-  return swap_location;
+  filestream_seek(gamepak_file_large, physical_index * 32768, SEEK_SET);
+  s64 result = filestream_read_page(gamepak_file_large, location);
+  u32 used = result > 0 ? (u32)result : 0;
+  if (used < 32768) memset(location + used, 0xFF, 32768 - used);
+  map_rom_page(physical_index, location, gamepak_file_blocks);
+  if (!physical_index) update_gpio_romregs();
+  return location;
 }
 
-void init_gamepak_buffer_with_limit(unsigned limit, u8 *first_bank)
+static void release_gamepak_bank(void)
 {
-  if (limit > ROM_BUFFER_SIZE) limit = ROM_BUFFER_SIZE;
-  unsigned i;
-  // Try to allocate up to 32 blocks of 1MB each
-  gamepak_buffer_count = 0;
-  if (first_bank)
-    gamepak_buffers[gamepak_buffer_count++] = first_bank;
-  while (gamepak_buffer_count < limit)
-  {
-    void *ptr = malloc(gamepak_buffer_blocksize);
-    if (!ptr)
+  unsigned first = --gamepak_buffer_count * GAMEPAK_PAGES_PER_BANK;
+  for (unsigned i=0; i<GAMEPAK_PAGES_PER_BANK; ++i) {
+    free(gamepak_buffers[first+i] - GAMEPAK_PAGE_PREFIX);
+    gamepak_buffers[first+i] = NULL;
+  }
+}
+
+/* Called only between frames. Keep all surviving pages at their original
+ * addresses. An allocation failure just shortens the additional cache. */
+void resize_gamepak_buffer(unsigned limit)
+{
+  const unsigned max_banks = sizeof(gamepak_buffers)/sizeof(*gamepak_buffers)/GAMEPAK_PAGES_PER_BANK;
+  if (limit > max_banks) limit = max_banks;
+  if (!limit || limit == gamepak_buffer_count) return;
+  const unsigned old_slots = gamepak_buffer_count * GAMEPAK_PAGES_PER_BANK;
+  while (gamepak_buffer_count < limit) {
+    /* Independent pages reduce the contiguous allocation and let READ_AT
+     * land directly without borrowing any part of the previous page. */
+    const unsigned first = gamepak_buffer_count * GAMEPAK_PAGES_PER_BANK;
+    unsigned i=0;
+    for (; i<GAMEPAK_PAGES_PER_BANK; ++i) {
+      u8 *ptr = aligned_alloc(128, 32768 + GAMEPAK_PAGE_PREFIX);
+      if (!ptr) break;
+      gamepak_buffers[first+i] = ptr + GAMEPAK_PAGE_PREFIX;
+    }
+    if (i != GAMEPAK_PAGES_PER_BANK) {
+      while (i) {
+        --i;
+        free(gamepak_buffers[first+i] - GAMEPAK_PAGE_PREFIX);
+        gamepak_buffers[first+i] = NULL;
+      }
       break;
-    gamepak_buffers[gamepak_buffer_count++] = (u8*)ptr;
+    }
+    ++gamepak_buffer_count;
   }
-
-  // Initialize the memory map structure
-  for (i = 0; i < 1024; i++)
-  {
-    gamepak_blk_queue[i].next_lru = (u16)(i + 1);
+  if (gamepak_buffer_count > limit) {
+    for (unsigned i = limit * GAMEPAK_PAGES_PER_BANK; i < old_slots; ++i) {
+      int page = gamepak_blk_queue[i].phy_rom;
+      if (page >= 0) map_rom_page(page, NULL, gamepak_file_blocks);
+    }
+    while (gamepak_buffer_count > limit)
+      release_gamepak_bank();
+  }
+  const unsigned slots = gamepak_buffer_count * GAMEPAK_PAGES_PER_BANK;
+  if (slots == old_slots) return;
+  /* Use new empty slots first, then keep the previous eviction order.
+   * The queue may have wrapped around before a pause. */
+  unsigned count = 0, at = gamepak_lru_head;
+  for (unsigned i = old_slots; i < slots; ++i) {
     gamepak_blk_queue[i].phy_rom = -1;
+    if (count++) gamepak_blk_queue[gamepak_lru_tail].next_lru = i;
+    else gamepak_lru_head = i;
+    gamepak_lru_tail = i;
   }
+  for (unsigned i = 0; i < old_slots; ++i) {
+    unsigned next = gamepak_blk_queue[at].next_lru;
+    if (at < slots) {
+      if (count++) gamepak_blk_queue[gamepak_lru_tail].next_lru = at;
+      else gamepak_lru_head = at;
+      gamepak_lru_tail = at;
+    }
+    at = next;
+  }
+  gamepak_blk_queue[gamepak_lru_tail].next_lru = gamepak_lru_head;
+}
 
-  gamepak_lru_head = 0;
-  gamepak_lru_tail = 32 * gamepak_buffer_count - 1;
+void init_gamepak_buffer_with_limit(unsigned limit)
+{
+  gamepak_buffer_count = 0;
+  gamepak_lru_head = gamepak_lru_tail = 0;
+  scan_bits = scan_bytes = verified_bytes = 0;
+  clear_gamepak_stickybits();
+  resize_gamepak_buffer(limit);
 }
 
 void init_gamepak_buffer(void)
 {
-  init_gamepak_buffer_with_limit(ROM_BUFFER_SIZE, NULL);
+  init_gamepak_buffer_with_limit(sizeof(gamepak_buffers)/sizeof(*gamepak_buffers)/GAMEPAK_PAGES_PER_BANK);
 }
 
 bool gamepak_must_swap(void)
 {
-  if (gamepak_mini_materialized)
-    return false;
-
   // Returns whether the current gamepak buffer is not big enough to hold
   // the full gamepak ROM. In these cases the device must swap.
-  return gamepak_buffer_count * gamepak_buffer_blocksize < gamepak_size;
+  return gamepak_buffer_count * GAMEPAK_PAGES_PER_BANK < gamepak_file_blocks;
 }
 
 void init_memory(void)
@@ -2649,15 +2689,11 @@ void memory_term(void)
 
   while (gamepak_buffer_count)
   {
-    free(gamepak_buffers[--gamepak_buffer_count]);
+    release_gamepak_bank();
   }
 
-  if (gamepak_mini_rom)
-  {
-    free(gamepak_mini_rom);
-    gamepak_mini_rom = NULL;
-  }
-  gamepak_mini_materialized = false;
+  map_null(read, 0x08000000, 0x0E000000);
+  gamepak_size = gamepak_file_blocks = 0;
 }
 
 bool memory_check_savestate(const u8 *src)
@@ -2859,22 +2895,15 @@ const u8 *gamepak_title(void)
   return gamepak_buffers[0] + 0xA0;
 }
 
-static s32 load_gamepak_raw(const char *name, bool first_bank_ready)
+static s32 load_gamepak_raw(const char *name)
 {
-  unsigned i, j;
+  unsigned i;
   u32 raw_size;
   int64_t fsize;
   gamepak_file_large = filestream_open(name, RETRO_VFS_FILE_ACCESS_READ,
                                        RETRO_VFS_FILE_ACCESS_HINT_NONE);
   if(gamepak_file_large)
   {
-    if (gamepak_mini_rom)
-    {
-      free(gamepak_mini_rom);
-      gamepak_mini_rom = NULL;
-    }
-    gamepak_mini_materialized = false;
-
     /* filestream_get_size() returns int64_t and can yield a negative
      * value on error or a value above 4 GiB. Silently casting either to
      * u32 produces a wrong raw_size that downstream code happily uses to
@@ -2894,109 +2923,29 @@ static s32 load_gamepak_raw(const char *name, bool first_bank_ready)
     gamepak_mirror_1m = (raw_size == 0x00100000);
     gamepak_size = gamepak_mirror_1m ? 0x00400000 : raw_size;
 
-    // mGBA/VBA-M style path for 1MiB mirrored mini ROMs:
-    // materialize a dedicated 4MiB ROM image and map it directly.
-    if (gamepak_mirror_1m && !PXA_GPSP_BOUNDED_CACHE)
-    {
-      u32 map_blocks = gamepak_size >> 15;
-      u32 phyn;
-      gamepak_mini_rom = (u8*)malloc(gamepak_size);
-      if (gamepak_mini_rom)
-      {
-        if (first_bank_ready)
-          memcpy(gamepak_mini_rom, gamepak_buffers[0], raw_size);
-        else
-        {
-          s64 result = filestream_read(gamepak_file_large, gamepak_mini_rom, raw_size);
-          u32 read_len = result > 0 ? (u32)result : 0;
-          if (read_len < raw_size)
-            memset(gamepak_mini_rom + read_len, 0xFF, raw_size - read_len);
-        }
-        memcpy(gamepak_mini_rom + 0x100000, gamepak_mini_rom, 0x100000);
-        memcpy(gamepak_mini_rom + 0x200000, gamepak_mini_rom, 0x100000);
-        memcpy(gamepak_mini_rom + 0x300000, gamepak_mini_rom, 0x100000);
-
-        // Keep buffer[0] in sync with ROM start for header-based logic.
-        if (!first_bank_ready && gamepak_buffer_count > 0)
-          memcpy(gamepak_buffers[0], gamepak_mini_rom, gamepak_buffer_blocksize);
-
-        map_null(read, 0x8000000, 0xD000000);
-        for (phyn = 0; phyn < map_blocks; phyn++)
-        {
-          u8 *blkptr = &gamepak_mini_rom[32 * 1024 * phyn];
-          map_rom_entry(read, phyn, blkptr, map_blocks);
-        }
-        update_gpio_romregs();
-
-        gamepak_mirror_1m = false;
-        gamepak_mini_materialized = true;
-        return 0;
-      }
-
-      /* Materialization failed (malloc returned NULL).  Fall back to the
-       * chunked path, but undo the gamepak_size = 4MiB lie: the chunked
-       * loader keys mapping off gamepak_file_blocks (= 32 for a 1 MiB
-       * file) and rom_blocks (= gamepak_size >> 15).  Leaving
-       * gamepak_size at 4 MiB tells map_rom_entry to map 128 pages even
-       * though we only have 32, producing wrong addresses for the
-       * mirrored upper 3 MiB.  Reset to the on-disk size and disable the
-       * mirror flag; the game will see only the first 1 MiB, but at
-       * least the mapping is consistent and the core does not crash. */
-      gamepak_size = raw_size;
-      gamepak_mirror_1m = false;
-      filestream_seek(gamepak_file_large, 0, SEEK_SET);
+    /* The PXA verifier filled the initial banks during the CRC pass. */
+    if (!gamepak_buffer_count || scan_bytes != ((u32)fsize < 1048576 ? (u32)fsize : 1048576)) return -1;
+    map_null(read, 0x08000000, 0x0E000000);
+    const unsigned slots = GAMEPAK_PAGES_PER_BANK * gamepak_buffer_count;
+    unsigned pages = slots < gamepak_file_blocks ? slots : gamepak_file_blocks;
+    /* Native readers may verify only 1 MiB. Never map an unfilled page.
+     * The frontend streams the entire file, including the last short page. */
+    unsigned ready = verified_bytes >> 15;
+    if (verified_bytes == (u32)fsize && (verified_bytes & 32767)) ++ready;
+    if (pages > ready) pages = ready;
+    /* The verifier populated low banks in address order, not access order.
+     * Consume empty slots first, then recycle the high end of that scan
+     * before the reset vector and early code. Normal replacement resumes
+     * after one pass. No cartridge pages are permanently pinned. */
+    for (i = 0; i < slots; ++i) {
+      gamepak_blk_queue[i].next_lru = i ? i - 1 : slots - 1;
+      if (i < pages) {
+        gamepak_blk_queue[i].phy_rom = i;
+        map_rom_page(i, cache_page(i), gamepak_file_blocks);
+      } else gamepak_blk_queue[i].phy_rom = -1;
     }
-
-    // Load stuff in 1MB chunks
-    u32 buf_blocks = (raw_size + gamepak_buffer_blocksize-1) / (gamepak_buffer_blocksize);
-    u32 rom_blocks = gamepak_size >> 15;
-    u32 ldblks = buf_blocks < gamepak_buffer_count ?
-                    buf_blocks : gamepak_buffer_count;
-
-#ifdef PXA_GPSP_BOUNDED_CACHE
-    /* Warm only the first MiB; extra cache capacity fills on demand, so
-     * increasing the working set does not double startup I/O. */
-    if (ldblks > 1) ldblks = 1;
-#endif
-
-    /* With no buffers the loop below reads nothing and every caller is
-     * left looking at an unmapped ROM space and a NULL gamepak_buffers[0].
-     * Report the failure instead of returning success, and leave the
-     * existing mapping alone. */
-    if (!ldblks)
-    {
-      filestream_close(gamepak_file_large);
-      gamepak_file_large = NULL;
-      return -1;
-    }
-
-    // Unmap the ROM space since we will re-map it now
-    map_null(read, 0x8000000, 0xD000000);
-
-    // Proceed to read the whole ROM or as much as possible.
-    for (i = 0; i < ldblks; i++)
-    {
-      // The verified first bank already contains the initial cartridge pages.
-      if (i == 0 && first_bank_ready)
-        filestream_seek(gamepak_file_large, gamepak_buffer_blocksize, SEEK_SET);
-      else
-      {
-        s64 result = filestream_read(gamepak_file_large, gamepak_buffers[i], gamepak_buffer_blocksize);
-        u32 read_len = result > 0 ? (u32)result : 0;
-        if (read_len < gamepak_buffer_blocksize)
-          memset(gamepak_buffers[i] + read_len, 0xFF, gamepak_buffer_blocksize - read_len);
-      }
-      for (j = 0; j < 32 && i*32 + j < gamepak_file_blocks; j++)
-      {
-        u32 phyn = i*32 + j;
-        u8* blkptr = &gamepak_buffers[i][32 * 1024 * j];
-        u32 entry = evict_gamepak_page();
-        gamepak_blk_queue[entry].phy_rom = phyn;
-        // Map it to the read handlers now
-        map_rom_entry(read, phyn, blkptr, rom_blocks);
-      }
-    } 
-
+    gamepak_lru_head = slots - 1;
+    gamepak_lru_tail = 0;
     return 0;
   }
 
@@ -3014,10 +2963,10 @@ enum
 /* One pass with a first-byte filter. Five full memcmp scans are costly in
  * AOT and can trigger the UI watchdog before the first frame. Keep unaligned
  * signatures and matches ending exactly at the buffer boundary. */
-static u32 rom_scan_signatures(const u8 *rom, u32 size, u32 stride)
+static u32 rom_scan_signatures(const u8 *rom, u32 size)
 {
   u32 found = 0;
-  for (u32 i = 0; i + 6 <= size; i += stride) {
+  for (u32 i = 0; i + 6 <= size; ++i) {
     const u8 *p = rom + i;
     u32 left = size - i;
     switch (*p) {
@@ -3040,31 +2989,31 @@ static u32 rom_scan_signatures(const u8 *rom, u32 size, u32 stride)
   return found;
 }
 
-static u32 rom_scan_signatures_in_memory(void)
+/* The longest signature is ten bytes. Retain the last nine even across
+ * short reads, independently of how many ROM banks fit on this device. */
+void gamepak_scan_bytes(const u8 *data, unsigned bytes)
 {
-  u32 found = 0;
-  u32 size_left = gamepak_size;
-  u32 buf_idx = 0;
-
-  unsigned initialized_blocks = gamepak_buffer_count;
-#ifdef PXA_GPSP_BOUNDED_CACHE
-  if (initialized_blocks > 1) initialized_blocks = 1;
-#endif
-  while (size_left > 0 && buf_idx < initialized_blocks)
-  {
-    u32 chunk_size = (size_left > gamepak_buffer_blocksize) ? gamepak_buffer_blocksize : size_left;
-    u8 *chunk = gamepak_buffers[buf_idx];
-    found |= rom_scan_signatures(chunk, chunk_size, 4);
-
-    if ((found & (ROM_SIG_EEPROM | ROM_SIG_SRAM | ROM_SIG_FLASH1M | ROM_SIG_FLASH5)) ==
-        (ROM_SIG_EEPROM | ROM_SIG_SRAM | ROM_SIG_FLASH1M | ROM_SIG_FLASH5))
-      break;
-
-    size_left -= chunk_size;
-    buf_idx++;
+  verified_bytes += bytes;
+  unsigned left = 1024*1024 - scan_bytes;
+  if (bytes > left) bytes = left;
+  if (!bytes) return;
+  unsigned tail = scan_bytes < sizeof(scan_tail) ? scan_bytes : sizeof(scan_tail);
+  if (tail) {
+    u8 seam[2 * sizeof(scan_tail)];
+    unsigned n = bytes < sizeof(scan_tail) ? bytes : sizeof(scan_tail);
+    memcpy(seam, scan_tail, tail);
+    memcpy(seam + tail, data, n);
+    scan_bits |= rom_scan_signatures(seam, tail + n);
   }
-
-  return found;
+  scan_bits |= rom_scan_signatures(data, bytes);
+  unsigned n = bytes < sizeof(scan_tail) ? bytes : sizeof(scan_tail);
+  if (tail > sizeof(scan_tail) - n) {
+    unsigned keep = sizeof(scan_tail) - n;
+    memmove(scan_tail, scan_tail + tail - keep, keep);
+    tail = keep;
+  }
+  memcpy(scan_tail + tail, data + bytes - n, n);
+  scan_bytes += bytes;
 }
 
 static bool rom_is_pokemon_family(const u8 *rom)
@@ -3113,14 +3062,13 @@ static void normalize_blank_backup_for_detected_type(void)
     memset(gamepak_backup, 0xFF, size);
 }
 
-static void detect_backup_subcircuit(const u8 *rom, u32 rom_size)
+static void detect_backup_subcircuit(const u8 *rom)
 {
-  u32 sigs = rom_scan_signatures(rom, rom_size, 1);
+  u32 sigs = scan_bits;
   bool has_eeprom = (sigs & ROM_SIG_EEPROM) != 0;
   bool has_sram = (sigs & ROM_SIG_SRAM) != 0;
   bool has_flash1m = (sigs & ROM_SIG_FLASH1M) != 0;
   bool has_flash5 = (sigs & ROM_SIG_FLASH5) != 0;
-  u32 file_sigs = 0;
 
   if (!has_eeprom && !has_sram && !has_flash1m && !has_flash5 &&
       rom_is_pokemon_family(rom))
@@ -3131,26 +3079,20 @@ static void detect_backup_subcircuit(const u8 *rom, u32 rom_size)
     return;
   }
 
-  if (!has_eeprom && !has_sram && !has_flash1m && !has_flash5)
-    file_sigs = rom_scan_signatures_in_memory();
-
-  if (has_eeprom ||
-      (file_sigs & ROM_SIG_EEPROM))
+  if (has_eeprom)
   {
     backup_type_reset = BACKUP_EEPROM;
-    backup_type_eeprom_guessed = (!has_eeprom && (file_sigs & ROM_SIG_EEPROM)) ? 1 : 0;
+    backup_type_eeprom_guessed = 0;
     return;
   }
 
-  if (has_sram ||
-      (file_sigs & ROM_SIG_SRAM))
+  if (has_sram)
   {
     backup_type_reset = BACKUP_SRAM;
     return;
   }
 
-  if (has_flash1m ||
-      (file_sigs & ROM_SIG_FLASH1M))
+  if (has_flash1m)
   {
     backup_type_reset = BACKUP_FLASH;
     flash_bank_cnt = FLASH_SIZE_128KB;
@@ -3158,8 +3100,7 @@ static void detect_backup_subcircuit(const u8 *rom, u32 rom_size)
     return;
   }
 
-  if (has_flash5 ||
-      (file_sigs & ROM_SIG_FLASH5))
+  if (has_flash5)
   {
     backup_type_reset = BACKUP_FLASH;
     flash_bank_cnt = FLASH_SIZE_64KB;
@@ -3169,12 +3110,11 @@ static void detect_backup_subcircuit(const u8 *rom, u32 rom_size)
 }
 
 u32 load_gamepak(const struct retro_game_info* info, const char *name,
-                 int force_rtc, int force_rumble, int force_serial,
-                 bool first_bank_ready)
+                 int force_rtc, int force_rumble, int force_serial)
 {
    char game_code[5] = {0,0,0,0,0};
 
-   if (load_gamepak_raw(name, first_bank_ready))
+   if (load_gamepak_raw(name))
       return -1;
 
    gamepak_header_nonstandard =
@@ -3217,8 +3157,7 @@ u32 load_gamepak(const struct retro_game_info* info, const char *name,
 
    if (backup_type_reset == BACKUP_UNKN)
    {
-      u32 scan_size = gamepak_size < (1024*1024) ? gamepak_size : (1024*1024);
-      detect_backup_subcircuit(gamepak_buffers[0], scan_size);
+      detect_backup_subcircuit(gamepak_buffers[0]);
    }
 
    bool is_128k_flash = (backup_type_reset == BACKUP_FLASH && flash_bank_cnt == FLASH_SIZE_128KB);

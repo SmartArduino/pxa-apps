@@ -7,6 +7,10 @@
 #include <string.h>
 #ifdef PORT_EXTERNAL_GAME_DATA
 static uint64_t data_root;
+#ifdef PORT_ARCHIVE_READ_AHEAD
+static uint32_t read_limit=4096;
+uint32_t port_external_read_limit(void) { return read_limit; }
+#endif
 static int open_status;
 int port_external_open_status(void) { return open_status; }
 int port_external_prepare(void) {
@@ -18,6 +22,16 @@ int port_external_prepare(void) {
         return 0;
     }
     data_root=root.handle;
+#ifdef PORT_ARCHIVE_READ_AHEAD
+    /* QUERY_ROOT is optional. Never send oversized packets to old Hosts. */
+    uint8_t query[8]; pxa_store_u64(query,data_root);
+    pxa_fs_root_info_result_t info;
+    e=port_rpc(PXA_FS_SERVICE,PXA_FS_QUERY_ROOT,query,sizeof(query));
+    read_limit=4096;
+    if(e && pxa_fs_parse_root_info(e,e->token,&info) && !info.status &&
+       info.max_read_at_bytes>4096 && info.max_read_at_bytes<=PXA_FS_READ_AT_MAX_BYTES)
+        read_limit=info.max_read_at_bytes;
+#endif
     port_log("PXA SD fixed app media root ready; no directory picker");
     return 1;
 }

@@ -212,6 +212,25 @@ int main(int argc,char **argv){
     for(unsigned pass=0;pass<3;++pass)for(unsigned i=0;i<count;++i)assert(S9xGetByte(addresses[i])==expected_bytes[i]);
     assert(hdma_trace()==expected_hdma);
     hdma_mapping_boundaries(addresses, count);
+    /* Paged fetches may branch backwards, cross a bank boundary or
+     * execute an operand split across the last four bytes of a page. */
+    assert(count);
+    uint32_t base=addresses[0]&~4095u;
+    ICPU.ShiftedPB=base&0xff0000;
+    S9xSetPCBase(base);
+    assert(!snes_rom_fetch_needs_rebase(base+4091));
+    assert(snes_rom_fetch_needs_rebase(base-1));
+    assert(snes_rom_fetch_needs_rebase(base+4096));
+    assert(snes_rom_fetch_needs_rebase(base+65536));
+    S9xSetPCBase(base+4094);
+    assert(snes_rom_fetch_needs_rebase(base+4094));
+    snes_rom_fetch_rebase();
+    for(unsigned k=0;k<4;k++)
+        assert(CPU.PC[k]==S9xGetByte(ICPU.ShiftedPB|((base+4094+k)&65535)));
+    assert(snes_rom_fetch_needs_rebase(base));
+    CPU.PC+=3;
+    snes_rom_fetch_rebase();
+    assert(!snes_rom_fetch_needs_rebase(ICPU.ShiftedPB|((base+4097)&65535)));
     assert(emu_core_rom_cache()->evictions>64 && !emu_core_rom_cache()->error);emu_core_close();free(data);
 #endif
 

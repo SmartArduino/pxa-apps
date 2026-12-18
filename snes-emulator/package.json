@@ -13,10 +13,10 @@
     0
   ],
   "id": "pxa-snes",
-  "version": "0.1.19",
-  "release_sequence": 22,
-  "name": "SNES Emulator",
-  "description": "SNES Emulator for PXA with SD/flash library, audio and touch/gamepad controls",
+  "version": "0.1.21",
+  "release_sequence": 24,
+  "name": "SNES Emulator (Beta)",
+  "description": "Beta. Some games may stutter. SNES Emulator for PXA with SD/flash library, audio and touch/gamepad controls.",
   "build": {
     "system": "cmake",
     "source_dir": ".",

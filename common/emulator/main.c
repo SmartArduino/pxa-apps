@@ -102,11 +102,12 @@ static unsigned source_page[ROM_LIBRARY_SOURCES], source_selection[ROM_LIBRARY_S
 static char message[112];
 static char save_path[40], save_tmp[48];
 static uint8_t *rom_data, *save_data;
-#ifdef EMU_ROM_CACHE_PREFIX_BYTES
-static uint8_t *rom_cache_prefix;
+#ifdef EMU_ROM_BANK_BYTES
+static bool rom_cache_preparing;
 #endif
 static size_t rom_size, rom_used, save_size, save_used;
-enum { ROM_STREAM_READ_BYTES = 32 * 1024, ROM_STREAM_MAX_CALLS = 32, ROM_STREAM_SLICE_US = 4000 };
+enum { ROM_STREAM_READ_BYTES = PXA_ROM_STREAM_BYTES, ROM_STREAM_MAX_CALLS = PXA_ROM_STREAM_CALLS,
+       ROM_STREAM_SLICE_US = PXA_ROM_STREAM_SLICE_US };
 static unsigned rom_stream_capacity, rom_stream_calls;
 static uint32_t rom_load_generation;
 static pxa_rom_file_t rom_file;
@@ -183,9 +184,11 @@ static unsigned rom_load_reply(const pxa_event_t *event) {
 }
 
 static void close_rom_source(void) {
-#ifdef EMU_ROM_CACHE_PREFIX_BYTES
-    free(rom_cache_prefix);
-    rom_cache_prefix = NULL;
+#ifdef EMU_ROM_BANK_BYTES
+    if (rom_cache_preparing) {
+        emu_core_close();
+        rom_cache_preparing = false;
+    }
 #endif
     close_handle(&rom_file.handle);
     free(rom_file.large_packet);
@@ -442,10 +445,20 @@ static __attribute__((noinline, cold)) void paint_menu(uint16_t *out) {
     const int w = menu_width(), h = menu_height(), left = menu_margin(), inner = menu_inner_width();
     if (!menu_commands) rect(out, 0, 0, w, h, UI_BG);
     const char *title = mode != MENU && library_ready && selected < count ? names[selected] : UI_TITLE;
-    menu_text_sized(out, left, 7, inner, 21, title, UI_INK, 1, mode == MENU);
     if (mode == MENU) {
+#ifdef EMU_LIBRARY_NOTICE
+        /* Use the existing header so touch targets and list capacity stay fixed. */
+        menu_text(out, left, 2, inner, 16, title, UI_INK, 1);
+        menu_text(out, left, 18, inner, MENU_TAB_TOP - 19,
+                  pxa_i18n_cstr(&i18n, EMU_LIBRARY_NOTICE), UI_ACCENT, 1);
+#else
+        menu_text(out, left, 7, inner, 21, title, UI_INK, 1);
+#endif
         paint_library(out);
-    } else if (mode == STATES) {
+        return;
+    }
+    menu_text_sized(out, left, 7, inner, 21, title, UI_INK, 1, false);
+    if (mode == STATES) {
         paint_slots(out);
     } else if (mode == PAUSED) {
         paint_pause(out);
@@ -820,6 +833,9 @@ static void game_ready(void) {
     rom_loaded = 1;
     if (register_display_buffers()) { fail("Cannot allocate game display"); return; }
     if (!menu_dismiss()) { fail("Cannot dismiss menu"); return; }
+#ifdef EMU_ROM_BANK_BYTES
+    emu_core_set_gameplay_cache(true);
+#endif
     mode = PLAYING;
     release_input();
     emu_schedule_reset(&schedule);emu_pacer_reset(&pacer);core_avg_us=0;clear_frames=3;render_pending=0;
@@ -850,15 +866,10 @@ static void finish_rom(void) {
     if(rom_paged){
         rom_file.handle=file;file=0;
         rom_source_t source={&rom_file,pxa_rom_read,rom_size,rom_stream_crc};
-#ifdef EMU_ROM_CACHE_PREFIX_BYTES
-        uint8_t *prefix = rom_cache_prefix;
-        rom_cache_prefix = NULL;
-#ifdef EMU_ROM_DISPLAY_BUDGET
-        const size_t cache_budget = EMU_ROM_DISPLAY_BUDGET(frame_bytes);
-#else
-        const size_t cache_budget = EMU_ROM_CACHE_BUDGET;
-#endif
-        error=emu_core_load_verified_source(&source,cache_budget,prefix);
+#ifdef EMU_ROM_BANK_BYTES
+        rom_cache_preparing = false;
+        error=emu_core_load_verified_source(&source);
+        if(!error)emu_core_set_page_reader(pxa_rom_read_page);
 #else
         error=emu_core_load_source(&source,EMU_ROM_CACHE_BUDGET);
 #endif
@@ -981,7 +992,7 @@ static void drain_audio(void) {
 }
 
 static void enqueue_audio(int16_t *pcm, unsigned samples) {
-    if (!audio || !samples) return;
+    if (!audio || !samples || samples > EMU_AUDIO_OUT_MAX) return;
     /* Send the current conversion directly if nothing is queued. Keep only
      * the unwritten tail after a short write or when the Host is busy. */
     if (!audio_fifo.count && samples <= pcm_write_limit()) {
@@ -1007,19 +1018,14 @@ static __attribute__((noinline)) void io_tick(void) {
         for (unsigned k = 0; k < ROM_STREAM_MAX_CALLS && micros() - started < ROM_STREAM_SLICE_US; ++k) {
             size_t left = rom_size - rom_used;
             size_t capacity = rom_stream_capacity;
-            uint8_t *out;
-#ifdef EMU_ROM_CACHE_PREFIX_BYTES
-            if (rom_cache_prefix && rom_used < EMU_ROM_CACHE_PREFIX_BYTES) {
-                const size_t prefix_left = EMU_ROM_CACHE_PREFIX_BYTES - rom_used;
-                if (left > prefix_left) left = prefix_left;
-                out = rom_cache_prefix + rom_used;
-            } else
+            uint8_t *out = NULL;
+            if (!rom_paged) out = rom_data + rom_used;
+#ifdef EMU_ROM_BANK_BYTES
+            else out = emu_core_rom_destination(rom_used, &left);
 #endif
-            if (rom_paged) {
+            if (!out) {
                 if (capacity > scratch_capacity) capacity = scratch_capacity;
                 out = pxa_rom_packet(&rom_file) + PXA_FS_READ_AT_HEADER_BYTES;
-            } else {
-                out = rom_data + rom_used;
             }
             if (left > capacity) left = capacity;
             ++rom_stream_calls;
@@ -1034,6 +1040,9 @@ static __attribute__((noinline)) void io_tick(void) {
                 close_handle(&file); close_rom_source(); free(rom_data); rom_data=NULL;
                 fail("ROM read failed or truncated"); break;
             }
+#ifdef EMU_ROM_BANK_BYTES
+            if (rom_paged) emu_core_scan_rom(out, (unsigned)r);
+#endif
             if(rom_paged)rom_stream_crc=rom_crc32(rom_stream_crc,out,(unsigned)r);
             rom_used += r;
             if (rom_used == rom_size) {
@@ -1231,6 +1240,9 @@ static void pause_action(unsigned choice) {
         if (!menu_dismiss()) return;
         library_return_pending = false;
         clear_frames=3;
+#ifdef EMU_ROM_BANK_BYTES
+        emu_core_set_gameplay_cache(true);
+#endif
         mode = PLAYING;
         (void)pxa_window_keep_screen_on(1);
         emu_schedule_reset(&schedule);
@@ -1239,6 +1251,12 @@ static void pause_action(unsigned choice) {
         return_to_library();
     } else if (choice == 2) {
         library_return_pending = false;
+#ifdef EMU_ROM_BANK_BYTES
+        /* Release temporary pages and row history before allocating a
+         * state. Opening the ordinary pause menu keeps the cache warm. */
+        emu_core_set_gameplay_cache(false);
+        emu_video_deinit(&video_renderer);
+#endif
         slots_open();
     } else if (choice == 3) {
         request_audio();
@@ -1820,8 +1838,12 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
             rom_paged=0;rom_stream_crc=0;
             /* Try the existing direct path while protecting the core's later
              * allocations. Large files fall back without consuming all RAM. */
+#ifdef EMU_ROM_DIRECT_BUDGET
+            if(rom_size<=EMU_ROM_DIRECT_BUDGET(frame_bytes)) {
+#else
             void *reserve=rom_size<=EMU_ROM_DIRECT_LIMIT ? malloc(EMU_ROM_WORKSPACE_RESERVE) : NULL;
             if(reserve) {
+#endif
                 const size_t capacity = EMU_ROM_CAPACITY(rom_size);
                 rom_data = capacity >= rom_size ? malloc(capacity) : NULL;
                 /* Sequential IO overwrites every cartridge byte before the
@@ -1829,16 +1851,26 @@ int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
                 if(rom_data && capacity > rom_size)
                     memset(rom_data + rom_size, 0, capacity - rom_size);
             }
+#ifndef EMU_ROM_DIRECT_BUDGET
             free(reserve);
+#endif
             if(!rom_data){
                 rom_paged=1;
-                if(source == ROM_LIBRARY_MEDIA && media_read_at_bytes>PXA_ROM_LEGACY_READ_BYTES)
-                    pxa_rom_allocate_packet(&rom_file,media_read_at_bytes);
-#ifdef EMU_ROM_CACHE_PREFIX_BYTES
-                /* Verify directly into the core's first bank. If allocation
-                 * fails, the core can still allocate it after verification. */
-                rom_cache_prefix = aligned_alloc(PXA_ROM_READ_ALIGNMENT, EMU_ROM_CACHE_PREFIX_BYTES);
+                unsigned packet = source == ROM_LIBRARY_MEDIA ? media_read_at_bytes : 0;
+#ifdef EMU_ROM_BANK_BYTES
+                /* Granted directories also support positional I/O. Probe
+                 * the larger packet lazily and retain the legacy fallback. */
+                if (source == ROM_LIBRARY_FOLDER) packet = PXA_FS_READ_AT_MAX_BYTES;
+                if (!emu_core_prepare_rom(rom_size, EMU_ROM_DISPLAY_BUDGET(frame_bytes))) {
+                    close_handle(&file); close_rom_source(); fail("Cannot allocate GBA ROM cache");
+                    return PXA_EVENT_HANDLED;
+                }
+                rom_cache_preparing = true;
 #endif
+                /* READ_AT limits do not restrict cursor reads. Keep an aligned
+                 * verification buffer even on a legacy or folder handle. */
+                if (packet < ROM_STREAM_READ_BYTES) packet = ROM_STREAM_READ_BYTES;
+                pxa_rom_allocate_packet(&rom_file,packet);
             }
             return PXA_EVENT_HANDLED;
         }

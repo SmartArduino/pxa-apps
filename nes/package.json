@@ -13,8 +13,8 @@
     1
   ],
   "id": "pxa-nes",
-  "version": "0.1.50",
-  "release_sequence": 57,
+  "version": "0.1.51",
+  "release_sequence": 58,
   "name": "NES Emulator",
   "description": "NES emulator with SD/flash ROM library, audio, controllers and independent frame skipping",
   "build": {

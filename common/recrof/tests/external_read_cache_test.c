@@ -8,6 +8,11 @@
 #include <stdio.h>
 #include <string.h>
 static unsigned reads,closes,fail_next,revision;
+#ifndef TEST_READ_LIMIT
+#define TEST_READ_LIMIT 4096
+#endif
+static uint32_t largest_request;
+uint32_t port_external_read_limit(void){return TEST_READ_LIMIT;}
 static uint64_t cookies[4];
 static const uint64_t base=UINT64_C(0x100000000);
 int port_external_open_status(void){return PXA_STATUS_NOT_FOUND;}
@@ -37,7 +42,9 @@ int32_t pxa_io(uint64_t handle,uint32_t op,uint8_t *data,uint32_t length) {
     assert(op==16 && length>=24);unsigned file=handle-base;if(file<1||file>3)fprintf(stderr,"IO handle=%llx base=%llx file=%u\n",(unsigned long long)handle,(unsigned long long)base,file);assert(file>=1&&file<=3);
     unsigned offset=pxa_load_u64(data),n=pxa_load_u32(data+16);
     uint64_t cookie=pxa_load_u64(data+8);assert(cookie>cookies[file]);cookies[file]=cookie;
-    assert(n<=4096 && length==24+n && !pxa_load_u32(data+20));++reads;
+    if(n>largest_request)largest_request=n;
+    assert(n<=TEST_READ_LIMIT && length==24+n && !pxa_load_u32(data+20));++reads;
+    if(fail_next==2){fail_next=0;return 0;}
     if(fail_next){fail_next=0;return PXA_STATUS_IO_ERROR;}
     if(offset>=9000)return 0;if(n>9000-offset)n=9000-offset;
     for(unsigned i=0;i<n;++i)data[24+i]=expected(offset+i,file);
@@ -67,11 +74,25 @@ int main(void) {
     a=__wrap_fopen("/data/file1","rb");assert(a); // Deliberately reused Host handle.
     assert(__wrap_fgetc(a)==expected(0,1));
     assert(!__wrap_fseek(a,0,SEEK_SET));unsigned before=reads;
-    assert(__wrap_fread(bytes,1,6000,a)==6000);assert(reads==before+2);
+    assert(__wrap_fread(bytes,1,6000,a)==6000);
+#ifdef PORT_ARCHIVE_READ_AHEAD
+    assert(reads==before+1); // first page already holds the header and body
+    assert(largest_request==(TEST_READ_LIMIT>4096 ? 4904 : 4096));
+#else
+    assert(reads==before+2);
+#endif
     for(unsigned i=0;i<6000;++i)assert(bytes[i]==expected(i,1));
     FILE *c=__wrap_fopen("/data/file3","rb");assert(c);fail_next=1;
     assert(__wrap_fgetc(c)==EOF && __wrap_ferror(c));__wrap_clearerr(c);
     assert(__wrap_fgetc(c)==expected(0,3));
+#ifdef PORT_ARCHIVE_READ_AHEAD
+    assert(!__wrap_fseek(c,5000,SEEK_SET));fail_next=2;
+    assert(__wrap_fgetc(c)==EOF && __wrap_ferror(c));__wrap_clearerr(c);
+    assert(__wrap_fgetc(c)==expected(5000,3)); // premature EOF must not poison page
+    before=reads;
+    assert(!__wrap_fseek(c,819,SEEK_SET));
+    assert(__wrap_fgetc(c)==expected(819,3) && reads==before);
+#endif
     assert(!__wrap_fseek(c,10000,SEEK_SET));before=reads;
     assert(__wrap_fgetc(c)==EOF && __wrap_feof(c) && reads==before);
     assert(!__wrap_fclose(a)&&!__wrap_fclose(b)&&!__wrap_fclose(c)&&closes==4);

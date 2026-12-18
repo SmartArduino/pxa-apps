@@ -162,6 +162,18 @@ int main(){bili::Http http;uint64_t permission=uint64_t(1)<<32;
     assert(!http.defer_retry(now,bili::Http::max_range_retries));
     http.status=403;
     assert(!http.can_resume_range() && !http.defer_retry(now,1));
+    {
+        bili::Http stalled;
+        stalled.done=stalled.ranged=true;
+        assert(stalled.can_retry_empty_prefetch());
+        for(unsigned status:{403,429,200}){
+            stalled.status=status;assert(!stalled.can_retry_empty_prefetch());
+        }
+        for(unsigned status:{408,503,206}){
+            stalled.status=status;assert(stalled.can_retry_empty_prefetch());
+        }
+        stalled.used=1;assert(!stalled.can_retry_empty_prefetch());
+    }
     for (const char *range:{"bytes 103-105/200","bytes 100-102/200","bytes 103-105/201"}) {
         assert(http.begin(7,"https://video.example/track",permission,100,6,true,100));
         std::memcpy(const_cast<uint8_t*>(http.data()),"abc",3);

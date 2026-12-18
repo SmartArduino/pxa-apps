@@ -2866,7 +2866,9 @@ void cheatkeys(short snum)
                         if(k == -1) k = 9;
                         else if(k == 10) k = 0;
 
-                        if( p->gotweapon[k] && p->ammo_amount[k] > 0 )
+                        /* The boot is owned from spawn and never consumes ammo.
+                         * Cycling must not skip it when the pistol is the only gun. */
+                        if( p->gotweapon[k] && (k == KNEE_WEAPON || p->ammo_amount[k] > 0) )
                         {
                             if( k == SHRINKER_WEAPON && (p->subweapon&(1<<GROW_WEAPON)) )
                                 k = GROW_WEAPON;

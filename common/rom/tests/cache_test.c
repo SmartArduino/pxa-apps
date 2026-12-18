@@ -33,7 +33,43 @@ static void test_crc_slices(void){
         }
     }
 }
+#ifdef ROM_CACHE_TEST_ALLOCATION
+/* Link with --wrap=malloc to simulate fragmented heaps. */
+static int bank_limit=-1;
+void *__real_malloc(size_t);
+void *__wrap_malloc(size_t size){
+    if(size==65536 && bank_limit>=0){
+        if(!bank_limit)return NULL;
+        --bank_limit;
+    }
+    return __real_malloc(size);
+}
+static void allocation_failures(void){
+    source_t reader={0};
+    rom_source_t source={&reader,read_source,1024*1024,0};
+    rom_cache_t cache={0};
+    for(int banks=0;banks<=4;++banks){
+        bank_limit=banks;
+        bool ok=rom_cache_init(&cache,&source,2048,256*1024,48);
+        assert(ok==(banks>=2));
+        if(ok){
+            assert(cache.count==(unsigned)banks*32);
+            for(unsigned i=0;i<48;++i)rom_cache_get(&cache,i*2048,i);
+            for(unsigned i=48;i<512;++i){
+                uint8_t *p=rom_cache_get(&cache,i*2048,UINT32_MAX);
+                assert(p[11]==byte_at(i*2048+11));
+            }
+            assert(!cache.error);
+        }else assert(!cache.slots && !cache.lookup && !cache.count);
+        rom_cache_close(&cache);
+    }
+    bank_limit=-1;
+}
+#endif
 int main(void){
+#ifdef ROM_CACHE_TEST_ALLOCATION
+    allocation_failures();
+#endif
     source_t reader={0};rom_source_t source={&reader,read_source,64u*1024u*1024u+17u,0};
     rom_cache_t c={0};assert(!rom_cache_init(&c,&source,3000,65536,8));
     assert(rom_cache_init(&c,&source,4096,6*4096,8));
@@ -55,6 +91,30 @@ int main(void){
     uint64_t last=source.size&~UINT64_C(4095);uint8_t *p=rom_cache_get(&c,last,0);
     assert(p[16]==byte_at(last+16) && p[17]==255 && p[4095]==255);
     reader.fail=1;assert(rom_cache_get(&c,0,1)[100]==255 && c.error==3);rom_cache_close(&c);
+    /* Cross two 64 KiB allocations, including a short final bank and
+     * fragmented input. Never expose a partly filled or skipped page. */
+    source.size=39*4096+17;reader.fail=0;
+    assert(rom_cache_init(&c,&source,4096,40*4096,8));
+    uint8_t fragment[3073];
+    rom_cache_prime(&c,100,fragment,sizeof(fragment),1);
+    assert(!c.filled);
+    for(size_t at=0;at<source.size;){
+        size_t n=source.size-at;
+        if(n>sizeof(fragment))n=sizeof(fragment);
+        assert(!read_source(&reader,at,fragment,n));
+        rom_cache_prime(&c,at,fragment,n,1);at+=n;
+        assert(c.filled==(at==source.size ? 40 : at/4096));
+    }
+    calls=reader.calls;
+    for(unsigned k=0;k<40;k++){
+        uint32_t off=0;
+        p=rom_cache_get(&c,k*4096+11,UINT32_MAX);
+        assert(*p==byte_at(k*4096+11));
+        assert(rom_cache_locate(&c,p,&off) && off==k*4096+11);
+    }
+    assert(reader.calls==calls && !rom_cache_locate(&c,c.fault_page,NULL));
+    assert(p[6]==255 && !rom_cache_locate(&c,p+6,&calls));
+    rom_cache_close(&c);
     /* A very large requested budget must clamp before narrowing to u32. */
     source.size=4096;reader.fail=0;assert(rom_cache_init(&c,&source,4096,SIZE_MAX,1));assert(c.count==1);
     rom_cache_close(&c);

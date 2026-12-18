@@ -13,12 +13,26 @@ static rom_cache_t cartridge_cache;
 const rom_cache_t *gb_core_rom_cache(void){return &cartridge_cache;}
 bool gnuboy_rom_banked(void){return cartridge_cache.source.read!=NULL;}
 uint8_t *gnuboy_rom_window(unsigned bank,unsigned page,bool load){
-    uint64_t offset=(uint64_t)bank*16384+(page&3)*4096;
-    if(!load){
-        rom_cache_unpin(&cartridge_cache,page);
-        if(offset>=cartridge_cache.source.size || cartridge_cache.lookup[offset>>12]==UINT32_MAX)return NULL;
+    rom_cache_t *c=&cartridge_cache;
+    unsigned index=bank*4u+(page&3u);
+    /* Match the resident mapper: holes in a rounded-up cartridge return
+     * open bus. Only an actual storage failure should stop emulation. */
+    if(index>=c->pages || c->error){
+        rom_cache_unpin(c,page);
+        return c->fault_page;
     }
-    return rom_cache_get(&cartridge_cache,offset,page);
+    uint32_t slot=c->lookup[index];
+    if(slot!=UINT32_MAX && page<c->owner_count && c->owners[page]==slot){
+        /* RAM and VRAM switches also rebuild the map. Leave identical
+         * windows pinned instead of unpinning all eight pages each time. */
+        ++c->hits;
+        return c->slots[slot].data;
+    }
+    if(!load && slot==UINT32_MAX){
+        rom_cache_unpin(c,page);
+        return NULL;
+    }
+    return rom_cache_get(c,index*4096u,page);
 }
 
 
@@ -56,16 +70,7 @@ void gb_core_set_audio_enabled(bool enabled) {
 
 /* Existing frontend CRC semantics: standard IEEE CRC XOR the supplied seed. */
 uint32_t gb_port_crc32(uint32_t seed, const void *data, size_t size) {
-    static uint32_t table[256];
-    if (!data || !size) return seed;
-    if (!table[1]) for (unsigned i=0;i<256;++i) {
-        uint32_t value=i;
-        for (unsigned j=0;j<8;++j) value=(value>>1)^((0u-(value&1))&0xedb88320u);
-        table[i]=value;
-    }
-    const uint8_t *bytes=data;uint32_t crc=UINT32_MAX;
-    for (size_t i=0;i<size;++i) crc=(crc>>8)^table[(crc^bytes[i])&255];
-    return ~crc ^ seed;
+    return rom_crc32(0,data,size)^seed;
 }
 
 const char *gb_core_validate(const uint8_t *bytes, size_t size) {
@@ -87,10 +92,13 @@ void gb_core_close(void) {
     memset(&GB,0,sizeof(GB));loaded=false;ram_size=0;checksum=0;
     memset(video,0,sizeof(video));memset(title,0,sizeof(title));
 }
-static const char *load_cartridge(const uint8_t *bytes,size_t size,const rom_source_t *source,size_t budget) {
+static const char *load_cartridge(const uint8_t *bytes,size_t size,const rom_source_t *source,size_t budget,rom_cache_t *prepared) {
     const char *error=gb_core_validate(bytes,size);if(error)return error;
     gb_core_close();
-    if(source && !rom_cache_init(&cartridge_cache,source,4096,budget,8))return "Cannot allocate cartridge cache";
+    if(prepared){
+        cartridge_cache=*prepared;
+        memset(prepared,0,sizeof(*prepared));
+    }else if(source && !rom_cache_init(&cartridge_cache,source,4096,budget,8))return "Cannot allocate cartridge cache";
     if (gnuboy_init(GB_AUDIO_RATE,GB_AUDIO_STEREO_S16,GB_PIXEL_565_LE,NULL,NULL)) {
         gb_core_close();return "Failed to allocate the Game Boy board";
     }
@@ -110,15 +118,23 @@ static const char *load_cartridge(const uint8_t *bytes,size_t size,const rom_sou
     memcpy(title,bytes+0x134,length);title[length]=0;
     for(unsigned i=0;i<length;++i)if((uint8_t)title[i]<32 || (uint8_t)title[i]==255){title[i]=0;break;}
     if(!*title)memcpy(title,"UNNAMED",8);
-    checksum=source?source->checksum:gb_port_crc32(0,bytes,size);rtc_timestamp=wall_time();loaded=true;
+    checksum=source?cartridge_cache.source.checksum:gb_port_crc32(0,bytes,size);rtc_timestamp=wall_time();loaded=true;
     return NULL;
 }
 
-const char *gb_core_load(const uint8_t *bytes,size_t size){return load_cartridge(bytes,size,NULL,0);}
+const char *gb_core_load(const uint8_t *bytes,size_t size){return load_cartridge(bytes,size,NULL,0,NULL);}
 const char *gb_core_load_source(const rom_source_t *source,size_t budget){
     uint8_t header[512];
     if(!source || !rom_source_read(source,0,header,sizeof(header)))return "Cannot read cartridge header";
-    return load_cartridge(header,(size_t)source->size,source,budget);
+    return load_cartridge(header,(size_t)source->size,source,budget,NULL);
+}
+
+const char *gb_core_load_prepared(rom_cache_t *cache){
+    uint8_t header[512];
+    if(!cache || cache->page_size!=4096 || !cache->filled || cache->lookup[0]!=0)
+        return "Incomplete cartridge header";
+    memcpy(header,cache->slots[0].data,sizeof(header));
+    return load_cartridge(header,(size_t)cache->source.size,&cache->source,0,cache);
 }
 
 /* RTC uses wall time when read/written/saved; long running games sync once

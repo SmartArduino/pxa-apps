@@ -113,8 +113,10 @@ char** KeyFrameSlots[MAX_SLOTS];
 */
 #include <unordered_map>
 static std::unordered_map<void const*, uint32_t> ShapeSlots; // magic << 16 | slot
-#ifdef CNC_GAME_RA
 #include "pxa_shape_slots.h"
+static PxaFramePool<16384> SpriteFrames;
+static PxaFramePool<8192> TheaterFrames;
+#ifdef CNC_GAME_RA
 static PxaShapeSlotCache ShapeSlotCache;
 void Pxa_Shape_Slot_Stats(unsigned &hits,unsigned &misses) {
     hits=ShapeSlotCache.hits;misses=ShapeSlotCache.misses;
@@ -158,7 +160,9 @@ void Reset_Theater_Shapes(void)
     ** Delete any previously allocated slots
     */
     for (int i = THEATER_SLOT_START; i < TheaterSlotsUsed; i++) {
+#ifndef ESP_PLATFORM_CNC
         delete[] KeyFrameSlots[i];
+#endif
     }
 
 #ifdef ESP_PLATFORM_CNC
@@ -173,6 +177,9 @@ void Reset_Theater_Shapes(void)
         }
     }
 #endif
+#ifdef ESP_PLATFORM_CNC
+    TheaterFrames.reset();
+#endif
     TheaterShapeBufferPtr = TheaterShapeBufferStart;
     TotalTheaterShapes = 0;
     TheaterSlotsUsed = THEATER_SLOT_START;
@@ -181,10 +188,15 @@ void Reset_Theater_Shapes(void)
 void Reset_BigShapeBuffer(void)
 {
     for (int i = 0; i < TotalSlotsUsed; i++) {
+#ifndef ESP_PLATFORM_CNC
         delete[] KeyFrameSlots[i];
+#endif
         KeyFrameSlots[i] = NULL;
     }
 
+#ifdef ESP_PLATFORM_CNC
+    SpriteFrames.reset();
+#endif
     BigShapeBufferPtr = BigShapeBufferStart;
     TotalBigShapes = 0;
     TotalSlotsUsed = 0;
@@ -270,7 +282,7 @@ void Disable_Uncompressed_Shapes()
  *=============================================================================================*/
 void Enable_Uncompressed_Shapes()
 {
-    UseBigShapeBuffer = OriginalUseBigShapeBuffer;
+    UseBigShapeBuffer = OriginalUseBigShapeBuffer && !ReallocShapeBufferFlag;
 }
 
 #define FIXIT_SCORE_CRASH
@@ -350,6 +362,18 @@ uintptr_t Build_Frame(void const* dataptr, unsigned short framenumber, void* buf
         keyfr.y = shape_slot & 0xFFFF;
 #endif
         if (keyfr.x != CurrentUncompressMagicNum) {
+#ifdef ESP_PLATFORM_CNC
+            // No heap growth in the hot loop. Fall through to the original
+            // uncached decoder if either the frame table or slot range is full.
+            char** frames = IsTheaterShape
+                ? TheaterFrames.take(TheaterSlotsUsed, MAX_SLOTS, keyfr.frames)
+                : SpriteFrames.take(TotalSlotsUsed, THEATER_SLOT_START, keyfr.frames);
+            if (!frames) {
+                UseBigShapeBuffer = false;
+                ReallocShapeBufferFlag = true;
+                goto decode_frame;
+            }
+#endif
             keyfr.x = CurrentUncompressMagicNum;
             if (IsTheaterShape) {
                 keyfr.y = TheaterSlotsUsed;
@@ -371,8 +395,12 @@ uintptr_t Build_Frame(void const* dataptr, unsigned short framenumber, void* buf
             /*
             ** Allocate and clear the memory for the shape info
             */
+#ifdef ESP_PLATFORM_CNC
+            KeyFrameSlots[keyfr.y] = frames;
+#else
             KeyFrameSlots[keyfr.y] = new char*[keyfr.frames];
             memset(KeyFrameSlots[keyfr.y], 0, keyfr.frames * sizeof(char*));
+#endif
         }
 
         /*
@@ -388,6 +416,9 @@ uintptr_t Build_Frame(void const* dataptr, unsigned short framenumber, void* buf
         }
     }
 
+#ifdef ESP_PLATFORM_CNC
+decode_frame:
+#endif
     // calc buff size
     buffsize = keyfr.width * keyfr.height;
 

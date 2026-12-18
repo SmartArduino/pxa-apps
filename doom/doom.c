@@ -285,6 +285,9 @@ void port_game_main(void) {
         port_error("No DOOM IWAD found.\nPrepare doom1.wad and copy it to\nthe app's fixed SD media folder.");
 #endif
     }
+#ifdef PORT_FREEDOOM
+    port_loading_stage("Checking WAD directory");
+#endif
     validate_iwad(selected_wad);
     doom_set_print(print_message);doom_set_malloc(allocate,free);
     doom_set_file_io(game_open,game_close,game_read,game_write,game_seek,game_tell,game_eof);
@@ -298,6 +301,7 @@ void port_game_main(void) {
     doom_set_default_int("snd_channels",8);
     char *argv[]={"doom","-config","/data/default.cfg","-noserial",NULL};
 #ifdef PORT_FREEDOOM
+    port_loading_stage("Reading texture and sprite data");
     doom_init(4,argv,0);
     freedoom_menu_init();
     int bank_lump=W_CheckNumForName("GENMIDI");

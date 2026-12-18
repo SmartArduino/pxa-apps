@@ -99,8 +99,15 @@ typedef struct {int x,y,w,h; const char *label; int key;} Control;
 #define CONTROL_BEGIN 0
 #define CONTROL_END (sizeof(controls)/sizeof(controls[0]))
 #else
+/* Fullscreen hides the status bar, but a touch at its top edge can still
+ * start a system gesture. Keep both labels and hit boxes below that strip. */
+#if defined(PORT_DUKE_CONTROLLER) || defined(PORT_PAK_MEDIA_HANDLES)
+#define FPS_TOP_CONTROLS {16,20,44,30,"MENU",27}, {276,20,44,30,"WPN",'q'},
+#else
+#define FPS_TOP_CONTROLS {0,0,38,23,"MENU",27}, {280,0,40,24,"WPN",'q'},
+#endif
 #define CONTROL_DEFAULTS \
-  {0,0,38,23,"MENU",27}, {280,0,40,24,"WPN",'q'}, \
+  FPS_TOP_CONTROLS \
   {276,116,44,26,"USE",'e'}, {276,148,44,28,"JMP",' '}, \
   {268,192,52,48,"FIRE",200}, {280,0,40,24,"RMB",202} RTS_CONFIRM
 #define CONTROL_BEGIN (rts?5:0)
@@ -110,6 +117,7 @@ static const Control control_defaults[] = {CONTROL_DEFAULTS};
 static Control controls[] = {CONTROL_DEFAULTS};
 static int controls_visible = 1;
 #undef CONTROL_DEFAULTS
+#undef FPS_TOP_CONTROLS
 #undef RTS_CONFIRM
 static int clamp(int value,int low,int high) {
   return value<low?low:value>high?high:value;

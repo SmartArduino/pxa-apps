@@ -41,10 +41,17 @@ const char *emu_core_validate(const uint8_t *rom,size_t size);
 const char *emu_core_load(uint8_t *rom,size_t size);
 #include "../rom/rom_cache.h"
 const char *emu_core_load_source(const rom_source_t *source,size_t budget);
-#ifdef EMU_ROM_CACHE_PREFIX_BYTES
-/* Takes ownership even on error. A non-null bank contains the first
- * min(source->size, EMU_ROM_CACHE_PREFIX_BYTES) verified cartridge bytes. */
-const char *emu_core_load_verified_source(const rom_source_t *source,size_t budget,uint8_t *prefix);
+#ifdef EMU_ROM_BANK_BYTES
+/* Allocate before verification. The core owns the banks, even when a read
+ * is cancelled. A NULL destination selects the streaming scratch. */
+bool emu_core_prepare_rom(size_t bytes,size_t budget);
+/* Change capacity between frames. Release borrowed banks before snapshots. */
+void emu_core_set_gameplay_cache(bool playing);
+/* Called only on the start of a page with a writable transport prefix. */
+void emu_core_set_page_reader(rom_read_fn read);
+uint8_t *emu_core_rom_destination(size_t offset,size_t *bytes);
+void emu_core_scan_rom(const uint8_t *data,size_t bytes);
+const char *emu_core_load_verified_source(const rom_source_t *source);
 #endif
 const rom_cache_t *emu_core_rom_cache(void);
 void emu_core_close(void);

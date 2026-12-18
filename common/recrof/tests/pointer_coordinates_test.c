@@ -7,6 +7,16 @@ static int map(int px,int py,unsigned density,unsigned dw,unsigned dh,unsigned s
     return pxa_game_pointer_coordinates(px,py,density,dw,dh,320,240,scale,&x,&y);
 }
 int main(void) {
+#if defined(PORT_DUKE_CONTROLLER) || defined(PORT_PAK_MEDIA_HANDLES)
+    assert(!port_control_key_at(300,12,0));
+    assert(map(384,45,51200,320,240,1) && port_control_key_at(x,y,0)=='q');
+    assert(port_control_key_at(38,35,0)==27);
+    port_controls_safe_area(30,12,0,0);
+    assert(!port_control_key_at(300,25,0));
+    assert(port_control_key_at(300,45,0)=='q');
+    port_controls_safe_area(0,0,0,0);
+    assert(port_control_key_at(300,35,0)=='q');
+#endif
     assert(map(292,212,65536,320,240,1) && port_control_key_at(x,y,0)==200);
     assert(map(374,272,51200,320,240,1) && port_control_key_at(x,y,0)==200);
     assert(map(195,142,98304,320,240,1) && port_control_key_at(x,y,0)==200);

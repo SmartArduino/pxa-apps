@@ -919,8 +919,12 @@ const u32 spsr_masks[4] = { 0x00000000, 0x000000EF, 0xF0000000, 0xF00000EF };
 #define idle_poll(edge_pc, thumb) do { \
   u32 target=reg[REG_PC]; \
   if(cycles_remaining>0 && target<(edge_pc) && (edge_pc)-target<=((thumb)?16u:32u)) \
+  { \
+    s32 budget=cycles_remaining; \
     idle_poll_backedge(idle, edge_pc, thumb, \
-      (n_flag << 3) | (z_flag << 2) | (c_flag << 1) | v_flag, cycles_remaining); \
+      (n_flag << 3) | (z_flag << 2) | (c_flag << 1) | v_flag, budget); \
+    cycles_remaining=budget; \
+  } \
   else if(idle.branch==(edge_pc))idle.branch=~0u; \
 } while(0)
 
@@ -1147,7 +1151,7 @@ static inline bool transfer_wram_words(u32 address, u32 reglist, u32 count,
 }
 
 template<AccMode mode, bool writeback, bool sbit, AddrMode addr_mode>
-inline cpu_alert_type exec_arm_block_mem(u32 rn, u32 reglist, s32 &cycles_remaining) {
+inline cpu_alert_type exec_arm_block_mem_impl(u32 rn, u32 reglist, s32 &cycles_remaining) {
   cpu_alert_type cpu_alert = CPU_ALERT_NONE;
   // Register register usage stats.
   using_register(arm, rn, memory_base);
@@ -1206,8 +1210,20 @@ inline cpu_alert_type exec_arm_block_mem(u32 rn, u32 reglist, s32 &cycles_remain
   return cpu_alert;
 }
 
+/* Pass a short-lived budget to the block transfer. Taking the address of
+ * the dispatch loop's live counter would spill it for every instruction. */
+template<AccMode mode, bool writeback, bool sbit, AddrMode addr_mode>
+static inline __attribute__((always_inline)) cpu_alert_type exec_arm_block_mem(
+    u32 rn, u32 reglist, s32 &remaining)
+{
+  s32 budget=remaining;
+  cpu_alert_type alert=exec_arm_block_mem_impl<mode, writeback, sbit, addr_mode>(rn,reglist,budget);
+  remaining=budget;
+  return alert;
+}
+
 template<AccMode mode, AddrMode addr_mode>
-inline cpu_alert_type exec_thumb_block_mem(u32 rn, u32 reglist, s32 &cycles_remaining) {
+inline cpu_alert_type exec_thumb_block_mem_impl(u32 rn, u32 reglist, s32 &cycles_remaining) {
   cpu_alert_type cpu_alert = CPU_ALERT_NONE;
   // Register register usage stats.
   using_register(arm, rn, memory_base);
@@ -1265,6 +1281,18 @@ inline cpu_alert_type exec_thumb_block_mem(u32 rn, u32 reglist, s32 &cycles_rema
     reg[rn] = endaddr;
 
   return cpu_alert;
+}
+
+/* Pass a short-lived budget to the block transfer. Taking the address of
+ * the dispatch loop's live counter would spill it for every instruction. */
+template<AccMode mode, AddrMode addr_mode>
+static inline __attribute__((always_inline)) cpu_alert_type exec_thumb_block_mem(
+    u32 rn, u32 reglist, s32 &remaining)
+{
+  s32 budget=remaining;
+  cpu_alert_type alert=exec_thumb_block_mem_impl<mode, addr_mode>(rn,reglist,budget);
+  remaining=budget;
+  return alert;
 }
 
 #define arm_swap(type)                                                        \
@@ -1529,27 +1557,23 @@ void set_cpu_mode(cpu_mode_type new_mode)
   if(cpu_mode == new_mode)
      return;
 
-  if(new_mode == MODE_FIQ)
+  // R8-R12 share one bank across *all* non-FIQ modes. FIQ may
+  // return through a different mode than the one it interrupted.
+  if((cpu_mode == MODE_FIQ) != (new_mode == MODE_FIQ))
   {
-     for (u32 i = 8; i < 15; i++)
-        REG_MODE(cpu_mode)[i - 8] = reg[i];
-  }
-  else
-  {
-     REG_MODE(cpu_mode)[5] = reg[REG_SP];
-     REG_MODE(cpu_mode)[6] = reg[REG_LR];
+     u32 *out = REG_MODE(cpu_mode == MODE_FIQ ? MODE_FIQ : MODE_USER);
+     const u32 *in = REG_MODE(new_mode == MODE_FIQ ? MODE_FIQ : MODE_USER);
+     for (u32 i = 0; i < 5; i++)
+     {
+        out[i] = reg[8 + i];
+        reg[8 + i] = in[i];
+     }
   }
 
-  if(cpu_mode == MODE_FIQ)
-  {
-     for (u32 i = 8; i < 15; i++)
-        reg[i] = REG_MODE(new_mode)[i - 8];
-  }
-  else
-  {
-     reg[REG_SP] = REG_MODE(new_mode)[5];
-     reg[REG_LR] = REG_MODE(new_mode)[6];
-  }
+  REG_MODE(cpu_mode)[5] = reg[REG_SP];
+  REG_MODE(cpu_mode)[6] = reg[REG_LR];
+  reg[REG_SP] = REG_MODE(new_mode)[5];
+  reg[REG_LR] = REG_MODE(new_mode)[6];
 
   reg[CPU_MODE] = new_mode;
 }
@@ -1615,7 +1639,7 @@ u8 *memory_map_read [8 * 1024];
 u16 oam_ram[512];
 u16 palette_ram[512];
 u16 palette_ram_converted[512];
-u8 ewram[1024 * 256 * 2];
+u8 ewram[1024 * 256];
 u8 iwram[1024 * 32 * 2];
 u8 vram[1024 * 96];
 u16 io_registers[512];

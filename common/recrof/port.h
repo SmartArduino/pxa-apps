@@ -3,6 +3,12 @@
 #include <stdint.h>
 #include <string.h>
 #include "framebuffer.h"
+#if defined(PORT_CNC_MEDIA_HANDLES) || defined(PORT_PAK_MEDIA_HANDLES)
+#define PORT_ARCHIVE_HANDLES 1
+#endif
+#if defined(PORT_RTS) || defined(PORT_PAK_MEDIA_HANDLES) || defined(PORT_FREEDOOM)
+#define PORT_LOADING_FEEDBACK 1
+#endif
 #ifdef PXA_QUAKE_RENDER_PROBE
 /* Private comparison builds only; changed between completed frames. */
 extern unsigned port_render_probe_mode;

@@ -73,8 +73,9 @@ python3 -B local/pxa-apps/freedoom/tools/prepare-data.py --phase both \
 输出为 `local/app-output/doit-gamekit-2/pxa-freedoom.pxa`。其他芯片使用对应
 `--target esp32s3` / `esp32p4`。Host 需要 Core 2.1 main-loop、Window 0.5、
 Audio 0.10、FS 0.3 和 GameRender 1.2。启动时请求横屏并保持完整的 4:3 画面。
-应用预留 12 MiB pinned 线性内存，引擎 zone 为 8 MiB；Host、AOT 和音频仍需
-额外内存，适用于有足够 PSRAM 的设备。
+ESP32-S31 单架构包预留 11 MiB 线性内存，其他目标默认预留 12 MiB。
+引擎的 8 MiB zone 保持不变。预留区在启动时就占用 PSRAM，
+还需为 Host、AOT 代码、音频队列和显示缓冲留出空间。
 
 默认应用清单绑定签名的 Phase 2 资源包：先安装 `resources.pxa`，再安装
 `pxa-freedoom.pxa`。系统负责校验和挂载资源，不需要手动复制 WAD。
@@ -123,7 +124,7 @@ python3 -B local/pxa-apps/freedoom/tools/prepare-data.py --phase 2 \
 从 0.2.0 开始，直接播放原始 WAD 内的多轨 MIDI，并使用同一个 WAD 的 `GENMIDI`
 乐器库实时合成。标题、关卡、过关和结局随引擎选择切换曲目；需要重复的曲目按完整
 MIDI 时长循环，包含尾部静默。无需新增音乐资源、外部 SoundFont 或离线转码；原
-0.1.0 的资源包可继续复用，12 MiB 应用内存配置保持不变。
+0.1.0 的资源包可继续复用。
 Phase 1 第四章使用其独立的 `D_E4M1`…`D_E4M9` 曲目，覆盖经典引擎复用前三章
 音乐的选择规则。选项菜单使用 WAD 字体绘制扩展标签，避免按原版 Doom 图片宽度
 拼字导致 Freedoom 素材越界。

@@ -159,6 +159,7 @@ void port_game_main(void) {
       ms = 100;
     prev = now;
     uint64_t frame_start = port_time_us();
+    port_poll_input();
     Quake2_Frame(ms);
     frame_total_us += port_time_us() - frame_start;
     ++completed_frames;

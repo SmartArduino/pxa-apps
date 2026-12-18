@@ -12,6 +12,8 @@ extern "C" int32_t pxa_app_on_event(const uint8_t*,uint32_t);
 
 static unsigned frames,transactions,windows,keyboard_opens;
 static uint64_t request;
+static uint32_t stream_request,stream_writes,stream_closes;
+static constexpr uint64_t stream_handle=UINT64_C(0x1122334455667788);
 static uint32_t frame_background,bar_background;
 static bool reject_request,accent_visible;
 static std::vector<uint8_t> commands;
@@ -23,7 +25,13 @@ extern "C" int32_t pxa_call(uint32_t route,uint64_t token,const uint8_t* data,ui
         bar_background=pxa_load_u32(data+29);
         assert(bar_background==pxa_load_u32(data+37));
     }
+    if(service==PXA_CORE_SERVICE && op==PXA_CORE_CLOSE_HANDLE && size==8 &&
+       pxa_load_u64(data)==stream_handle)++stream_closes;
     if(service!=PXA_UI_SERVICE)return 0;
+    if(op==PXA_UI_CANVAS_STREAM_OPEN){
+        assert(size==12&&pxa_load_u32(data+8)==2);
+        stream_request=pxa_load_u32(data);
+    }
     if(op==12){
         assert(size==12&&pxa_load_u32(data)==PXA_UI_PRIMARY_SURFACE&&pxa_load_u32(data+4)==30&&data[8]==1);
         ++keyboard_opens;
@@ -50,7 +58,13 @@ extern "C" int32_t pxa_call(uint32_t route,uint64_t token,const uint8_t* data,ui
     }
     return 0;
 }
-extern "C" int32_t pxa_io(uint64_t,uint32_t,uint8_t*,uint32_t){return PXA_STATUS_WOULD_BLOCK;}
+extern "C" int32_t pxa_io(uint64_t h,uint32_t op,uint8_t* data,uint32_t size){
+    if(h!=stream_handle)return PXA_STATUS_WOULD_BLOCK;
+    assert(op==2&&size);
+    if(++stream_writes>1)return PXA_STATUS_WOULD_BLOCK;
+    commands.assign(data,data+size);
+    return int32_t(size);
+}
 
 static void event(uint16_t service,uint16_t op,uint64_t token,const uint8_t* payload,size_t length){
     std::array<uint8_t,128> packet{};
@@ -114,11 +128,29 @@ int main(int argc,char** argv){
     const auto first=dark?0x121b22ffu:0xf3ecd9ffu;
     theme(2,dark,changed_first,first);
     assert(frames==1&&windows==1&&frame_background==first&&bar_background==first&&accent_visible);
+    assert(stream_request);
+    const auto stale=stream_request;
     if(changed_first)theme(1,!dark,false,0xfe00feff);
     theme(2,dark,true,first);
     assert(frames==1&&windows==1);
     theme(3,!dark,true,0x748291ff);
     assert(frames==2&&windows==2&&frame_background==0x748291ff&&bar_background==frame_background);
+    if(!std::strcmp(mode,"stream")){
+        auto ready=[](uint32_t id){
+            uint8_t payload[16]{};
+            pxa_store_u32(payload,id);pxa_store_u64(payload+4,stream_handle);
+            event(PXA_UI_SERVICE,PXA_UI_CANVAS_STREAM_READY,0,payload,sizeof(payload));
+        };
+        assert(stale!=stream_request);
+        ready(stale);assert(stream_closes==1);
+        ready(stream_request);
+        controller(PXA_CONTROLLER_RIGHT);
+        assert(frames==3&&stream_writes==1&&stream_closes==1);
+        controller(0);controller(PXA_CONTROLLER_LEFT);
+        assert(frames==4&&stream_writes==2&&stream_closes==2);
+        controller(0);controller(PXA_CONTROLLER_RIGHT);
+        assert(frames==5&&stream_writes==2);
+    }
     if (!std::strcmp(mode,"controller")) {
         controller(PXA_CONTROLLER_A); // Open Search from the empty Home page.
         controller(PXA_CONTROLLER_A);

@@ -39,7 +39,7 @@ void md_rom_close(void){md_rom_active=false;rom_cache_close(&cache);}
 uint8_t *md_rom_pointer(size_t offset,unsigned owner){
     if(!md_rom_active)return Pico.rom+offset;
     unsigned index=offset<cache.source.size?cache.lookup[offset>>12]:UINT32_MAX;
-    if(owner==UINT32_MAX && index!=UINT32_MAX && !cache.error)return cache.data+(size_t)index*4096+(offset&4095);
+    if(owner==UINT32_MAX && index!=UINT32_MAX && !cache.error)return cache.slots[index].data+(offset&4095);
     return rom_cache_get(&cache,offset,owner);
 }
 void md_rom_map(unsigned start,unsigned end,size_t offset){

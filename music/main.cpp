@@ -72,6 +72,8 @@ int width = 320, height = 240;
 uint32_t last_buttons = 0;
 uint64_t ui_at = 0, render_ms = 0, render_count = 0, decode_ms = 0,
          decode_count = 0;
+bool empty_search = false, results_pending = false, simple_results = false;
+constexpr unsigned SearchInput = 20;
 char catalog_status[160] = "搜索你喜欢的声音。";
 char query[97]{}, draft[97]{}, message[160] = "尚未播放",
                                lyric_status[128] = "暂无歌词";
@@ -395,6 +397,8 @@ void save_favorite() {
 }
 
 void cancel_job() {
+  if (job == Search)
+    catalog("搜索已中断，请重新搜索。");
   cancel(job_token);
   close(job_handle);
   job = None;
@@ -414,9 +418,10 @@ void start_job(Job type, const char *url) {
       std::snprintf(discovery_status, sizeof(discovery_status),
                     "服务繁忙，请稍后刷新");
       dirty = true;
-    } else if (type == Search || type == Resolve) {
-      if (type == Resolve)
-        want_play = false;
+    } else if (type == Search) {
+      catalog("请求过于频繁，请稍后再试。");
+    } else if (type == Resolve) {
+      want_play = false;
       status("请求过于频繁，请稍后再试。");
     } else
       lyric_message("请求过于频繁，稍后可重新打开歌词。");
@@ -435,7 +440,9 @@ void start_job(Job type, const char *url) {
       std::snprintf(discovery_status, sizeof(discovery_status),
                     "无法联网，点击刷新重试");
       dirty = true;
-    } else
+    } else if (type == Search)
+      catalog("无法发起搜索，请检查网络。");
+    else
       status("无法发起网络请求。");
   }
 }
@@ -453,8 +460,6 @@ void choose(const Track &t, bool keep_queue) {
   // Reopening the current session must retain the queue, stream, cover,
   // decoder and paused/buffering/seek state. Automatic repeat still restarts.
   if (!keep_queue && have_current && want_play && current.id == t.id) {
-    if (view == 3)
-      scene.invalidate();
     view = 4;
     dirty = true;
     return;
@@ -492,11 +497,8 @@ void choose(const Track &t, bool keep_queue) {
                 "url?ids=%%5B%llu%%5D&br=128000",
                 (unsigned long long)t.id);
   start_job(Resolve, url);
-  if (!keep_queue) {
-    if (view == 3)
-      scene.invalidate();
+  if (!keep_queue)
     view = 4;
-  }
   status("正在获取播放地址…");
 }
 void next(int direction, bool automatic) {
@@ -555,7 +557,7 @@ void discovery_failed(const char *reason) {
 void search() {
   char encoded[385], url[513];
   if (!media::json::encode(draft, encoded, sizeof(encoded)) || !draft[0]) {
-    status("请输入歌曲或歌手名称。");
+    empty_search = dirty = true;
     return;
   }
   std::snprintf(query, sizeof(query), "%s", draft);
@@ -567,9 +569,11 @@ void search() {
   focus = 0;
   scroll.reset();
   view = 1;
-  scene.invalidate();
-  start_job(Search, url);
+  simple_results = false;
+  results_pending = true;
+  scene.count = 0;
   catalog("正在搜索…");
+  start_job(Search, url);
 }
 void job_failed(bool transport = false) {
   if (transport && job != None && job_retries < 2 && !background) {
@@ -642,6 +646,7 @@ void job_done() {
     log(trace);
   } else if (finished == Search) {
     count = music::parse_tracks(root, tracks, 12);
+    results_pending = true;
     catalog(count ? "搜索结果 · 点击歌曲播放"
                   : "没有找到歌曲，换个关键词试试。");
   } else if (finished == Resolve) {
@@ -1189,12 +1194,34 @@ void text_box(int x, int y, int w, int h, uint32_t c, uint8_t role,
                            text, length);
   scene.unclip();
 }
+// The editor is a sibling of the retained Canvas. Remove just that node so
+// submitting a search never replaces the Canvas under an active pointer/IME.
+bool remove_search_input() {
+  pxa_ui_transaction_t tx{};
+  const auto next = ++scene.generation;
+  if (!pxa_ui_transaction_begin(&tx, next, PXA_UI_TRANSACTION_PATCH,
+                                scene.scratch, sizeof(scene.scratch)) ||
+      !pxa_ui_remove(&tx, SearchInput) || !pxa_ui_transaction_commit(&tx)) {
+    if (tx.active)
+      pxa_ui_transaction_cancel(&tx);
+    return false;
+  }
+  scene.ui_generation = next;
+  return true;
+}
 void render(bool clock_update = false, bool lyrics_changed = false) {
   const auto render_begin = now();
   dirty = false;
   int w = width, h = height, m = scene.margin(w < 280 ? 12 : 16);
   bool compact = h < 210;
   pxa_canvas_dirty_rect_t lyric_area{};
+  if (scene.initialized && scene.input_mode && view != 3) {
+    if (!remove_search_input())
+      scene.invalidate(); // Recover with a complete surface if the patch failed.
+    scene.input_mode = false;
+  }
+  if (!scene.initialized)
+    scene.input_mode = false;
   scene.begin(w, h, Bg);
   if (w <= 0 || h <= 0) { scene.present(); return; }
   if (view == 4) {
@@ -1295,8 +1322,9 @@ void render(bool clock_update = false, bool lyrics_changed = false) {
     scene.text(44, 13, w - 60, "寻找下一首喜欢", Ink, 1);
     scene.text(m, 48, w - 2 * m, "歌曲 / 歌手", Muted);
     scene.pill(Submit, m, 111, w - 2 * m, "搜索", true, 0x8c6db3, Ink, Panel);
-    scene.text(m, 151, w - 2 * m, "公开曲库，部分歌曲可能需要平台会员。",
-               Muted);
+    scene.text(m, 151, w - 2 * m, empty_search ? "请输入歌曲或歌手名称。"
+               : "公开曲库，部分歌曲可能需要平台会员。",
+               empty_search ? Accent : Muted);
   } else {
     scene.text(m, 12, w - 2 * m, "声屿", Ink, 2);
     scene.text(m + 50, 17, 130, "S O N O R A", Muted);
@@ -1304,17 +1332,21 @@ void render(bool clock_update = false, bool lyrics_changed = false) {
       scene.icon("refresh", w - 59, 22, Muted);
       scene.hit(RefreshDiscovery, w - 78, 1, 36, 40);
     }
-    scene.search(w - 22, 23, Ink);
+    const bool simple = view == 1 && simple_results;
+    if (simple)
+      scene.text(w - 42, 14, 42, "搜索", Ink, 0, 1);
+    else
+      scene.search(w - 22, 23, Ink);
     scene.hit(SearchOpen, w - 42, 0, 42, 42);
     scene.pill(Home, m, 43, 69, "发现", view == 0, 0x8c6db3, Ink, Panel);
     scene.pill(FavoritesOpen, m + 76, 43, 69, "收藏", view == 2, 0x8c6db3, Ink,
                Panel);
-    char source_label[48];
+    char source_label[sizeof(query) + 24];
     std::snprintf(source_label, sizeof(source_label), "%s · %u",
                   view == 0   ? (job == Discover || discovery_pending ? "更新中"
                                  : discovery_cached                   ? "缓存"
                                                                       : "新歌")
-                  : view == 1 ? "搜索"
+                  : view == 1 ? query
                               : "收藏",
                   list_count());
     int label_width = std::max(0, w - 2 * m - 153);
@@ -1334,8 +1366,9 @@ void render(bool clock_update = false, bool lyrics_changed = false) {
                  8);
       if (selected)
         scene.rect(m, y + 10, 3, row - 20, Accent, 1);
-      artwork(m + 9, y + 7, row - 15, t.id, selected);
-      int tx = m + row + 3, tw = w - tx - m - 24;
+      if (!simple)
+        artwork(m + 9, y + 7, row - 15, t.id, selected);
+      int tx = m + (simple ? 9 : row + 3), tw = w - tx - m - 24;
       scene.text(tx, y + 5, tw, t.name, Ink, compact ? 0 : 1);
       char sub[180];
       std::snprintf(sub, sizeof(sub), "%s%s", t.artist,
@@ -1361,7 +1394,7 @@ void render(bool clock_update = false, bool lyrics_changed = false) {
     if (scroll.maximum > 0)
       scene.rect(w - 7, scroll.thumb_y(), 3, scroll.thumb_size(), Dim, 1);
     scene.line(m, h - 47, w - m, h - 47, 0x2e3948);
-    if (have_current)
+    if (have_current && !simple)
       artwork(m, h - 39, 30, current.id, true);
     else {
       scene.circle(m + 15, h - 24, 15, 0x29384a);
@@ -1380,16 +1413,19 @@ void render(bool clock_update = false, bool lyrics_changed = false) {
                Muted);
     scene.hit(ShowPlayer, m, h - 45, w - 2 * m - 40, 44);
     scene.circle(w - m - 14, h - 24, 16, Accent);
-    scene.play_icon(w - m - 14, h - 24, want_play && !paused, 0x222139);
+    if (simple)
+      scene.text(w - m - 30, h - 32, 32, want_play && !paused ? "暂停" : "播放",
+                 0x222139, 0, 1);
+    else
+      scene.play_icon(w - m - 14, h - 24, want_play && !paused, 0x222139);
     scene.hit(Play, w - m - 35, h - 45, 42, 44);
   }
-  bool fresh = !scene.initialized;
   // Clock updates redraw the progress and changed lyrics without repainting
   // the album art or transport controls.
   pxa_canvas_dirty_rect_t damage[] = {{scene.viewport.content.x,
       scene.viewport.content.y + h - 83, w, 37}, lyric_area};
   uint8_t damage_count = 0;
-  if (clock_update && h >= 83) {
+  if (clock_update && view >= 4 && h >= 83) {
     damage_count = 1;
     if (lyrics_changed && lyric_area.width > 0 && lyric_area.height > 0) {
       damage[1].x += scene.viewport.content.x;
@@ -1398,11 +1434,30 @@ void render(bool clock_update = false, bool lyrics_changed = false) {
     }
   }
   if (!scene.present(damage, damage_count)) {
+    // Hit regions were built with the rejected frame. Never allow a tap to
+    // start an invisible track. Retry without any image allocations first.
+    scene.count = 0;
+    touch_action = 0;
+    if (view == 1) {
+      results_pending = true;
+      if (simple_results)
+        scene.invalidate();
+      simple_results = true;
+    }
     dirty = true;
     log("MUSIC UI frame failed");
+    return;
   }
-  if (fresh && view == 3 && !scene.input(20, m, 68, w - 2 * m, draft, 96))
-    log("MUSIC search input failed");
+  if (view == 1)
+    results_pending = false;
+  if (view == 3 && !scene.input_mode && h >= 100 && w > 2 * m) {
+    scene.input_mode = scene.input(SearchInput, m, 68, w - 2 * m, draft, 96,
+                                   0x1b2533, 0xf5f1ea, true);
+    if (!scene.input_mode) {
+      dirty = true;
+      log("MUSIC search input failed");
+    }
+  }
   ui_at = now();
   render_ms += ui_at - render_begin;
   ++render_count;
@@ -1410,7 +1465,6 @@ void render(bool clock_update = false, bool lyrics_changed = false) {
   rendered_lyric = lyrics.current(display_position());
 }
 bool navigate_back() {
-  const unsigned previous_view = view;
   if (view == 5)
     view = 4;
   else if (view == 4)
@@ -1427,10 +1481,6 @@ bool navigate_back() {
   hold_seeking = scrub = false;
   touch_list = false;
   scroll.dragging = false;
-  // Only the search form owns native input nodes. Canvas-only pages reuse
-  // their surface, preserving pointer ownership and avoiding a full rebuild.
-  if (previous_view == 3 || view == 3)
-    scene.invalidate();
   dirty = true;
   return true;
 }
@@ -1467,32 +1517,27 @@ void click(unsigned id) {
     scroll.reset();
     if (view == 0)
       request_discovery();
-    scene.invalidate();
     dirty = true;
   } else if (id == SearchOpen) {
     if (view < 3) {
       if (view != 1)
         search_return_view = view;
     }
+    empty_search = false;
     view = 3;
-    scene.invalidate();
     dirty = true;
-  } else if (id == Submit)
+  } else if (id == Submit && view == 3)
     search();
   else if (id == ShowPlayer) {
     if (have_current) {
       if (view < 3) {
         player_return_view = view;
       }
-      if (view == 3)
-        scene.invalidate();
       view = 4;
       dirty = true;
     } else if (const Track *t = list(0))
       choose(*t);
   } else if (id == ShowLyrics) {
-    if (view == 3)
-      scene.invalidate();
     view = 5;
     lyric_shift = 0;
     dirty = true;
@@ -1558,19 +1603,22 @@ extern "C" int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
     if (pxa_permission_parse_acquire(&e, e.token, &r)) {
       if (r.status) {
         if (e.token == 1) {
-          bool discovering = job == Discover;
+          bool discovering = job == Discover, searching = job == Search;
           cancel_job();
           if (discovering)
             discovery_failed("请允许联网权限");
-          if (!discovering || want_play)
+          if (searching)
+            catalog("请允许联网权限后重新搜索。");
+          if ((!discovering && !searching) || want_play)
             fail("请允许联网权限后重试。");
         } else
           fail("请允许音频权限后重试。");
       } else if (e.token == 1) {
         net_permission = r.handle;
-        if (job != None && !job_token)
-          http(job_token, job_url, 0);
-        else if (want_play)
+        if (job != None && !job_token) {
+          if (!http(job_token, job_url, 0))
+            job_failed(true);
+        } else if (want_play)
           open_player();
       } else if (e.token == 2) {
         audio_permission = r.handle;
@@ -1735,11 +1783,17 @@ extern "C" int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
   if (pxa_ui_parse_environment_event(&e, &env))
     environment(env);
   pxa_ui_event_data_t ui{};
-  if (pxa_ui_parse_event(&e, &ui) && ui.node == 20 &&
-      ui.kind == PXA_UI_EVENT_TEXT_KIND &&
-      ui.generation == scene.ui_generation) {
-    pxa_ui_event_text(&ui, draft, sizeof(draft));
-    return PXA_EVENT_HANDLED;
+  if (pxa_ui_parse_event(&e, &ui) && ui.node == SearchInput &&
+      view == 3 && ui.generation == scene.ui_generation) {
+    if (ui.kind == PXA_UI_EVENT_TEXT_KIND) {
+      pxa_ui_event_text(&ui, draft, sizeof(draft));
+      if (!empty_search || !draft[0])
+        return PXA_EVENT_HANDLED;
+      empty_search = false;
+      dirty = true;
+    } else if (ui.kind == PXA_UI_EVENT_ACTION_KIND) {
+      click(Submit);
+    }
   }
   pxa_ui_pointer_data_t p{};
   if (pxa_ui_parse_pointer(&e, &p) && p.node == 2 &&
@@ -1796,7 +1850,7 @@ extern "C" int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
   if (pxa_ui_parse_controller(&e, &pad) && pad.controller == 0) {
     uint32_t pressed = pad.buttons & ~last_buttons;
     last_buttons = pad.connected ? pad.buttons : 0;
-    if (pressed & PXA_CONTROLLER_A) {
+    if ((pressed & PXA_CONTROLLER_A) && !(view == 1 && results_pending)) {
       if (view == 3)
         search();
       else if (view >= 4)
@@ -1804,7 +1858,7 @@ extern "C" int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
       else if (const Track *t = list(focus))
         choose(*t);
     }
-    if (pressed & PXA_CONTROLLER_START) {
+    if ((pressed & PXA_CONTROLLER_START) && !(view == 1 && results_pending)) {
       if (view == 3)
         search();
       else
@@ -1818,8 +1872,6 @@ extern "C" int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
     if (pressed & PXA_CONTROLLER_Y && have_current) {
       if (view < 3)
         player_return_view = view;
-      if (view == 3)
-        scene.invalidate();
       view = view == 5 ? 4 : 5;
       dirty = true;
       if (view == 5 && !lyrics.count && job == None)
@@ -1919,7 +1971,8 @@ extern "C" int32_t pxa_app_on_event(const uint8_t *data, uint32_t size) {
     }
   }
   if ((dirty || clock_update) && !background &&
-      (!scene.initialized || !audio_ready || now() - ui_at >= 33)) {
+      (!scene.initialized || scene.input_mode != (view == 3) || !audio_ready ||
+       now() - ui_at >= 33)) {
     // Tick events have already filled the PCM queue. Give playback the same
     // opportunity before rendering an input or service event.
     if (!clock_tick)

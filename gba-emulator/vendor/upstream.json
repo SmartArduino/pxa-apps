@@ -18,11 +18,21 @@
     "Express mapped read alignment in Wasm offsets and bounds-check out-of-bus block reads before indexing the page table",
     "Scan backup signatures in one pass with first-byte filtering, preserving unaligned and tail signatures and type precedence",
     "Optional deterministic frame-block benchmark with PCM/video/CPU checksums excluded from measured core time",
-    "Size the cartridge cache to the ROM and caller budget, up to 2 MiB, with a 1 MiB allocation fallback and lazy page fill",
+    "Fill independent 64 KiB banks during verification, stream signature detection across reads and reuse physical pages in bounded ROM mirrors",
     "Coalesce proven side-effect-free ARM/Thumb polling within one hardware-event slice, preserving the final partial iteration",
     "Fuse verified ARM interpolated/direct stereo mixing and endpoint/count-based copy sequences, reuse IWRAM validation until stores/events, and preserve bus cycles, NZCV, palette conversion, OAM dirty tracking and writable-code behavior",
     "Keep interpreter cycle budgets local until slice exit and share nontrivial ARM operand shifters while preserving inline immediate LSL",
     "Reject ordinary branches before polling analysis; prove short Thumb load/compare fixed points against current memory and NZCV at each event slice",
-    "Fuse checked halfword CpuSet loops within hardware-event budgets, preserving overlap order, mapping boundaries, fallback reads, palette/OAM effects and mirrored writable code"
+    "Fuse checked halfword CpuSet loops within hardware-event budgets, preserving overlap order, mapping boundaries, fallback reads, palette/OAM effects and mirrored writable code",
+    "Preserve the FIQ R8-R12 bank across exception modes and share the non-FIQ bank",
+    "Omit the native JIT EWRAM tag area and its DMA probes in the interpreter",
+    "Fuse checked ARM fill and affine lookup/store groups within mapped pages and event budgets",
+    "Resize the banked ROM cache between frames while preserving page aliases and eviction order, releasing temporary banks before snapshots",
+    "Fuse checked ARM LZ77 token setup, literals and overlapping backreferences within cycle, hook and memory mapping boundaries",
+    "Commit pending mixer samples only after a successful snapshot restore",
+    "Defer sequential Thumb PC stores and keep ARM flags and cycle budgets local across interpreter dispatch",
+    "Fuse stereo writeback and four-sample groups within verified IWRAM loops, ROM page boundaries and hardware event budgets",
+    "Reuse empty slots before reclaiming high addresses of the initial ROM scan, retaining the low code pages longer",
+    "Use UTC directly for WASI cartridge clocks without reading TZ from a host environment"
   ]
 }

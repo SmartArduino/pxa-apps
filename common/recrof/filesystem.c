@@ -31,16 +31,20 @@ void port_filesystem_loading_stats(void) {
 #ifdef PORT_RTS
 #include "missing_paths.h"
 static port_missing_paths_t missing_paths;
+#endif
+#ifdef PORT_LOADING_FEEDBACK
 static int loading_missing_cache;
-#ifdef PORT_CNC_MEDIA_HANDLES
+#ifdef PORT_ARCHIVE_HANDLES
 static void finish_media_loading(void);
 #endif
 void port_filesystem_loading_cache(int active) {
   active=!!active;
   if(loading_missing_cache==active)return;
   loading_missing_cache=active;
+#ifdef PORT_RTS
   memset(&missing_paths,0,sizeof(missing_paths));
-#ifdef PORT_CNC_MEDIA_HANDLES
+#endif
+#ifdef PORT_ARCHIVE_HANDLES
   if(!active)finish_media_loading();
 #endif
 }
@@ -52,6 +56,9 @@ uint64_t port_filesystem_revision(void) { return namespace_revision; }
 #endif
 static struct File {
   uint64_t handle,features,read_cookie;
+#ifdef PORT_ARCHIVE_HANDLES
+  uint64_t opened_revision;
+#endif
   int used, eof, error, asset, external;
   uint32_t size;
   long position;
@@ -77,6 +84,10 @@ extern const char *port_asset_directory(const char *path);
 extern int port_asset_file(const char *path,uint32_t *offset,uint32_t *bytes);
 extern const uint32_t port_asset_archive_size;
 #endif
+/* The transport maximum can be 32 KiB. Keep random archive reads and the
+ * stack packet bounded even as newer Hosts allow larger bulk transfers. */
+#define PORT_READ_PAGE_BYTES 4096u
+_Static_assert(PORT_READ_PAGE_BYTES <= PXA_FS_READ_AT_MAX_BYTES, "read-at packet too large");
 /* Two pages amortize small INI/header reads without per-file buffers. Signed
  * assets reuse pages across close/reopen; read-only SD pages belong to one
  * open handle and are invalidated on close. Private reads are uncached. */
@@ -84,8 +95,18 @@ static struct {
   uint64_t external_handle;
   char path[256];
   uint32_t offset, bytes, age;
-  uint8_t data[PXA_FS_READ_AT_MAX_BYTES>PXA_ASSETS_READ_MAX_BYTES ?
-               PXA_FS_READ_AT_MAX_BYTES:PXA_ASSETS_READ_MAX_BYTES];
+#ifdef PORT_ARCHIVE_READ_AHEAD
+  /* The header is part of the READ_AT destination. Fill the victim directly,
+   * never through a large C stack buffer. The asset path uses the same data. */
+  union {
+    struct { uint8_t header[24], data[8192]; };
+    uint8_t packet[24+8192];
+  };
+  _Static_assert(PXA_ASSETS_READ_MAX_BYTES<=8192, "asset page too large");
+#else
+  uint8_t data[PORT_READ_PAGE_BYTES>PXA_ASSETS_READ_MAX_BYTES ?
+               PORT_READ_PAGE_BYTES:PXA_ASSETS_READ_MAX_BYTES];
+#endif
 } read_cache[2];
 static uint32_t cache_age;
 static unsigned cached_reads;
@@ -97,11 +118,13 @@ static void invalidate_external_page(uint64_t handle) {
   for(unsigned i=0;i<2;++i)
     if(read_cache[i].external_handle==handle)read_cache[i].bytes=0;
 }
-#ifdef PORT_CNC_MEDIA_HANDLES
-#ifndef PORT_RTS
-#error "RTS archive reuse requires tracked private namespace mutations"
+#ifdef PORT_ARCHIVE_HANDLES
+#ifdef PORT_PAK_MEDIA_HANDLES
+#define PORT_ARCHIVE_SUFFIX ".pak"
+#else
+#define PORT_ARCHIVE_SUFFIX ".mix"
 #endif
-/* Startup repeatedly revisits the same read-only MIX archives, often seconds
+/* Startup repeatedly revisits the same read-only archives, often seconds
  * apart. Keep that bounded working set until its first real frame; gameplay
  * retains the short idle lifetime. Private mutations invalidate both modes. */
 #ifndef PORT_CNC_MEDIA_CACHE_SLOTS
@@ -130,6 +153,7 @@ static int reuse_media_handle(const char *path,struct File *file) {
   expire_media_handles(port_time_us());
   for(unsigned i=0;i<PORT_CNC_MEDIA_CACHE_SLOTS;++i)if(media_handles[i].handle && !strcmp(media_handles[i].path,path)) {
     memset(file,0,sizeof(*file));file->used=file->external=1;
+    file->opened_revision=namespace_revision;
     file->handle=media_handles[i].handle;file->features=media_handles[i].features;
     file->read_cookie=media_handles[i].cookie;file->size=media_handles[i].size;
     strcpy(file->asset_path,path);media_handles[i].handle=0;return 1;
@@ -138,8 +162,9 @@ static int reuse_media_handle(const char *path,struct File *file) {
 }
 static int retain_media_handle(struct File *file) {
   size_t length=strlen(file->asset_path);
-  if(file->error || !(file->features&PXA_FS_FILE_FEATURE_READ_AT) ||
-      length<4 || strcmp(file->asset_path+length-4,".mix"))return 0;
+  if(file->error || file->opened_revision!=namespace_revision ||
+      !(file->features&PXA_FS_FILE_FEATURE_READ_AT) ||
+      length<4 || strcmp(file->asset_path+length-4,PORT_ARCHIVE_SUFFIX))return 0;
   uint64_t now=port_time_us();expire_media_handles(now);
   unsigned victim=0;
   for(unsigned i=0;i<PORT_CNC_MEDIA_CACHE_SLOTS;++i)
@@ -342,7 +367,7 @@ static int openfile(const char *name, uint32_t flags) {
     errno = EMFILE;
     return -1;
   }
-#ifdef PORT_CNC_MEDIA_HANDLES
+#ifdef PORT_ARCHIVE_HANDLES
   if(flags==PXA_FS_OPEN_READ && reuse_media_handle(p,&files[i]))return i+FD_BASE;
 #endif
   uint8_t packet[320];
@@ -367,6 +392,9 @@ static int openfile(const char *name, uint32_t flags) {
       uint64_t external_handle,features;uint32_t external_size;
       if(port_external_open(p,&external_handle,&external_size,&features)) {
         memset(&files[i],0,sizeof(files[i]));files[i].used=files[i].external=1;
+#ifdef PORT_ARCHIVE_HANDLES
+        files[i].opened_revision=namespace_revision;
+#endif
         files[i].handle=external_handle;files[i].size=external_size;files[i].features=features;
         strcpy(files[i].asset_path,p);
         return i+FD_BASE;
@@ -419,7 +447,7 @@ int __wrap_close(int fd) {
     return -1;
   }
   int retained=0;
-#ifdef PORT_CNC_MEDIA_HANDLES
+#ifdef PORT_ARCHIVE_HANDLES
   if(f->external)retained=retain_media_handle(f);
 #endif
   if (!f->asset && !retained)
@@ -456,7 +484,8 @@ ssize_t __wrap_read(int fd, void *p, size_t n) {
             !strcmp(read_cache[i].path,f->asset_path) &&
             absolute>=read_cache[i].offset &&
             absolute-read_cache[i].offset<read_cache[i].bytes) hit=i;
-        if(read_cache[i].age<read_cache[victim].age)victim=i;
+        if(!read_cache[i].bytes || (read_cache[victim].bytes &&
+            read_cache[i].age<read_cache[victim].age))victim=i;
       }
       if(hit>=0) {
         uint32_t within=absolute-read_cache[hit].offset;
@@ -512,7 +541,57 @@ ssize_t __wrap_read(int fd, void *p, size_t n) {
     return done;
   }
   if(f->external && (f->features & PXA_FS_FILE_FEATURE_READ_AT)) {
-    uint8_t packet[24+PXA_FS_READ_AT_MAX_BYTES];
+#ifdef PORT_ARCHIVE_READ_AHEAD
+    /* PAK/WAD/MIX readers often fetch a header, seek and request a bigger
+     * payload that overlaps it. Check the cache for every size. Prefetch
+     * adjacent data only on small or sequential reads. Older Hosts expose
+     * a 4 KiB limit. This loop does not retain a page across an event pump. */
+    uint32_t limit=port_external_read_limit();
+    if(limit>sizeof(read_cache[0].data))limit=sizeof(read_cache[0].data);
+    while(done<n) {
+      if((uint32_t)f->position>=f->size){f->eof=1;break;}
+      unsigned victim=0;
+      int hit=-1,sequential=0;
+      const uint32_t pos=(uint32_t)f->position;
+      for(unsigned i=0;i<2;++i) {
+        if(read_cache[i].bytes && read_cache[i].external_handle==f->handle &&
+           pos>=read_cache[i].offset) {
+          const uint32_t relative=pos-read_cache[i].offset;
+          if(relative<read_cache[i].bytes)hit=(int)i;
+          if(relative==read_cache[i].bytes)sequential=1;
+        }
+        if(!read_cache[i].bytes || (read_cache[victim].bytes &&
+            read_cache[i].age<read_cache[victim].age))victim=i;
+      }
+      if(hit<0) {
+        const uint32_t offset=pos & ~511u;
+        uint32_t count=limit;
+        if(!sequential && n-done<PORT_READ_PAGE_BYTES) {
+          count=(uint32_t)(n-done)+(pos-offset);
+          count=(count+511u)&~511u;
+          if(count<PORT_READ_PAGE_BYTES && n-done<512)count=PORT_READ_PAGE_BYTES;
+          if(count>limit)count=limit;
+        }
+        if(count>f->size-offset)count=f->size-offset;
+        read_cache[victim].bytes=0;
+        int r=pxa_fs_read_at(f->handle,offset,++f->read_cookie,read_cache[victim].packet,24+count);
+        if(r<=0 || (uint32_t)r>count || pos-offset>=(uint32_t)r) {
+          f->error=1;errno=EIO;return done?(ssize_t)done:-1;
+        }
+        read_cache[victim].external_handle=f->handle;
+        read_cache[victim].offset=offset;read_cache[victim].bytes=(uint32_t)r;
+      }
+      unsigned page=hit<0?victim:(unsigned)hit;
+      uint32_t within=pos-read_cache[page].offset;
+      size_t count=read_cache[page].bytes-within;
+      if(count>n-done)count=n-done;
+      port_copy_read((uint8_t *)p+done,read_cache[page].data+within,count);
+      f->position+=count;done+=count;read_cache[page].age=++cache_age;
+      if(hit>=0)cached_read_cooperate();
+      else if(port_cooperate_due(port_time_us(),PORT_COOPERATE_BUDGET_US))port_sleep(0);
+    }
+#else
+    uint8_t packet[24+PORT_READ_PAGE_BYTES];
     while(done<n) {
       if((uint32_t)f->position>=f->size){f->eof=1;break;}
       if(n-done<512) {
@@ -521,7 +600,8 @@ ssize_t __wrap_read(int fd, void *p, size_t n) {
           if(read_cache[i].bytes && read_cache[i].external_handle==f->handle &&
              (uint32_t)f->position>=read_cache[i].offset &&
              (uint32_t)f->position-read_cache[i].offset<read_cache[i].bytes)hit=i;
-          if(read_cache[i].age<read_cache[victim].age)victim=i;
+          if(!read_cache[i].bytes || (read_cache[victim].bytes &&
+            read_cache[i].age<read_cache[victim].age))victim=i;
         }
         if(hit>=0) {
           uint32_t within=(uint32_t)f->position-read_cache[hit].offset;
@@ -530,9 +610,9 @@ ssize_t __wrap_read(int fd, void *p, size_t n) {
           f->position+=count;done+=count;read_cache[hit].age=++cache_age;
           cached_read_cooperate();continue;
         }
-        uint32_t offset=(uint32_t)f->position/PXA_FS_READ_AT_MAX_BYTES*PXA_FS_READ_AT_MAX_BYTES;
+        uint32_t offset=(uint32_t)f->position/PORT_READ_PAGE_BYTES*PORT_READ_PAGE_BYTES;
         uint32_t count=f->size-offset;
-        if(count>PXA_FS_READ_AT_MAX_BYTES)count=PXA_FS_READ_AT_MAX_BYTES;
+        if(count>PORT_READ_PAGE_BYTES)count=PORT_READ_PAGE_BYTES;
         int r=pxa_fs_read_at(f->handle,offset,++f->read_cookie,packet,24+count);
         if(r<=0 || (uint32_t)r>count || (uint32_t)f->position-offset>=(uint32_t)r) {
           f->error=1;errno=EIO;return done?(ssize_t)done:-1;
@@ -544,13 +624,14 @@ ssize_t __wrap_read(int fd, void *p, size_t n) {
         if(port_cooperate_due(port_time_us(),PORT_COOPERATE_BUDGET_US))port_sleep(0);
         continue;
       }
-      uint32_t count=n-done>4096 ? 4096 : n-done;
+      uint32_t count=n-done>PORT_READ_PAGE_BYTES ? PORT_READ_PAGE_BYTES : n-done;
       int r=pxa_fs_read_at(f->handle,f->position,++f->read_cookie,packet,24+count);
       if(r<0) {f->error=1;errno=EIO;return done?(ssize_t)done:-1;}
       port_copy_read((uint8_t *)p+done,packet+24,r);done+=r;f->position+=r;
       if(port_cooperate_due(port_time_us(),PORT_COOPERATE_BUDGET_US))port_sleep(0);
       if(!r) {f->eof=1;break;}
     }
+#endif
     return done;
   }
   while (done < n) {

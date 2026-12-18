@@ -29,6 +29,42 @@ static Buffer fragment(int32_t relative) {
     return result;
 }
 int main() {
+    using bili::opening_prefetch_delay_ms;
+    assert(opening_prefetch_delay_ms(10000000,30000000,2200,500000,500000)==3500);
+    assert(opening_prefetch_delay_ms(10000000,30000000,3000,500000,500000)==2500);
+    assert(!opening_prefetch_delay_ms(10000000,30000000,4500,500000,500000));
+    assert(!opening_prefetch_delay_ms(10000000,30000000,3000,200000,500000));
+    assert(!opening_prefetch_delay_ms(5000000,30000000,1000,500000,500000));
+    assert(!opening_prefetch_delay_ms(10000000,8000000,1000,500000,500000));
+    assert(!opening_prefetch_delay_ms(10000000,30000000,1000,0,500000));
+    assert(!opening_prefetch_delay_ms(10000000,30000000,0,500000,500000));
+    assert(!opening_prefetch_delay_ms(10000000,30000000,UINT64_MAX,500000,500000));
+    bili::Track buffered{};
+    buffered.samples={{10,19000000,10,20000},{20,29000000,12,20000}};
+    auto urgent=[&](uint64_t video_end,uint64_t audio_end,size_t bytes,size_t received) {
+        return bili::urgent_video_range(19000000,video_end,audio_end,bytes,buffered,0,10,received);
+    };
+    assert(urgent(20000000,29000000,371884,22));
+    assert(urgent(18500000,29000000,371884,22));
+    assert(!urgent(20000000,28999999,371884,22));
+    assert(!urgent(20000000,29000000,371884,21));
+    assert(!urgent(22000001,29000000,371884,22));
+    assert(!urgent(20000000,29000000,384*1024+1,22));
+    assert(!urgent(UINT64_MAX,29000000,371884,22));
+    assert(!urgent(20000000,UINT64_MAX,371884,22));
+    // One HTTPS slot, 3-5 s of video left and a 30 s opening AAC window.
+    assert(urgent(22000000,29000000,371884,22));
+    assert(!urgent(23000000,31000000,371884,22)); // index extends beyond downloaded AAC
+    buffered.samples.push_back({32,31000000,8,20000});
+    assert(urgent(23000000,32000000,371884,30));
+    assert(urgent(24000000,31000000,384*1024,30));
+    assert(!urgent(24000001,31000000,371884,30));
+    assert(!urgent(23000000,30999999,371884,30));
+    assert(!urgent(23000000,31000000,371884,29));
+    assert(!urgent(23000000,31000000,384*1024+1,30));
+    assert(!urgent(23000000,31000000,0,30));
+    assert(!bili::urgent_video_range(UINT64_MAX-1000,UINT64_MAX-500,UINT64_MAX-1,
+                                    371884,buffered,0,10,30));
     bili::DashStream stream;
     const char manifest[]=R"({"baseUrl":"https://p2p.example.com/media", "backupUrl":[
         "https://edge.bilivideo.com/media", "https://backup.bilivideo.com/media"],
@@ -45,7 +81,12 @@ int main() {
     auto slow=stream;
     // Never skip to an unverified segment, even with several seconds of lag.
     assert(bili::dash_video_request_index(slow,4500000,500000)==0);
+    assert(bili::dash_catchup_index(slow,6400000,1)==0);
     slow.segments[1].random_access=true;
+    assert(bili::dash_catchup_index(slow,5100000,1)==0);
+    assert(bili::dash_catchup_index(slow,6400000,1)==1);
+    assert(bili::dash_catchup_index(slow,6400000,2)==0);
+    assert(bili::dash_catchup_index(slow,5000000,0)==1);
     assert(bili::dash_video_request_index(slow,2499999,500000)==0);
     assert(bili::dash_video_request_index(slow,2500000,500000)==1);
     assert(bili::dash_video_request_index(slow,4500000,4000000)==0);
@@ -119,6 +160,12 @@ int main() {
     assert(bili::dash_cached_seek_sample(video_cache, second, 5000000, 2000, 2048) == 3);
     video_cache.sync_samples = {0, 2};
     assert(bili::dash_cached_seek_sample(video_cache, second, 5000000, 912, 3072) == 3);
+    bili::DashStream mirror;
+    mirror.url="https://example.com/a";
+    assert(!mirror.retry_init());
+    mirror.backup_url="https://example.com/b";
+    assert(mirror.retry_init()&&mirror.url=="https://example.com/b");
+    assert(!mirror.retry_init()&&mirror.url=="https://example.com/b");
     bili::Track audio_cache;
     audio_cache.samples = {{1000, 0, 10, 1}, {2100, 5000000, 10, 1}, {2200, 5020000, 10, 1}};
     assert(bili::dash_cached_seek_sample(audio_cache, second, 5000100, 1936, 2048) == 2);
@@ -138,6 +185,11 @@ int main() {
     probe[offset]=2;
     probe[offset+1]=0x65;
     assert(bili::starts_with_idr(probe,stream,track));
+    auto prefix_idr=bili::Bytes(probe).first(offset+3);
+    assert(bili::starts_with_idr(prefix_idr,stream,track,probe.size()));
+    assert(!bili::starts_with_idr(prefix_idr,stream,track,probe.size()-1));
+    for (size_t bytes=0;bytes<offset+3;++bytes)
+        assert(!bili::starts_with_idr(prefix_idr.first(bytes),stream,track,probe.size()));
     probe[offset+1]=0x41;
     assert(!bili::starts_with_idr(probe,stream,track));
     probe[offset+1]=0x05;

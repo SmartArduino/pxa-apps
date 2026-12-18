@@ -35,7 +35,7 @@ inline std::string plain_title(std::string_view s) {
     }
     return out;
 }
-enum class PictureSize { original, small, regular, avatar };
+enum class PictureSize { original, small, regular, avatar, compact_card };
 inline std::string_view picture_path(std::string_view input) {
     if(input.starts_with("https://"))input.remove_prefix(8);
     else if(input.starts_with("http://"))input.remove_prefix(7);
@@ -52,7 +52,8 @@ inline bool picture_url(std::string_view input,char *out,size_t capacity,Picture
     if(input.find_first_of("\r\n\t\\?#@")!=std::string_view::npos)return false;
     constexpr std::string_view prefix="https://";
     std::string_view suffix;
-    if(size==PictureSize::small)suffix="@160w_90h_1c.jpg";
+    if(size==PictureSize::compact_card)suffix="@144w_80h_1c.jpg";
+    else if(size==PictureSize::small)suffix="@160w_90h_1c.jpg";
     else if(size==PictureSize::regular)suffix="@320w_180h_1c.jpg";
     else if(size==PictureSize::avatar)suffix="@64w_64h_1c.jpg";
     const size_t tail=suffix.size();

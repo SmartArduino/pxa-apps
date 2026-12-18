@@ -24,8 +24,8 @@ static void map_keys(const port_controller_t *pad, int rts, uint8_t keys[256]) {
        * SELECT release as use, so starting a chord cannot also open a door. */
       if (b & PXA_CONTROLLER_SELECT) {
         keys[PORT_PAD_WEAPON_MODIFIER] = 1;
-        if (b & PXA_CONTROLLER_R) keys[PORT_PAD_NEXT_WEAPON] = 1;
-        else if (b & PXA_CONTROLLER_L) keys[PORT_PAD_PREVIOUS_WEAPON] = 1;
+        if (b & (PXA_CONTROLLER_R | PXA_CONTROLLER_X)) keys[PORT_PAD_NEXT_WEAPON] = 1;
+        else if (b & (PXA_CONTROLLER_L | PXA_CONTROLLER_B)) keys[PORT_PAD_PREVIOUS_WEAPON] = 1;
       } else {
         if (b & PXA_CONTROLLER_R) keys[200] = 1;
         if (b & PXA_CONTROLLER_L) keys[' '] = 1;
@@ -71,10 +71,11 @@ int port_controller_state(port_controller_t *pad, unsigned controller,
       PXA_CONTROLLER_A | PXA_CONTROLLER_B | PXA_CONTROLLER_X | PXA_CONTROLLER_Y;
   const uint32_t motion_changed = (buttons ^ pad->buttons) & motion_buttons;
 #ifdef PORT_DUKE_CONTROLLER
-  /* Releasing SELECT before its shoulder must not start shooting/jumping.
-   * Require that shoulder to be released before it becomes a normal action. */
+  /* Releasing SELECT first must not fire, jump or tilt the view. Wait for
+   * the other half of the chord to be released before restoring its action. */
   if ((pad->buttons & PXA_CONTROLLER_SELECT) && !(buttons & PXA_CONTROLLER_SELECT))
-    pad->blocked |= buttons & (PXA_CONTROLLER_L | PXA_CONTROLLER_R);
+    pad->blocked |= buttons & (PXA_CONTROLLER_L | PXA_CONTROLLER_R |
+                              PXA_CONTROLLER_X | PXA_CONTROLLER_B);
 #endif
   pad->menu = !!menu;
   pad->initialized = 1;
@@ -110,6 +111,10 @@ port_controller_motion_t port_controller_advance(port_controller_t *pad,
   int y = rts ? !!(b & PXA_CONTROLLER_DOWN) - !!(b & PXA_CONTROLLER_UP) :
       !!(b & PXA_CONTROLLER_B) - !!(b & PXA_CONTROLLER_X);
   if (!rts && pad->menu) x = y = 0;
+#ifdef PORT_DUKE_CONTROLLER
+  /* SELECT+X/B also works on pads without shoulder buttons. */
+  if (!rts && (b & PXA_CONTROLLER_SELECT)) y = 0;
+#endif
   const int rate = rts ? ((b & PXA_CONTROLLER_R) ? 240 : 120) : 600;
   const int pitch_rate = rts ? rate : 300;
   int32_t dx = (int32_t)elapsed * rate * x + (x ? pad->remainder_x : 0);

@@ -13,19 +13,22 @@
     1
   ],
   "id": "pxa-freedoom",
-  "version": "0.2.3",
+  "version": "0.2.5",
   "name": "Freedoom",
   "description": "Freedoom Phase 1 / Phase 2 with MIDI background music, sound effects, touch/controller input and private saves",
   "publisher": {
     "handle": "lucinhu",
     "display_name": "lucinhu"
   },
-  "release_sequence": 5,
+  "release_sequence": 7,
   "build": {
     "system": "cmake",
     "source_dir": ".",
     "linear_memory": {
       "maximum_bytes": 12582912,
+      "maximum_bytes_by_target": {
+        "esp32s31": 11534336
+      },
       "pinned": true
     }
   },

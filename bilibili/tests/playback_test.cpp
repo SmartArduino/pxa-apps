@@ -121,6 +121,9 @@ int main() {
     assert(bili::duration(t)==12000);t.sync_samples.clear();assert(bili::keyframe(t,7000)==7);
     const uint8_t data[32]{};bili::Sample s{116,0,8,0};
     assert(bili::window(s,100,data,32)==data+16);
+    uint8_t owned[32]{};
+    uint8_t *packet=bili::window(s,100,owned,32);
+    assert(packet==owned+16 && !bili::window(s,100,owned,23));
     assert(!bili::window(s,100,data,23) && !bili::window(s,UINT64_MAX,data,32));
     assert(bili::requested(s,100,24) && !bili::requested(s,117,32));
     s.offset=UINT64_MAX-2;s.size=8;assert(!bili::requested(s,UINT64_MAX-4,8));

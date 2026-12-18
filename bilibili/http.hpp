@@ -103,6 +103,10 @@ struct Http {
     bool has_range_prefix() const {
         return ranged && range_total && used && used<limit && have_headers && status==206;
     }
+    bool can_retry_empty_prefetch() const {
+        return done && ranged && !used &&
+            (!status || status==206 || status==408 || status>=500);
+    }
     bool can_resume_range() const {
         return !active && ranged && used<limit && capacity>=limit &&
             (!status || status>=500 || (status==206 && have_headers));

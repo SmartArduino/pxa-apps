@@ -1163,10 +1163,10 @@ int	paged_total;
 
 void Com_PageInMemory (byte *buffer, int size)
 {
-	int		i;
-
-	for (i=size-1 ; i>0 ; i-=4096)
-		paged_total += buffer[i];
+	// PXA's arena is resident. A half-resolution wall's pixel block can
+	// be much shorter than the logical width * height supplied by the PC.
+	(void)buffer;
+	(void)size;
 }
 
 

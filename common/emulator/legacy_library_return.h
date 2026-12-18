@@ -9,6 +9,7 @@ static unsigned rom_load_reply(const pxa_event_t *event) {
         case T_ROM:
         case T_ROM + 100:
         case T_ROM + 101:
+        case T_ROM_REWIND:
         case T_SAVE_READ:
             return (unsigned)event->token;
         default:

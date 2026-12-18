@@ -72,6 +72,26 @@ int main(void) {
     assert(!idle.unchanged_pictures);
 #endif
 
+#ifdef EMU_PACER_SLOW_FRAME_US
+    /* Keep both sides of the tradeoff: painting every step makes input
+     * lag worse, while skipping too much causes visible scrolling stalls. */
+    cadence_t movement=simulate(31000,19000,1500,1,1);
+    assert(movement.draws>=285 && movement.frames>=510);
+    emu_pacer_t burst;emu_pacer_reset(&burst);
+    burst.feedback=4;burst.draw_us=EMU_PACER_VISIBLE_BUDGET_US-22000;burst.skip_us=19000;
+    emu_pacer_tick(&burst,1,60,1);
+    assert(burst.interval_q16==2u*65536);
+    emu_pacer_drew(&burst,1);
+    emu_pacer_observe(&burst,1,62000);
+    emu_pacer_tick(&burst,62001,60,1);
+    assert(emu_pacer_due(&burst,62001));
+    emu_pacer_drew(&burst,62001);
+    emu_pacer_observe(&burst,1,65000);
+    emu_pacer_tick(&burst,127001,60,2);
+    assert(!emu_pacer_due(&burst,127001));
+    emu_pacer_resume(&burst);
+    assert(!burst.slow_frame);
+#endif
     test_q16_division();
     /* A fast core stays at 60 Hz. Different reserves give different
      * fractional cadences for the 20 ms draw / 5 ms simulation case. */

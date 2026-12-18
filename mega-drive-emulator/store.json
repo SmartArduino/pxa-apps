@@ -1,0 +1,8 @@
+{
+  "name": "世嘉 MD 模拟器",
+  "summary": "【测试版】Mega Drive / Genesis 模拟器，支持触屏、手柄和存档。部分游戏可能卡顿。",
+  "description": "【测试版】部分游戏可能运行缓慢或出现卡顿。\n\nMega Drive / Genesis 卡带模拟器，提供游戏库、触屏与手柄操作和游戏进度管理。\n\n支持在应用游戏库中选择可用存储来源，ROM 路径以系统显示为准。游戏进度保存在应用私有空间。请自行导入有权使用的 ROM；不附带商业 ROM。兼容性和运行速度需按具体设备及游戏判断。\n\n对应版本源码（含移植改动、构建脚本和原许可）：https://github.com/SmartArduino/pxa-apps/tree/bc0520dfbc052942e15da7cbbe6c926968356478/mega-drive-emulator",
+  "kind": "app",
+  "category": "tools",
+  "language": "zh-CN"
+}

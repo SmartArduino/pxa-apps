@@ -2,8 +2,12 @@ namespace: app.pxa-snes
 default_locale: en-US
 messages:
   ui.title:
-    source: "SNES Emulator"
-    context: SNES ui title menu label
+    source: "SNES Emulator (Beta)"
+    context: SNES game library title
+    max_bytes: 112
+  ui.performance.notice:
+    source: "Some games may stutter."
+    context: Performance warning below the game library title
     max_bytes: 112
   ui.paused:
     source: "Game paused"

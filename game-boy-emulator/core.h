@@ -75,6 +75,8 @@ uint32_t gb_port_crc32(uint32_t seed, const void *data, size_t size);
 
 #include "../common/rom/rom_cache.h"
 const char *gb_core_load_source(const rom_source_t *source,size_t budget);
+/* On adoption the cache is moved into the core and the input is cleared. */
+const char *gb_core_load_prepared(rom_cache_t *cache);
 const rom_cache_t *gb_core_rom_cache(void);
 
 /* Complete pause-only machine snapshots, separate from cartridge battery RAM. */

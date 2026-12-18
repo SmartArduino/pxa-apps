@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: CC0-1.0
 #include "runtime.hpp"
+#include "frame_clock.hpp"
 #include "../common/pocket-ui/preferences.hpp"
 #include "../common/pocket-ui/viewport.hpp"
 #include "input_geometry.hpp"
@@ -77,14 +78,13 @@ auto &pending_save = world_buffer;
 char save_key[80];
 size_t loaded_size;
 uint64_t port, surface, frame_id, epoch, paused_us, pause_at, save_due,
-    save_retry, last_tick;
+    save_retry;
 uint64_t repeats[4];
 uint32_t buttons, blocked_buttons, rng = 0x6d2b79f5;
 uint64_t perf_at, perf_render_us, perf_last_frame;
 uint32_t perf_max_gap_us;
 uint32_t perf_frames;
-constexpr uint64_t TickUs = 16667;
-uint64_t tick_remainder_us;
+starsoil::FrameClock frame_clock;
 int display_w = 320, display_h = 240;
 uint32_t input_density = 65536, display_safe[4]{}, display_corners[4]{};
 bool update_geometry(const pxa_ui_environment_t &env) {
@@ -487,7 +487,7 @@ int32_t handle_event(const uint8_t *bytes, uint32_t length) {
         pause_at = now;
       else {
         paused_us += now - pause_at;
-        last_tick = now;
+        frame_clock.reset(now);
       }
     }
     background = next;
@@ -576,7 +576,8 @@ bool wait_event(uint64_t timeout) {
 }
 void run() {
   running = true;
-  epoch = last_tick = perf_at = now_us();
+  epoch = perf_at = now_us();
+  frame_clock.reset(epoch);
   rng ^= uint32_t(epoch) ^ uint32_t(epoch >> 32);
   game::init();
   char message[160];
@@ -609,13 +610,9 @@ void run() {
       continue;
     }
     uint64_t now = now_us();
-    if (now - last_tick >= TickUs) {
-      const uint64_t delta = now - last_tick + tick_remainder_us;
-      uint32_t elapsed = uint32_t(delta / 1000);
-      tick_remainder_us = delta % 1000;
-      last_tick = now;
+    if (const uint32_t elapsed = frame_clock.advance(now)) {
       if (!paused)
-        game::tick(elapsed > 100 ? 100 : elapsed);
+        game::tick(elapsed);
       for (unsigned i = 0; i < 4; ++i)
         if (repeats[i] && now >= repeats[i]) {
           repeats[i] = now + 110000;
@@ -643,7 +640,7 @@ void run() {
     }
     if (!finished)
       wait_event(save_pending && (paused || exit_requested || worlds_busy()) ? 2000 :
-          after < last_tick + TickUs ? last_tick + TickUs - after : 0);
+          frame_clock.wait_us(after));
   }
 }
 

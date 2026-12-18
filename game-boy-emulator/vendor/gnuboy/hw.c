@@ -645,7 +645,7 @@ byte gb_hw_read(unsigned a)
             unsigned page=a>>12;byte *p=gnuboy_rom_window((unsigned)cart.rombank&(cart.romsize-1),page,true);
             hw.rmap[page]=p;return p[a&4095];
         }
-        return cart.rombanks[cart.rombank][a&0x3fff];
+        return cart.rombanks[cart.rombank & (cart.romsize-1)][a&0x3fff];
 
 	case 0x8000: // Video RAM
 		return hw.vbanks[R_VBK&1][a & 0x1FFF];

@@ -6,11 +6,33 @@
 #define PXA_GPSP_CPU_FUSION_H
 
 #ifdef PXA_GBA_IDLE_TEST
-extern "C" { bool gba_cpu_fusion_enabled = true; uint64_t gba_cpu_fusion_hits[9]; }
+extern "C" { bool gba_cpu_fusion_enabled = true; uint64_t gba_cpu_fusion_hits[19]; }
 #define FUSION_HIT(i) (++gba_cpu_fusion_hits[i])
 #else
 #define FUSION_HIT(i) ((void)0)
 #endif
+
+/* Keep NZCV and the event budget in Wasm locals across ordinary ARM
+ * instructions. Only the selected helper needs addressable temporaries. */
+template<auto run, typename... Args>
+static inline __attribute__((always_inline)) bool arm_try_block(
+    s32 &remaining, u32 &n, u32 &z, u32 &c, u32 &v, Args... args)
+{
+  s32 budget=remaining;
+  u32 nn=n,zz=z,cc=c,vv=v;
+  if (!run(args...,budget,nn,zz,cc,vv)) return false;
+  remaining=budget;n=nn;z=zz;c=cc;v=vv;
+  return true;
+}
+
+template<auto run>
+static inline __attribute__((always_inline)) bool arm_try_block(s32 &remaining,u8 *page)
+{
+  s32 budget=remaining;
+  if (!run(page,budget)) return false;
+  remaining=budget;
+  return true;
+}
 
 /* Only IWRAM code can reuse validation. CPU stores invalidate it; hardware
  * events, DMA, cheats and ARM/Thumb transitions reset it before execution. */
@@ -96,6 +118,285 @@ static inline bool fusion_byte_pointer(u32 address, u8 **out)
   *out=page+(address&0x7fff);return true;
 }
 
+/* Do not fuse across a mapped page, a hook, or the end of the 16 KiB BIOS. */
+static bool lz_match(const u8 *page, u32 pc, const u32 *code, unsigned words)
+{
+  const u32 off=pc&0x7fff,after=pc+words*4;
+  if (pc>=0x10000000 || off+words*4>=0x8000 ||
+      (page==bios_rom && off+words*4>0x4000) ||
+      (cheat_master_hook>=pc && cheat_master_hook<after) ||
+      (idle_loop_target_pc>=pc && idle_loop_target_pc<after)) return false;
+  for (unsigned i=0;i<words;i++)
+    if (cpu_readmap32(page,off+i*4)!=code[i]) return false;
+  return true;
+}
+
+/* The VRAM routine assembles two consecutive bytes before each STRH. */
+static inline void lz_emit_byte(u32 value, u8 *out)
+{
+  reg[3]|=value<<reg[12];
+  if (out) {
+    address16(out,0)=eswap16((u16)reg[3]);
+    reg[1]+=2;reg[3]=reg[4]=reg[12]=0;
+  } else {
+    reg[12]=8;reg[4]=1;
+  }
+}
+
+static inline bool lz_destination(u32 dst, bool half, const u8 *code, u8 **out)
+{
+  const unsigned dr=dst>>24;
+  return (dr==2 || dr==3 || (half && dr==6)) && !(half && (dst&1)) &&
+         fusion_byte_pointer(dst,out) && memory_map_read[dst>>15]!=code;
+}
+
+/* Two LZ77 literal paths: an all-literal flag byte, or individual literals
+ * interspersed with matches. Stop before the stream exit or next match. */
+static __attribute__((noinline)) bool arm_fuse_lz_literals(
+    bool mixed, u8 *page, s32 &remaining, u32 &n, u32 &z, u32 &c, u32 &v)
+{
+#if defined(HAVE_DYNAREC) || defined(PXA_GBA_PROFILE) || defined(TRACE_INSTRUCTIONS)
+  return false;
+#else
+#ifdef PXA_GBA_IDLE_TEST
+  if (!gba_cpu_fusion_enabled) return false;
+#endif
+  static const u32 flags_loop[]={
+    0xe3170080,0x1a000026,0xe5d62000,0xe1833c12,0xe3540001,0x00c130b2,
+    0x03a03000,0x128cc008,0x13a04001,0x01a0c003,0x01a04003,0xe2555001,
+    0xe2866001,0x0a000006,0xe1a07087,0xe25bb001,0xe20770ff,0x1affffed
+  };
+  static const u32 plain_loop[]={
+    0xe4d02001,0xe1833c12,0xe3540001,0x00c130b2,0x03a03000,0x128cc008,
+    0x13a04001,0x01a0c003,0x01a04003,0xe2555001,0x0afffff0,0xe1500007,0x1afffff2
+  };
+  const u32 pc=reg[REG_PC];
+  const unsigned words=mixed?18:13,src_reg=mixed?6:0;
+  if (reg[4]>1 || reg[12]!=reg[4]*8 || (mixed && (reg[7]&128)) ||
+      !lz_match(page,pc,mixed?flags_loop:plain_loop,words)) return false;
+  const unsigned cr=pc>>24,fetch=ws_cyc_seq[cr][1];
+  bool copied=false;
+  while (reg[5]!=1 && !(mixed && (reg[7]&128))) {
+    const u32 src=reg[src_reg],dst=reg[1];
+    u8 *in,*out=NULL;
+    if (!fusion_byte_pointer(src,&in) ||
+        (reg[4] && !lz_destination(dst,true,page,&out))) break;
+    /* SUBS r11,#1 or CMP r0,r7 supplies the final flags. */
+    const u32 lhs=mixed?reg[11]:src+1,rhs=mixed?1:reg[7],diff=lhs-rhs;
+    unsigned cost=words*fetch+ws_cyc_nseq[src>>24][0];
+    if (out) cost+=ws_cyc_nseq[dst>>24][0];
+    if (diff) cost+=ws_cyc_nseq[cr][1];
+    if (remaining<(s32)cost) break;
+    reg[2]=*in;lz_emit_byte(reg[2],out);
+    reg[src_reg]++;reg[5]--;
+    if (mixed) {reg[7]=(reg[7]<<1)&255;reg[11]=diff;}
+    n=diff>>31;z=diff==0;c=lhs>=rhs;v=((lhs^rhs)&(lhs^diff))>>31;
+    reg[REG_PC]=diff?pc:pc+words*4;
+    remaining-=cost;copied=true;
+    if (!diff) break;
+  }
+  if (copied) {
+    fusion_write_barrier();FUSION_HIT(mixed?13:14);
+    remaining+=fetch;
+  }
+  return copied;
+#endif
+}
+
+/* Two mapped LDRBs and the register-only distance/length calculation.
+ * A missing page must still go through the regular cartridge fault path. */
+static __attribute__((noinline)) bool arm_fuse_lz_header(u8 *page,s32 &remaining)
+{
+#if defined(HAVE_DYNAREC) || defined(PXA_GBA_PROFILE) || defined(TRACE_INSTRUCTIONS)
+  return false;
+#else
+#ifdef PXA_GBA_IDLE_TEST
+  if (!gba_cpu_fusion_enabled) return false;
+#endif
+  static const u32 setup[]={
+    0xe5d60000,0xe5d62001,0xe1822400,0xe1a02802,0xe241a001,0xe1a09e22,
+    0xe08aa004,0xe1a02202,0xe2450001,0xe04aaa22,0xe2899003,0xe1a08000,
+    0xe3a02000,0xea000000
+  };
+  const u32 pc=reg[REG_PC],src=reg[6];
+  u8 *first,*second;
+  if (!lz_match(page,pc,setup,14) || !fusion_byte_pointer(src,&first) ||
+      !fusion_byte_pointer(src+1,&second)) return false;
+  const unsigned cr=pc>>24,fetch=ws_cyc_seq[cr][1];
+  const unsigned cost=14*fetch+ws_cyc_nseq[cr][1]+ws_cyc_nseq[src>>24][0]+
+                      ws_cyc_nseq[(src+1)>>24][0];
+  if (remaining<(s32)cost) return false;
+  const u32 token=((u32)*first<<8)|*second;
+  reg[10]=reg[1]-1+reg[4]-(token&0xfff);
+  reg[9]=(token>>12)+3;reg[8]=reg[0]=reg[5]-1;reg[2]=0;
+  reg[REG_PC]=pc+60;remaining-=(s32)(cost-fetch);
+  FUSION_HIT(15);
+  return true;
+#endif
+}
+
+/* Backreference loops in the open BIOS LZ77 routines. Match the actual
+ * instructions, including the decrement at the backward branch target.
+ * Read each byte after previous stores (overlapping runs), and let the
+ * interpreter handle the separate end-of-stream branch and partial groups. */
+static __attribute__((noinline)) bool arm_fuse_lz_run(
+    u32 opcode, u8 *page, s32 &remaining, u32 &n, u32 &z, u32 &c, u32 &v)
+{
+#if defined(HAVE_DYNAREC) || defined(PXA_GBA_PROFILE) || defined(TRACE_INSTRUCTIONS)
+  return false;
+#else
+#ifdef PXA_GBA_IDLE_TEST
+  if (!gba_cpu_fusion_enabled) return false;
+#endif
+  static const u32 byte_loop[]={
+    0xe2400001,0xe7d32006,0xe1530005,0xe4c12001,0xe2833001,
+    0xe1a02000,0x0affffde,0xe1570003,0xcafffff6
+  };
+  static const u32 half_loop[]={
+    0xe2400001,0xe7d2500a,0xe1833c15,0xe3540001,0x00c130b2,0x03a03000,
+    0x128cc008,0x13a04001,0x01a0c003,0x01a04003,0xe1520008,0xe1a05000,
+    0xe2822001,0x0affffcf,0xe1590002,0xcaffffef
+  };
+  const bool half=opcode==0xe7d2500a;
+  const u32 *code=half?half_loop:byte_loop;
+  const unsigned count=half?15:8;
+  const u32 pc=reg[REG_PC],off=pc&0x7fff,after=pc+4*count;
+  if (off<4 || (half && (reg[4]>1 || reg[12]!=reg[4]*8)) ||
+      !lz_match(page,pc-4,code,count+1)) return false;
+  const unsigned cr=pc>>24,fetch=ws_cyc_seq[cr][1],index=half?2:3;
+  const u32 end=reg[half?8:5],limit=reg[half?9:7],base=reg[half?10:6];
+  bool copied=false;
+  while (reg[index]!=end) {
+    const u32 src=base+reg[index],dst=reg[1],next=reg[index]+1;
+    const unsigned dr=dst>>24;
+    const bool write=!half || reg[4],taken=(s32)limit>(s32)next;
+    u8 *in,*out=NULL;
+    if (!fusion_byte_pointer(src,&in)) break;
+    if (write && !lz_destination(dst,half,page,&out)) break;
+    /* First iteration starts at LDRB. Each following one includes SUB. */
+    unsigned cost=(count+copied)*fetch+ws_cyc_nseq[src>>24][0];
+    if (write) cost+=ws_cyc_nseq[dr][0];
+    if (taken) cost+=ws_cyc_nseq[cr][1];
+    if (remaining<(s32)cost) break;
+    if (copied) --reg[0];
+    if (half) {
+      lz_emit_byte(*in,out);
+      reg[5]=reg[0];
+    } else {
+      *out=*in;reg[1]++;reg[2]=reg[0];
+    }
+    reg[index]=next;
+    const u32 diff=limit-next;
+    n=diff>>31;z=diff==0;c=limit>=next;v=((limit^next)&(limit^diff))>>31;
+    reg[REG_PC]=taken?pc-4:after;
+    remaining-=cost;copied=true;
+    if (!taken) break;
+  }
+  if (copied) {
+    fusion_write_barrier();FUSION_HIT(half?12:11);
+    remaining+=fetch; /* Common ARM dispatch charges the final fetch. */
+  }
+  return copied;
+#endif
+}
+
+/* STR[H] r2,[r1],#width / CMP r1,r3 / BNE. Bound the run by the
+ * current destination page, the end pointer and the next hardware event.
+ * Leave MMIO, palette, OAM and possible self-modification to the bus. */
+static __attribute__((noinline)) bool arm_fuse_fill(
+    unsigned width, u8 *page, s32 &remaining, u32 &n, u32 &z, u32 &c, u32 &v)
+{
+#if defined(HAVE_DYNAREC) || defined(PXA_GBA_PROFILE) || defined(TRACE_INSTRUCTIONS)
+  return false;
+#else
+#ifdef PXA_GBA_IDLE_TEST
+  if (!gba_cpu_fusion_enabled) return false;
+#endif
+  const u32 pc=reg[REG_PC],off=pc&0x7fff,dst=reg[1],end=reg[3];
+  const unsigned cr=pc>>24,dr=dst>>24;
+  if (cr>=16 || off>=0x8000-12 || (dr!=2 && dr!=3 && dr!=6) ||
+      dst>=end || ((dst|end)&(width-1)) ||
+      (cheat_master_hook>=pc && cheat_master_hook<pc+12) ||
+      (idle_loop_target_pc>=pc && idle_loop_target_pc<pc+12) ||
+      cpu_readmap32(page,off+4)!=0xe1510003 ||
+      cpu_readmap32(page,off+8)!=0x1afffffc) return false;
+  const unsigned fetch=ws_cyc_seq[cr][1],branch=ws_cyc_nseq[cr][1];
+  const unsigned cost=3*fetch+ws_cyc_nseq[dr][width==4]+branch;
+  if (remaining<(s32)(2*cost-branch)) return false;
+  unsigned bytes=0x8000-(dst&0x7fff);
+  if (bytes>end-dst) bytes=end-dst;
+  unsigned count=(unsigned)remaining/cost;
+  if (count>bytes/width) count=bytes/width;
+  if (count<2) return false;
+  u8 *base=memory_map_read[dst>>15];
+  if (!base || base==page) return false;
+  u8 *target=base+(dst&0x7fff);
+  const u32 value=reg[2];
+  fusion_write_barrier();
+  if (width==4) {
+    for (unsigned i=0;i<count;i++) address32(target,4*i)=eswap32(value);
+  } else {
+    for (unsigned i=0;i<count;i++) address16(target,2*i)=eswap16((u16)value);
+  }
+  const u32 next=dst+count*width,diff=next-end;
+  reg[1]=next;reg[REG_PC]=next==end?pc+12:pc;
+  n=diff>>31;z=diff==0;c=next>=end;v=((next^end)&(next^diff))>>31;
+  remaining-=(s32)(cost*count-fetch-(next==end?branch:0));
+  FUSION_HIT(9);
+  return true;
+#endif
+}
+
+/* Unrolled affine texture span: form a packed UV index, look up a texel
+ * and its shade, advance UV and perform a byte store into GBA VRAM.
+ * Re-read each instruction group, including after a mirrored VRAM write.
+ * Neither the lookup nor the destination can fault or have MMIO effects. */
+static __attribute__((noinline)) bool arm_fuse_texels(u8 *page, s32 &remaining)
+{
+#if defined(HAVE_DYNAREC) || defined(PXA_GBA_PROFILE) || defined(TRACE_INSTRUCTIONS)
+  return false;
+#else
+#ifdef PXA_GBA_IDLE_TEST
+  if (!gba_cpu_fusion_enabled) return false;
+#endif
+  const u32 start=reg[REG_PC];
+  if (start>=0x10000000) return false;
+  const unsigned fetch=ws_cyc_seq[start>>24][1];
+  u32 pc=start,uv=reg[6],dst=reg[1];
+  for (;;) {
+    const unsigned off=pc&0x7fff;
+    if ((dst>>24)!=6 || off>=0x8000-24 ||
+        (cheat_master_hook>=pc && cheat_master_hook<pc+24) ||
+        (idle_loop_target_pc>=pc && idle_loop_target_pc<pc+24) ||
+        (pc!=start && cpu_readmap32(page,off)!=0xe2068cff) ||
+        cpu_readmap32(page,off+4)!=0xe1888c26 ||
+        cpu_readmap32(page,off+8)!=0xe7db8008 ||
+        cpu_readmap32(page,off+12)!=0xe7da8008 ||
+        cpu_readmap32(page,off+16)!=0xe0866087 ||
+        cpu_readmap32(page,off+20)!=0xe4c18002) break;
+    const u32 texture=reg[11]+((uv&0xff00)|(uv>>24));
+    u8 *texel,*color;
+    if (!fusion_byte_pointer(texture,&texel)) break;
+    const u32 shade=reg[10]+*texel;
+    if (!fusion_byte_pointer(shade,&color)) break;
+    const unsigned cost=6*fetch+ws_cyc_nseq[texture>>24][0]+
+                        ws_cyc_nseq[shade>>24][0]+ws_cyc_nseq[6][0];
+    if (remaining<(s32)cost) break;
+    u32 at=dst&0x1fffe;
+    if (at>=0x18000) at-=0x8000;
+    const u32 value=*color;
+    address16(vram,at)=eswap16(value*0x101u);
+    reg[8]=value;uv+=reg[7]<<1;dst+=2;pc+=24;remaining-=cost;
+    FUSION_HIT(10);
+  }
+  if (pc==start) return false;
+  fusion_write_barrier();
+  reg[6]=uv;reg[1]=dst;reg[REG_PC]=pc;
+  remaining+=fetch;
+  return true;
+#endif
+}
+
 /* A Thumb byte-copy back edge with fixed registers. Batch complete iterations
  * within the current pages and hardware-event slice; keep forward overlap. */
 static bool thumb_fuse_byte_copy(u8 *page, s32 &remaining, u32 &n, u32 &z, u32 &c, u32 &v)
@@ -142,6 +443,123 @@ static bool thumb_fuse_byte_copy(u8 *page, s32 &remaining, u32 &n, u32 &z, u32 &
   return true;
 #endif
 }
+/* A packed stereo word covers four samples. The scalar entry has already
+ * validated the complete inner loop in this hardware slice. Accumulate in
+ * locals and commit only if all four iterations fit. No page faults, final
+ * sample handling or event overshoot are allowed on this path. */
+static bool mix_sample_word(bool direct, unsigned phase, s32 &remaining)
+{
+  const u32 source=reg[3],offset=source&0x7fff;
+  const unsigned region=source>>24;
+  if (region<8 || region>12 || offset>0x8000-17) return false;
+  const u8 *page=memory_map_read[source>>15];
+  if (!page) return false;
+  const u8 *samples=page+offset;
+  const unsigned fetch=ws_cyc_seq[3][1],branch=ws_cyc_nseq[3][1];
+  const unsigned read=ws_cyc_nseq[region][0];
+  unsigned cost=3*branch+4*(direct?9*fetch+read:13*fetch);
+  if (remaining<(s32)cost) return false;
+  u32 position=reg[phase],advance=reg[4];
+  /* At most four source bytes per step, no wrap of the phase. */
+  if (!direct && (position>=0x800000 || advance>0x2000000 ||
+      (s32)reg[2]<=(s32)((position+4*advance)>>23))) return false;
+  u32 left=reg[6],right=reg[7],a=reg[0],b=reg[1],product=0,step=0;
+  unsigned used=0;
+  for (unsigned i=0;i<4;++i) {
+    u32 value;
+    if (direct) {
+      value=a=(u32)(s32)(s8)samples[used++];
+    } else {
+      value=a+(u32)((s32)(position*b)>>23);
+      position+=advance;
+      step=position>>23;
+      if (step) {
+        position&=0x7fffff;
+        used+=step;
+        a=step==1?a+b:(u32)(s32)(s8)samples[used-1];
+        b=(u32)(s32)(s8)samples[used]-a;
+        cost+=8*fetch+(step==1?read:2*read);
+      } else cost+=branch;
+    }
+    product=(reg[11]*value)&~0x00ff0000u;
+    left=((left>>8)|(left<<24))+((reg[10]*value)&~0x00ff0000u);
+    right=((right>>8)|(right<<24))+product;
+  }
+  if (remaining<(s32)cost) return false;
+  remaining-=cost;
+  reg[6]=left;reg[7]=right;reg[3]=source+used;
+  reg[0]=a;reg[1]=direct?product:b;
+  if (!direct) {
+    reg[2]-=used;reg[12]=product;reg[phase]=position;
+    reg[phase==14?9:14]=step?step-1:0;
+  }
+  FUSION_HIT(direct?17:18);
+  return true;
+}
+
+/* Fold stereo writeback with the accumulator reload. Continue with full
+ * words only for a previously verified IWRAM mixer. */
+static __attribute__((noinline)) bool arm_fuse_mix_output(
+    u8 *page, s32 &remaining, u32 &n, u32 &z, u32 &c, u32 &v)
+{
+#if defined(HAVE_DYNAREC) || defined(PXA_GBA_PROFILE) || defined(TRACE_INSTRUCTIONS)
+  return false;
+#else
+#ifdef PXA_GBA_IDLE_TEST
+  if (!gba_cpu_fusion_enabled) return false;
+#endif
+  const u32 pc=reg[REG_PC],off=pc&0x7fff,dst=reg[5],at=dst&0x7fff;
+  const unsigned cr=pc>>24,dr=dst>>24;
+  if ((cr!=3 && cr!=6) || off<12 || off>=0x8000-16 ||
+      (dr!=2 && dr!=3) || (dst&3) || at>0x8000-0x638 ||
+      cpu_readmap32(page,off+4)!=0xe4856004 ||
+      cpu_readmap32(page,off+8)!=0xe2588004) return false;
+  const u32 branch=cpu_readmap32(page,off+12);
+  if ((branch&0xffffff00u)!=0xcaffff00u) return false;
+  const unsigned back=(256-(branch&255))*4;
+  if (back<28 || back-20>off) return false;
+  const u32 head=pc-(back-20),start=head&0x7fff;
+  if (cpu_readmap32(page,start)!=0xe5956000 ||
+      cpu_readmap32(page,start+4)!=0xe5957630 ||
+      (cheat_master_hook>=head && cheat_master_hook<pc+16) ||
+      (idle_loop_target_pc>=head && idle_loop_target_pc<pc+16)) return false;
+  u8 *data=memory_map_read[dst>>15];
+  if (!data) return false;
+  const unsigned fetch=ws_cyc_seq[cr][1],access=ws_cyc_nseq[dr][1];
+  const unsigned words=(off-start-8)/4;
+  const bool validated=cr==3 && fusion_code_cache.pc==head+8 &&
+      fusion_code_cache.words==words && (words==9 || words==21);
+  const unsigned phase=validated && cpu_readmap32(page,start+8)==0xe00e0199?9:14;
+  bool wrote=false;
+  for (unsigned pos=at;pos<=0x8000-0x638;pos+=4) {
+    const u32 before=reg[8],diff=before-4;
+    const bool repeat=(s32)before>4;
+    const unsigned cost=4*fetch+2*access+(repeat?2*(fetch+access)+ws_cyc_nseq[cr][1]:0);
+    if (remaining<(s32)cost) break;
+    /* Keep the validated inner loop only when both stores miss the entire
+     * code span, including its mirrored IWRAM addresses. */
+    if (data==page && ((pos>=start && pos<off+16) ||
+        (pos+0x630>=start && pos+0x630<off+16))) break;
+    if (dr==3 && !validated) fusion_write_barrier();
+    address32(data,pos+0x630)=eswap32(reg[7]);
+    address32(data,pos)=eswap32(reg[6]);
+    reg[5]+=4;reg[8]=diff;
+    n=diff>>31;z=diff==0;c=before>=4;v=((before^4u)&(before^diff))>>31;
+    reg[REG_PC]=repeat?head+8:pc+16;
+    remaining-=cost;wrote=true;
+    FUSION_HIT(16);
+    if (!repeat) break;
+    reg[6]=cpu_readmap32(data,pos+4);
+    reg[7]=cpu_readmap32(data,pos+0x634);
+    if (!validated || !mix_sample_word(words==9,phase,remaining)) break;
+    /* Four ADDS r5,#0x40000000 return to the same positive WRAM address. */
+    n=z=v=0;c=1;reg[REG_PC]=pc;
+  }
+  if (wrote) remaining+=fetch;
+  return wrote;
+#endif
+}
+
 static void arm_fuse_sample_tail(u32 pc,u8 *page,u32 off,unsigned fetch,
                                 unsigned tmp,unsigned phase,s32 &remaining,
                                 u32 &n,u32 &z,u32 &c,u32 &v)

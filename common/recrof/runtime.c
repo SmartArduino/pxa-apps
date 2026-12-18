@@ -2,7 +2,7 @@
  */
 #include "port.h"
 #include "controller.h"
-#ifdef PORT_RTS
+#ifdef PORT_LOADING_FEEDBACK
 #include "loading.h"
 #endif
 #include "pxa.h"
@@ -178,7 +178,7 @@ static uint64_t perf_audio_wait_us;
 static uint32_t perf_audio_blocks;
 static uint32_t perf_yields;
 static uint32_t perf_frames, perf_skipped;
-#ifdef PORT_RTS
+#ifdef PORT_LOADING_FEEDBACK
 static const char *loading_stage = "Opening game files";
 static uint64_t loading_began, loading_painted;
 static int loading_active;
@@ -453,7 +453,7 @@ int port_video_visible(int visible) {
   if(ok)custom_surface_visible=visible;return ok;
 }
 #endif
-#ifdef PORT_RTS
+#ifdef PORT_LOADING_FEEDBACK
 static void paint_loading(uint64_t now) {
   if(!loading_active || background || !surface || reserved_compute_buffer>=0 ||
       (loading_painted && now-loading_painted<250000))return;
@@ -466,7 +466,7 @@ static void paint_loading(uint64_t now) {
 }
 #endif
 void port_loading_stage(const char *stage) {
-#ifdef PORT_RTS
+#ifdef PORT_LOADING_FEEDBACK
   if(!stage)return;
   port_filesystem_loading_cache(1);
   if(!loading_began) {loading_began=port_time_us();if(!loading_began)loading_began=1;}
@@ -478,13 +478,13 @@ void port_loading_stage(const char *stage) {
 #endif
 }
 void port_loading_restart(const char *stage) {
-#ifdef PORT_RTS
+#ifdef PORT_LOADING_FEEDBACK
   loading_began=0;
 #endif
   port_loading_stage(stage);
 }
 void port_error(const char *message) {
-#ifdef PORT_RTS
+#ifdef PORT_LOADING_FEEDBACK
   loading_active=0;
   port_filesystem_loading_cache(0);
 #endif
@@ -504,7 +504,7 @@ void port_error(const char *message) {
 void port_frame_cursor(const uint8_t *p, int w, int h, int pitch,
                         const port_cursor_t *cursor) {
   if (!p || w <= 0 || h <= 0 || pitch < w) return;
-#ifdef PORT_RTS
+#ifdef PORT_LOADING_FEEDBACK
   if(loading_active) {
     loading_active=0;
     port_filesystem_loading_cache(0);
@@ -1276,15 +1276,16 @@ static int32_t handle_event(const uint8_t *bytes, uint32_t n) {
   }
   uint64_t now;
   if (pxa_clock_parse_tick(&e, &now)) {
-#ifdef PORT_RTS
+#ifdef PORT_LOADING_FEEDBACK
     if(engine_running)paint_loading(port_time_us());
 #endif
 #ifndef PORT_ENGINE_CONTROLLER
     controller_tick();
 #endif
-#ifdef PORT_CNC_MEDIA_HANDLES
+#ifdef PORT_ARCHIVE_HANDLES
     extern void port_filesystem_tick(uint64_t);
-    port_filesystem_tick(now);
+    /* Clock ticks are boot-relative. File deadlines start at Guest launch. */
+    port_filesystem_tick(port_time_us());
 #endif
 #ifdef PORT_LOADING_TRACE
     static uint64_t loading_log;

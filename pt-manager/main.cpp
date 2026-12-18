@@ -4,6 +4,7 @@
 #include "lan_files.hpp"
 #include "vendor/picosha2/picosha2.h"
 #include <pxa_clock.h>
+#include <pxa_fs_roots.h>
 #include "icons.hpp"
 #include "preview.hpp"
 #include "zip_writer.hpp"
@@ -41,6 +42,10 @@ enum class Action {
     remove,
     copy,
     move,
+    clip_copy,
+    cut,
+    paste,
+    clear_clip,
     filter,
     refresh,
     sync,
@@ -280,7 +285,7 @@ struct Manager {
         if (current.grant != dest.grant) {
             if (dest.grant == std::array<std::byte, 16>{}) {
                 p.root.close();
-                p.writable = true;
+                p.writable = p.mutations = true;
                 (void)co_await ctx->storage().remove(key(s));
             } else {
                 if (auto result = co_await attach(s, dest.grant); !result)
@@ -323,6 +328,7 @@ struct Manager {
         auto info = co_await dir->info();
         auto &p = panes[s];
         p.writable = info && info->supports_staged_create();
+        p.mutations = info && (info->capabilities & PXA_FS_ROOT_CAP_MUTATE);
         p.scoped_replace = info && info->supports_staged_replace();
         p.archive.reset();
         p.root = std::move(*dir);
@@ -331,16 +337,15 @@ struct Manager {
         p.filter.clear();
         co_return Result<void>{};
     }
-    Task<void> choose(int s, bool exporting = false) {
+    Task<void> choose(int s, bool exporting = false, bool legacy = false) {
         if (auto ok = co_await get_permission(); !ok)
             co_return ok;
-        // FS REQUEST_ACCESS with read/enumerate/write/create. The C++ helper
-        // currently requests only read/enumerate. Keep the persistent ID only.
+        // Export only needs create. Never upgrade a persisted grant silently.
         const std::string_view purpose =
-            exporting ? "选择导出副本的目录，供其他应用打开" : "选择此窗格的目录，可浏览并接收文件";
+            exporting ? "选择导出副本的目录，供其他应用打开" : legacy ? "选择目录，允许读取和新建文件" : "允许读取、新建、移动、改名和删除文件及文件夹";
         std::array<std::byte, 160> packet{};
         wire::put64(packet.data(), permission.handle());
-        wire::put32(&packet[8], 15);
+        wire::put32(&packet[8], exporting || legacy ? 15 : 31);
         wire::put32(&packet[12], 1);
         wire::put16(&packet[16], purpose.size());
         memcpy(&packet[18], purpose.data(), purpose.size());
@@ -348,6 +353,8 @@ struct Manager {
         if (!e)
             co_return std::unexpected(e.error());
         auto body = wire::result_body(e->payload);
+        if (!body && body.error() == Error::unsupported && !legacy && !exporting)
+            co_return co_await choose(s, false, true);
         if (!body)
             co_return std::unexpected(body.error());
         auto returned = wire::result_resource<FileTag>(ctx->transport(), *body);
@@ -367,7 +374,7 @@ struct Manager {
         p.root.close();
         p.path.clear();
         p.filter.clear();
-        p.writable = true;
+        p.writable = p.mutations = true;
         (void)co_await ctx->storage().remove(key(s));
         co_return co_await scan(s);
     }
@@ -462,18 +469,15 @@ struct Manager {
         return result;
     }
     Task<Resource<FileTag>> stage(int side, std::string_view leaf, OpenMode mode = OpenMode::staged_create) {
-        // OPEN_STAGED accepts a leaf relative to its immediate directory.
-        // Keep both handles alive across the asynchronous open.
-        auto &p = panes[side];
-        File parent;
-        if (!p.path.empty()) {
-            auto opened = co_await p.root.open(p.path, dir_mode);
-            if (!opened)
-                co_return std::unexpected(opened.error());
-            parent = std::move(*opened);
-        }
+        return stage_path(panes[side].root, panes[side].child(leaf), mode);
+    }
+    Task<Resource<FileTag>> stage_path(Directory &root, std::string path, OpenMode mode) {
+        auto parent = co_await parent_of(root, path);
+        if (!parent)
+            co_return std::unexpected(parent.error());
+        auto leaf = parent->name;
         Bytes packet(14 + leaf.size());
-        wire::put64(packet.data(), parent ? parent.handle() : p.root.handle());
+        wire::put64(packet.data(), parent->handle);
         wire::put32(&packet[8], uint32_t(mode));
         wire::put16(&packet[12], leaf.size());
         memcpy(&packet[14], leaf.data(), leaf.size());
@@ -575,142 +579,7 @@ struct Manager {
         }
         co_return Result<void>{};
     }
-    Task<void> fill_tree(int s, std::string from) {
-        auto root = co_await open(s, from, dir_mode);
-        if (!root)
-            co_return std::unexpected(root.error());
-        std::vector<Walk> stack;
-        stack.push_back({{}, std::move(*root)});
-        while (!stack.empty()) {
-            auto &frame = stack.back();
-            auto next = co_await frame.directory.next();
-            if (!next)
-                co_return std::unexpected(next.error());
-            if (!*next) {
-                stack.pop_back();
-                continue;
-            }
-            const auto &entry = **next;
-            auto rel = join(frame.relative, entry.name());
-            auto src = join(from, rel), dst = join("copy.tree", rel);
-            if (entry.info.kind == FileKind::directory) {
-                auto dir = co_await open(s, src, dir_mode);
-                if (!dir)
-                    co_return std::unexpected(dir.error());
-                if (auto r = co_await ctx->fs().make_directory(dst); !r)
-                    co_return r;
-                stack.push_back({std::move(rel), std::move(*dir)});
-            } else {
-                auto file = co_await open(s, src, OpenMode::read);
-                if (!file)
-                    co_return std::unexpected(file.error());
-                auto dest = co_await ctx->fs().open(dst, exclusive);
-                if (!dest)
-                    co_return std::unexpected(dest.error());
-                if (auto r = co_await stream(*file, dest->handle(), entry.info.size); !r)
-                    co_return r;
-                if (auto r = dest->close(); !r)
-                    co_return r;
-            }
-        }
-        co_return Result<void>{};
-    }
-    Task<void> remove_item(int s, const Item &item) {
-        auto src = private_path(panes[s].child(item.entry.name()));
-        if (item.kind != Kind::folder)
-            co_return co_await ctx->fs().remove(src);
-        if (auto r = co_await clear_tree("deleted.tree"); !r)
-            co_return r;
-        if (auto r = co_await ctx->fs().rename(src, "deleted.tree"); !r)
-            co_return r;
-        co_return co_await clear_tree("deleted.tree");
-    }
-    Task<void> copy_one(int s, const Item &item, bool move) {
-        int d = 1 - s;
-        auto from = panes[s].child(item.entry.name()), to = panes[d].child(item.entry.name());
-        if (!panes[s].root && !panes[d].root && move)
-            co_return co_await ctx->fs().rename(private_path(from), private_path(to));
-        if (!panes[d].root) {
-            if (auto existing = co_await ctx->fs().stat(private_path(to)); existing)
-                co_return std::unexpected(Error::busy);
-            else if (existing.error() != Error::not_found)
-                co_return std::unexpected(existing.error());
-        }
-        if (item.kind == Kind::folder) {
-            if (panes[d].root || move)
-                co_return std::unexpected(Error::unsupported);
-            if (!panes[s].root && to.starts_with(from + "/"))
-                co_return std::unexpected(Error::invalid_argument);
-            if (auto r = co_await clear_tree("copy.tree"); !r)
-                co_return r;
-            if (auto r = co_await ctx->fs().make_directory("copy.tree"); !r)
-                co_return r;
-            auto r = co_await fill_tree(s, from);
-            if (r)
-                r = co_await ctx->fs().rename("copy.tree", private_path(to));
-            if (!r)
-                (void)co_await clear_tree("copy.tree");
-            co_return r;
-        }
-        if (move && panes[s].root)
-            co_return std::unexpected(Error::unsupported);
-        auto source = co_await open(s, from, OpenMode::read);
-        if (!source)
-            co_return std::unexpected(source.error());
-        uint64_t size = item.entry.info.size;
-        Result<void> ok{};
-        if (panes[d].root) {
-            auto target = co_await stage(d, item.entry.name());
-            if (!target)
-                co_return std::unexpected(target.error());
-            ok = co_await stream(*source, target->handle(), size);
-            if (ok)
-                ok = publish(target->handle(), size);
-        } else {
-            // This temporary file is outside the browsable tree.
-            auto tmp = co_await ctx->fs().open("transfer.tmp",
-                                               OpenMode::write | OpenMode::create | OpenMode::truncate);
-            if (!tmp)
-                co_return std::unexpected(tmp.error());
-            ok = co_await stream(*source, tmp->handle(), size);
-            auto closed = tmp->close();
-            if (ok && !closed)
-                ok = closed;
-            if (ok)
-                ok = co_await ctx->fs().rename("transfer.tmp", private_path(to));
-            if (!ok)
-                (void)co_await ctx->fs().remove("transfer.tmp");
-        }
-        source->close();
-        if (ok && move)
-            ok = co_await ctx->fs().remove(private_path(from));
-        co_return ok;
-    }
-    Task<void> batch(Action action) {
-        int s = active;
-        if (panes[s].archive || (action != Action::remove && panes[1 - s].archive))
-            co_return std::unexpected(Error::denied);
-        auto indices = selected();
-        unsigned done = 0;
-        std::string message;
-        for (int i : indices) {
-            const auto &item = panes[s].rows[i];
-            auto result = action == Action::remove ? co_await remove_item(s, item)
-                                                   : co_await copy_one(s, item, action == Action::move);
-            if (!result) {
-                message = clipped(item.entry.name(), 35) + " · " + explain(result.error());
-                break;
-            }
-            ++done;
-        }
-        auto a = co_await scan(s);
-        auto b = co_await scan(1 - s);
-        status = message.empty() ? "已完成 " + std::to_string(done) + " 项"
-                                 : std::to_string(done) + " 项完成 · " + message;
-        if (!a)
-            co_return a;
-        co_return b;
-    }
+#include "operations.inc"
     Task<void> named(Action action, std::string name) {
         auto &p = panes[active];
         Result<void> ok{};
@@ -722,15 +591,18 @@ struct Manager {
             co_return std::unexpected(Error::denied);
         if (!fs_detail::valid_path(name) || name.find('/') != name.npos)
             co_return std::unexpected(Error::invalid_argument);
+        if (!p.writable || (!p.mutations && action != Action::file))
+            co_return std::unexpected(Error::denied);
+        release_cursors();
         auto to = p.child(name);
         if (action == Action::rename) {
             auto sel = selected();
             if (sel.size() != 1)
                 co_return std::unexpected(Error::bad_state);
-            ok = co_await ctx->fs().rename(private_path(p.child(p.rows[sel.front()].entry.name())),
-                                           private_path(to));
+            ok = co_await mutate(PXA_FS_RENAME_AT, p.root, p.child(p.rows[sel.front()].entry.name()),
+                                 &p.root, to);
         } else if (action == Action::folder)
-            ok = co_await ctx->fs().make_directory(private_path(to));
+            ok = co_await mutate(PXA_FS_MKDIR_AT, p.root, to);
         else if (p.root) {
             auto file = co_await stage(active, name);
             if (!file)
@@ -1082,10 +954,16 @@ struct Manager {
                 return;
             }
         } else if (create) {
-            if (!p.root)
+            if (!clipboard.entries.empty() && p.writable)
+                add(Action::paste, "粘贴到此处");
+            if (p.mutations)
                 add(Action::folder, "新建文件夹");
             if (p.writable)
                 add(Action::file, "新建文件");
+            if (!clipboard.entries.empty())
+                add(Action::clear_clip, "清空剪贴板");
+            if (!p.mutations)
+                add(Action::storage, "重新授权文件管理");
             if (choices.empty()) {
                 status = "此目录为只读";
                 refresh();
@@ -1101,7 +979,9 @@ struct Manager {
             add(Action::storage, "选择设备目录");
             if (p.root)
                 add(Action::local, "返回文件空间");
-            if (!p.root)
+            if (!clipboard.entries.empty() && p.writable)
+                add(Action::paste, "粘贴到此处");
+            if (p.mutations)
                 add(Action::folder, "新建文件夹");
             if (p.writable)
                 add(Action::file, "新建文件");
@@ -1114,15 +994,22 @@ struct Manager {
             const bool folder =
                 std::any_of(sel.begin(), sel.end(), [&](int i) { return p.rows[i].kind == Kind::folder; });
             const bool target_ok = !dest.archive && dest.writable;
-            if (target_ok && (!folder || !dest.root)) {
-                add(Action::copy, active ? "复制 ←" : "复制 →");
-                if (!p.root)
-                    add(Action::move, active ? "移动 ←" : "移动 →");
-            }
-            if (single && !p.root)
+            add(Action::clip_copy, "复制");
+            if (p.mutations)
+                add(Action::cut, "剪切");
+            if (single && p.mutations)
                 add(Action::rename, "重命名");
-            if (!p.root)
+            if (p.mutations)
                 add(Action::remove, "删除");
+            else
+                add(Action::storage, "重新授权文件管理");
+            if (!clipboard.entries.empty() && p.writable)
+                add(Action::paste, "粘贴到此处");
+            if (target_ok && (!folder || dest.mutations)) {
+                add(Action::copy, active ? "复制到左栏" : "复制到右栏");
+                if (p.mutations)
+                    add(Action::move, active ? "移动到左栏" : "移动到右栏");
+            }
             if (p.writable)
                 add(Action::pack, "压缩");
             if (single)
@@ -1172,6 +1059,15 @@ struct Manager {
         screen = Screen::list;
         refresh();
         switch (a) {
+        case Action::clip_copy:
+        case Action::cut:
+            remember_selection(a == Action::cut);
+            break;
+        case Action::clear_clip:
+            clipboard = {};
+            status = "已清空剪贴板";
+            refresh();
+            break;
         case Action::exit_app: {
             auto result = ctx->window().request_back();
             exit_requested = bool(result);
@@ -1245,6 +1141,7 @@ struct Manager {
         case Action::extract:
         case Action::extract_all:
         case Action::extract_zip:
+        case Action::paste:
         case Action::copy:
         case Action::move:
         case Action::remove:
@@ -1438,7 +1335,7 @@ struct Manager {
                         v.selected = k == 0 || (k == 1 ? !v.selected : v.kind == kind);
                     refresh();
                 } else if (k == 3 && !panes[1 - active].archive && panes[1 - active].writable &&
-                           (!panes[1 - active].root || std::none_of(sel.begin(), sel.end(), [&](int i) {
+                           (panes[1 - active].mutations || std::none_of(sel.begin(), sel.end(), [&](int i) {
                                return p.rows[i].kind == Kind::folder;
                            })))
                     action(p.archive ? Action::extract : Action::copy);

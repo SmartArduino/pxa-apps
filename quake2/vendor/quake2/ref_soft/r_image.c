@@ -560,27 +560,21 @@ R_LoadWal
 // level image->minmip), FALSE if there is no memory for them. The wall
 // textures can be freed when memory is needed (R_PurgeImages) and are read
 // again when used (R_ImagePixels).
-static qboolean R_LoadWalPixels (image_t *image)
+static qboolean R_ReadWalPixels (image_t *image, FILE *h, int base, int len)
 {
-	miptex_t	mt;
-	FILE		*h;
-	int			base, size, mip = image->minmip;
+	int			size, mip = image->minmip;
 	byte		*p;
-
-	FS_FOpenFile (image->name, &h);
-	if (!h)
+	if (mip < 0 || mip > 1 || image->width <= 0 || image->height <= 0 ||
+		image->width > 2048 || image->height > 2048)
 		return false;
-	base = ftell (h);
-	FS_Read (&mt, sizeof(mt), h);
 	size = image->width*image->height * (mip ? 64+16+4 : 256+64+16+4)/256;
+	int offset = image->wal_offsets[mip];
+	if (offset < (int)sizeof(miptex_t) || size <= 0 || offset > len - size)
+		return false;
 	p = Q_Arena_AllocTop (size);
 	if (!p)
-	{
-		fclose (h);
 		return false;
-	}
-	FS_ReadAt (h, base, LittleLong (mt.offsets[mip]), p, size);
-	fclose (h);
+	FS_ReadAt (h, base, offset, p, size);
 	if (mip)
 	{
 		image->pixels[0] = image->pixels[1] = p;
@@ -596,20 +590,35 @@ static qboolean R_LoadWalPixels (image_t *image)
 	return true;
 }
 
+static qboolean R_LoadWalPixels (image_t *image)
+{
+	// The mounted media is immutable during a level. Reuse both offsets
+	// so a purge or mip promotion only needs the payload read.
+	FILE *h;
+	int len = FS_FOpenFile (image->name, &h);
+	if (!h) return false;
+	int base = ftell (h);
+	qboolean ok = len >= (int)sizeof(miptex_t) && base >= 0 &&
+		R_ReadWalPixels (image, h, base, len);
+	fclose (h);
+	return ok;
+}
+
 image_t *R_LoadWal (char *name)
 {
 	miptex_t	mt;
 	FILE		*h;
 	image_t		*image;
 
-	FS_FOpenFile (name, &h);
-	if (!h)
+	int len = FS_FOpenFile (name, &h);
+	if (!h || len < (int)sizeof(mt))
 	{
+		if (h) fclose (h);
 		ri.Con_Printf (PRINT_ALL, "R_LoadWal: can't load %s\n", name);
 		return r_notexture_mip;
 	}
+	int base = ftell (h);
 	FS_Read (&mt, sizeof(mt), h);
-	fclose (h);
 
 	image = R_FindFreeImage ();
 	strcpy (image->name, name);
@@ -621,8 +630,15 @@ image_t *R_LoadWal (char *name)
 	// ESP32: mip level 0 (3/4 of the data) is not loaded when sw_mipcap
 	// keeps the renderer from using it
 	image->minmip = r_wal_minmip;
+	image->wal_offsets[0] = LittleLong (mt.offsets[0]);
+	image->wal_offsets[1] = LittleLong (mt.offsets[1]);
 	image->lastframe = r_framecount;
-	R_LoadWalPixels (image);		// else when used
+	// During registration, models and sounds still need room. Do not
+	// decompress/load all the level's walls just to evict them. The first
+	// visible surface uses the same path as a previously purged texture.
+	if (!r_registering)
+		R_ReadWalPixels (image, h, base, len);
+	fclose (h);
 	return image;
 }
 
@@ -635,8 +651,8 @@ byte *R_ImagePixels (image_t *image, int mip)
 	return image->pixels[mip];
 }
 
-// ESP32: frees the wall textures that were not used in this frame or the
-// previous one (called when an allocation fails)
+// On allocation failure protect current draws, but allow the textures
+// from the previous view to be reclaimed (teleports and fast turns).
 void R_PurgeImages (void)
 {
 	int		i;
@@ -646,7 +662,7 @@ void R_PurgeImages (void)
 	{
 		// while a map is loaded nothing is drawn: all can be freed
 		if (image->type != it_wall || !image->pixels[image->minmip]
-			|| (!r_registering && image->lastframe >= r_framecount - 1))
+			|| (!r_registering && image->lastframe >= r_framecount))
 			continue;
 		R_FreeImagePixels (image);
 		image->pixels[0] = image->pixels[1] = image->pixels[2] = image->pixels[3] = NULL;
@@ -692,7 +708,8 @@ static image_t *R_FindImage_ (char *name, imagetype_t type)
 				R_FreeImagePixels (image);
 				image->pixels[0] = image->pixels[1] = image->pixels[2] = image->pixels[3] = NULL;
 				image->minmip = r_wal_minmip;
-				R_LoadWalPixels (image);		// else when used
+				if (!r_registering)
+					R_LoadWalPixels (image);
 			}
 			image->registration_sequence = registration_sequence;
 			return image;

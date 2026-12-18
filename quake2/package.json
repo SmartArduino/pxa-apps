@@ -13,7 +13,7 @@
     1
   ],
   "id": "pxa-quake2",
-  "version": "0.2.3+pxa07",
+  "version": "0.2.10+pxa07",
   "name": "Quake II",
   "description": "Quake II engine with automatically installed original demo media and app-private saves",
   "build": {
@@ -21,7 +21,7 @@
     "source_dir": ".",
     "linear_memory": {
       "maximum_bytes": 10682368,
-      "maximum_bytes_by_target": {"esp32s31": 10420224},
+      "maximum_bytes_by_target": {"esp32s31": 10747904},
       "pinned": true
     }
   },
@@ -29,6 +29,7 @@
     {
       "id": "main",
       "kind": "ui",
+      "execution_model": "main-loop",
       "services": [
         "surface",
         "audio",
@@ -75,7 +76,7 @@
       "scope": "media"
     }
   ],
-  "release_sequence": 204,
+  "release_sequence": 211,
   "resources": {
     "manifest_sha256": "4e32449dac8f3d692ae36221500b7520d7ffe5c426fa58741c6f7251cfb047a1"
   },

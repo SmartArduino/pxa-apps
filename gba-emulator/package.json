@@ -13,16 +13,16 @@
     1
   ],
   "id": "pxa-gba",
-  "version": "0.1.54",
-  "release_sequence": 58,
-  "name": "GBA Emulator",
-  "description": "gpSP Game Boy Advance emulator with bounded ROM paging, audio and save states",
+  "version": "0.1.74",
+  "release_sequence": 78,
+  "name": "GBA Emulator (Beta)",
+  "description": "Beta. Some games may stutter. gpSP Game Boy Advance emulator with bounded ROM paging, audio and save states.",
   "build": {
     "system": "cmake",
     "source_dir": ".",
     "linear_memory": {
       "maximum_bytes": 7340032,
-      "maximum_bytes_by_target": {"esp32s31": 6291456},
+      "maximum_bytes_by_target": {"esp32s31": 5242880},
       "pinned": true
     }
   },

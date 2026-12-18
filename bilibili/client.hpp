@@ -8,6 +8,7 @@
 #include "controller.hpp"
 #include "../common/media/canvas.hpp"
 #include "pxa_clock.h"
+#include "pxa_font.h"
 #include "pxa_storage.h"
 namespace bili {
 enum class Page {home,search,library,detail,section,login};
@@ -59,14 +60,77 @@ class Client {
     bool history_loading=true,saved_loading=true;
     bool pointer_down=false,scroll_pointer=false,scrolled=false,update_cover_targets=false;
     bool library_saved=false,initial_fetch=false,deferred_fetch=false;
-    uint64_t scroll_quiet_until=0;
+    // Do not start file or TLS work in the short gap between consecutive
+    // swipes. Already decoded covers remain visible throughout the gesture.
+    static constexpr uint64_t scroll_settle_ms=220;
+    uint64_t scroll_quiet_until=0,cover_network_at=0;
+    void settle_scroll() {
+        scroll_quiet_until=now+scroll_settle_ms;
+        // Local hits can appear first. Opening TLS in the pause between
+        // two quick flicks can block the next drag for several frames.
+        cover_network_at=now+480;
+    }
+    // Pointer timestamps and the guest clock have different origins. Estimate
+    // velocity with the former, advance the release animation with the latter.
+    uint64_t drag_stamp=0,fling_start=0;
+    int drag_scroll=0,drag_speed=0,fling_origin=0,fling_distance=0,fling_ms=0;
     uint64_t ready_picture=0,last_scroll_present=0;
     bool refresh_picture_targets=false;
     std::pair<size_t,size_t> visible_home_covers{};
     PictureSize home_cover_size=PictureSize::small;
+    // On small displays the Host reads CJK glyphs from storage. Prime the
+    // shared caption cache a character at a time, outside the drag path.
+    struct CaptionQueue {
+        std::array<uint16_t,320> glyphs{};
+        size_t card=2,count=0,next=0;
+        int width=0;
+        unsigned pixels=0;
+        uint64_t pending=0;
+        bool unsupported=false;
+        void reset() {card=2;count=next=0;}
+        void append(std::string_view row) {
+            // Three-byte UTF-8 covers the common CJK block. Other characters
+            // still render normally. Keep only distinct glyphs on this page.
+            for(size_t i=0;i+2<row.size()&&count<glyphs.size();++i){
+                const uint8_t a=row[i],b=row[i+1],c=row[i+2];
+                if((a&0xf0)!=0xe0||(b&0xc0)!=0x80||(c&0xc0)!=0x80)continue;
+                const uint16_t cp=((a&15)<<12)|((b&63)<<6)|(c&63);
+                i+=2;
+                if(cp<0x800||(cp>=0xd800&&cp<=0xdfff))continue;
+                if(std::find(glyphs.begin(),glyphs.begin()+count,cp)==glyphs.begin()+count)
+                    glyphs[count++]=cp;
+            }
+        }
+    } captions;
     std::array<pxa_canvas_dirty_rect_t,4> picture_damage{};
     uint8_t damage_count=0;
     bool merged_damage=false;
+    // Only replay on an incremental home frame. A full render (navigation,
+    // new layout, theme, page or focus) records fresh commands and hit boxes.
+    // These strips contain only packaged icons, text and shapes, never handles.
+    struct StripStart { size_t offset; unsigned hits,records; };
+    struct HomeStrip {
+        uint8_t bytes[1024];
+        media::Hit hits[8];
+        unsigned size=0,count=0,records=0;
+        static StripStart start(const media::Canvas& c) {
+            return {c.frame.length,c.count,c.frame.records};
+        }
+        void capture(const media::Canvas& c,StripStart first) {
+            size=0;
+            if(c.frame.failed||c.frame.length-first.offset>sizeof bytes||c.count-first.hits>std::size(hits))return;
+            size=c.frame.length-first.offset;count=c.count-first.hits;records=c.frame.records-first.records;
+            std::memcpy(bytes,c.frame.data+first.offset,size);
+            std::copy_n(c.hits+first.hits,count,hits);
+        }
+        bool replay(media::Canvas& c) const {
+            if(!size||c.frame.failed||c.frame.length+size>c.frame.capacity||c.count+count>std::size(c.hits))return false;
+            std::memcpy(c.frame.data+c.frame.length,bytes,size);
+            c.frame.length+=size;c.frame.records+=records;
+            std::copy_n(hits,count,c.hits+c.count);c.count+=count;
+            return true;
+        }
+    } top_strip,bottom_strip;
     int down_x=0,down_y=0,down_scroll=0,max_scroll=0;
     unsigned down_hit=0;
     bool controller_active=false;
@@ -188,10 +252,10 @@ class Client {
             else if(code!=86101){login.valid=false;std::snprintf(error,sizeof(error),"二维码已过期，请刷新");}
             login.next_poll=now+2500;
         }
-        else if(old_job==Job::section){if(page==Page::home){home_data.parse(root,home_section,section_context);popular=home_data.videos;}else section_data.parse(root,section,section_context);}
+        else if(old_job==Job::section){if(page==Page::home){home_data.parse(root,home_section,section_context);popular=home_data.videos;captions.reset();}else section_data.parse(root,section,section_context);}
         else if(old_job==Job::popular){
             auto videos=parse_list(root,false);
-            if(!videos.empty()||popular_page!=1)popular=std::move(videos);
+            if(!videos.empty()||popular_page!=1){popular=std::move(videos);captions.reset();}
             if(popular_page==1&&!popular.empty()){
                 Library first_page;
                 for(size_t i=std::min<size_t>(popular.size(),Library::capacity);i>0;--i)first_page.put(popular[i-1]);
@@ -252,8 +316,9 @@ class Client {
         return 19*int(wrap_rows(value,width,count,[](std::string_view,bool){}));
     }
     static int text(media::Canvas& c,int x,int y,int width,const char *value,unsigned count=2,uint32_t color=ink,
-                    unsigned align=0,int line_height=19) {
+                    unsigned align=0,int line_height=19,int clip_top=INT32_MIN,int clip_bottom=INT32_MAX) {
         return line_height*int(wrap_rows(value,width,count,[&](std::string_view row,bool clipped){
+            if(y>=clip_bottom||y+line_height<=clip_top){y+=line_height;return;}
             if(clipped){
                 char truncated[sizeof(Entry::body)+3];
                 std::memcpy(truncated,row.data(),row.size());
@@ -267,8 +332,36 @@ class Client {
         if(count>=100000000)std::snprintf(out,size,"%.1f亿",double(count)/100000000);
         else if(count>=10000)std::snprintf(out,size,"%.1f万",double(count)/10000);else std::snprintf(out,size,"%u",count);
     }
+    void set_scroll(int next) {
+        next=std::clamp(next,0,max_scroll);
+        if(next!=scroll){scroll=next;scroll_changed=update_cover_targets=true;}
+    }
+    void track_drag(uint64_t stamp) {
+        if(stamp<=drag_stamp)return;
+        const auto elapsed=stamp-drag_stamp;
+        if(elapsed<10000)return;
+        // A slow presenter can coalesce several MOVE samples. A substantial
+        // displacement over such a gap still measures velocity; resting on
+        // the same point before release must never launch a new fling.
+        if(elapsed>180000)drag_speed=0;
+        else {
+            const int speed=std::clamp(int(int64_t(scroll-drag_scroll)*1000000/int64_t(elapsed)),-1800,1800);
+            drag_speed=drag_speed*speed>0?(drag_speed+2*speed)/3:speed;
+        }
+        drag_scroll=scroll;drag_stamp=stamp;
+    }
+    void coast() {
+        if(!fling_ms)return;
+        const int t=int(std::min<uint64_t>(now-fling_start,fling_ms));
+        // Evaluate the whole curve from its origin. Dropped ticks must not
+        // extend a fling or accumulate rounding errors near rest.
+        set_scroll(fling_origin+fling_distance*t*(2*fling_ms-t)/(fling_ms*fling_ms));
+        if(t==fling_ms||!scroll||scroll==max_scroll){
+            fling_ms=0;settle_scroll();
+        }
+    }
     bool scroll_busy() const {
-        return (pointer_down&&scroll_pointer)||now<scroll_quiet_until;
+        return fling_ms||(pointer_down&&scroll_pointer)||now<scroll_quiet_until;
     }
     uint32_t resume_seconds() const {
         const auto* record=history.find(selected.bvid);
@@ -313,14 +406,22 @@ class Client {
         return uint64_t(w)*c.density<=160u*65536u&&uint64_t(h)*c.density<=90u*65536u
             ?PictureSize::small:PictureSize::regular;
     }
+    bool persist_cover(PictureSize size) const {
+        // Keep the startup page on disk. On the compact grid, opening and
+        // writing a cache slot for each later page can block the next drag.
+        // The 16 image handles still cover a complete 12-item page.
+        return size!=PictureSize::compact_card||!permission||
+            (home_section==Section::dynamic?home_page:popular_page)==1;
+    }
     void cover(media::Canvas& c,const Video& v,int x,int y,int w,int h,PictureSize size,int top,int bottom,bool home=false) {
         if(y>=bottom||y+h<=top)return;
-        const auto image=covers.want(v.pic,size,!scroll_busy());
+        const auto image=covers.want(v.pic,size,!scroll_busy(),!home||persist_cover(size));
         if(image)picture(c,x,y,w,h,image,top,bottom);
         else {
             c.rect(x,y,w,h,ui::colors.fill,home?0:6);
             if(!home)ui::icon(c,"play",x+w/2,y+h/2,muted,24);
         }
+        if(home&&compact_home(c))return;
         const int by=y+h-28;
         if(by>=bottom||by+24<=top)return;
         char time[32];duration_text(v.duration,time,sizeof(time));
@@ -330,27 +431,64 @@ class Client {
         c.rect(bx,by,badge_w,24,0x24292f,4);ui::label(c,bx+4,by,badge_w-8,24,time,0xffffff,1);
     }
     void cover(media::Canvas& c,const Video& v,int x,int y,int w,int h) {
-        const auto [top,bottom]=scroll_bounds(c.h);
+        const auto [top,bottom]=scroll_bounds(c);
         cover(c,v,x,y,w,h,cover_size(c,w,h),top,bottom);
     }
     void nav(media::Canvas& c) {
+        if(compact_home(c)){
+            const int height=40+home_inset(c),y=c.h-height,center=y+height/2;
+            c.rect(0,y,c.w,height,ui::colors.surface);
+            for(unsigned i=0;i<2;++i){
+                const int x=c.w*int(i*2+1)/4;
+                const auto color=i?muted:pink;
+                ui::icon(c,i?"person":"home",x-20,center,color,20);
+                ui::label(c,x-5,y,40,height,i?"我的":"首页",color,1);
+                c.hit(i?102:101,int(i)*c.w/2,y,c.w/2,height);
+            }
+            return;
+        }
         int top=c.h-55;c.rect(0,top,c.w,55,ui::colors.surface);c.line(0,top,c.w,top,ui::colors.border,1);
         for(unsigned i=0;i<2;++i){int x=c.w*int(i*2+1)/4;bool on=i==0?page!=Page::library:page==Page::library;
             if(on)c.rect(x-27,top+5,54,25,ui::colors.selection,12);
             ui::icon(c,i?"person":"home",x,top+17,on?pink:muted,22);ui::label(c,x-48,top+31,96,22,i?"我的":"首页",on?pink:muted,1);
             c.hit(i?102:101,int(i)*c.w/2,top,c.w/2,55);}
     }
+    // The Host converts both edges independently, truncating toward zero.
+    // Choose the far edge in pixels, even if the top is scrolled offscreen.
+    static int native_span(int origin,int pixels,uint32_t density) {
+        const int64_t end=int64_t(origin)*density/65536+pixels;
+        return int((end*65536+(end>0 ? density-1 : 0))/density)-origin;
+    }
     void cards(media::Canvas& c,const std::vector<Video>& videos,int top,int bottom,unsigned base) {
         const bool home=page==Page::home;
-        const int columns=c.w>=520?3:c.w>=280?2:1,gap=10,width=(c.w-2*card_margin-gap*(columns-1))/columns;
-        const bool compact=c.w>=500&&c.h<380;
-        const int image_h=width*9/16,row_h=image_h+(compact?61:80),card_h=row_h-gap;
-        const auto size=cover_size(c,width,image_h);
+        const bool small=compact_home(c),compact=c.w>=500&&c.h<380;
+        const int columns=c.w>=520?3:c.w>=280?2:1;
+        // On 320 px panels leave room for a gutter and fetch the exact
+        // rendered dimensions. Fractional DPI otherwise resamples both covers
+        // on almost every scroll frame, even with warm image handles.
+        const int panel_width=int((int64_t(c.w)*c.density+32768)/65536);
+        const bool native=small && columns==2 && panel_width>=319 && panel_width<=320 &&
+            int64_t(c.w-2*card_margin-6)*c.density>=288*65536;
+        const int nominal_width=native?int(144*65536/c.density):(c.w-2*card_margin-10*(columns-1))/columns;
+        const int nominal_height=native?int(80*65536/c.density):nominal_width*9/16;
+        const int gap=native?c.w-2*card_margin-2*nominal_width:10;
+        const int row_h=nominal_height+(small?70:compact?61:80),card_h=row_h-10;
+        const auto size=native?PictureSize::compact_card:cover_size(c,nominal_width,nominal_height);
         if(home)home_cover_size=size;
+        if(home){
+            const int width=small&&columns==2?nominal_width:0;
+            const unsigned pixels=(12ull*c.density+32768)/65536;
+            if(width!=captions.width||pixels!=captions.pixels){
+                captions.reset();captions.width=width;captions.pixels=pixels;
+            }
+        }
         max_scroll=std::max(0,int((videos.size()+columns-1)/columns)*row_h-(bottom-top));scroll=std::clamp(scroll,0,max_scroll);
         c.clip(0,top,c.w,bottom-top);
         const unsigned first=unsigned(scroll/row_h)*columns;
-        for(unsigned i=first;i<videos.size();++i){int x=card_margin+int(i%columns)*(width+gap),y=top+int(i/columns)*row_h-scroll;
+        for(unsigned i=first;i<videos.size();++i){
+            const int x=card_margin+int(i%columns)*(nominal_width+gap),y=top+int(i/columns)*row_h-scroll;
+            const int width=native?native_span(x+c.viewport.content.x,144,c.density):nominal_width;
+            const int image_h=native?native_span(y+c.viewport.content.y,80,c.density):nominal_height;
             if(y>=bottom)break;
             if(y+card_h<=top)continue;
             if(!home)c.rect(x,y,width,card_h,ui::colors.surface,6);
@@ -362,11 +500,19 @@ class Client {
                     end=i+1;
                 }
             }
-            // The cover is opaque. Fill only the footer pixels on the home grid.
-            if(home&&y+image_h<bottom)c.rect(x,y+image_h,width,card_h-image_h,ui::colors.surface);
-            const int title_y=y+image_h+7,author_y=y+image_h+(compact?27:46);
-            if(title_y<bottom&&title_y+(compact?19:38)>top)text(c,x+5,title_y,width-10,videos[i].title,compact?1:2);
-            if(home){
+            // Compact cards share the canvas background. The regular grid
+            // only fills the footer, since the cover is opaque.
+            if(home&&!small&&y+image_h<bottom)c.rect(x,y+image_h,width,card_h-image_h,ui::colors.surface);
+            const int title_y=y+image_h+(small?2:7),author_y=y+image_h+(small?40:compact?27:46);
+            if(title_y<bottom&&author_y>top)text(c,x+5,title_y,width-10,videos[i].title,compact&&!small?1:2,ink,0,19,top,bottom);
+            if(small){
+                if(author_y<bottom&&author_y+20>top){
+                    char time[32];duration_text(videos[i].duration,time,sizeof(time));
+                    const int tw=int(std::strlen(time))*8+4;
+                    text(c,x+5,author_y,width-12-tw,videos[i].author,1,muted,0,20);
+                    ui::label(c,x+width-tw-4,author_y,tw,20,time,muted,2);
+                }
+            }else if(home){
                 if(author_y<bottom&&author_y+20>top)text(c,x+5,author_y,width-10,videos[i].author,1,muted,0,20);
             }else author(c,videos[i],x+5,author_y,width-10,16,top,bottom,muted);
             c.hit(base+i,x,std::max(top,y),width,std::min(bottom,y+card_h)-std::max(top,y));}
@@ -393,6 +539,10 @@ public:
     void notice(const char *message){std::snprintf(info,sizeof(info),"%s",message);info_until=now+3500;dirty=true;}
     void permission_result(bool granted){if(!granted){want_network=false;std::snprintf(error,sizeof(error),"需要网络权限才能浏览视频");dirty=true;}}
     bool event(const pxa_event_t& e) {
+        if(captions.pending&&e.token==captions.pending&&e.service==PXA_FONT_SERVICE&&e.opcode==PXA_FONT_GLYPH){
+            captions.pending=0;
+            return true;
+        }
         if(covers.event(e))return true;
         if(popular_get&&e.service==PXA_STORAGE_SERVICE&&e.opcode==PXA_STORAGE_GET&&e.token==popular_get){
             pxa_storage_get_result_t result{};Library cached;
@@ -402,6 +552,7 @@ public:
             if(valid){
                 saved_popular.assign(result.value.data,result.value.data+result.value.size);
                 if(page==Page::home&&home_section==Section::popular&&popular_page==1&&popular.empty()){
+                    captions.reset();
                     for(const auto& record:cached.records)popular.push_back(record.video);
                     if(!popular.empty()){if(*error){notice(error);error[0]=0;}dirty=true;}
                 }
@@ -436,8 +587,29 @@ public:
         }
         return false;
     }
+    void warm_caption() {
+        auto& q=captions;
+        if(in_player||page!=Page::home||pointer_down||scroll_busy()||request_pending()||
+           !q.width||q.pixels<8||q.pixels>48||q.unsupported||q.pending||popular.empty())return;
+        if(q.next==q.count){
+            if(q.card>=popular.size()||q.count==q.glyphs.size())return;
+            const auto& v=popular[q.card++];
+            const auto collect=[&](std::string_view row,bool){q.append(row);};
+            wrap_rows(v.title,q.width-10,2,collect);
+            char time[32];duration_text(v.duration,time,sizeof(time));
+            wrap_rows(v.author,q.width-16-int(std::strlen(time))*8,1,collect);
+            if(q.next==q.count)return;
+        }
+        // One request per idle tick, at most one in flight. Failure only
+        // skips the hint and never prevents the normal Canvas text draw.
+        const auto token=++sequence;
+        const int status=pxa_font_request_glyph(token,q.glyphs[q.next++],q.pixels);
+        if(!status)q.pending=token;
+        else if(status==PXA_STATUS_UNSUPPORTED||status==PXA_STATUS_DENIED)q.unsupported=true;
+    }
     void pump(uint64_t time,uint64_t network,bool foreground) {
         now=time;permission=network;
+        if(foreground&&!in_player)coast();
         if(scroll_busy()&&!in_player){api.pump(now,1);return;}
         save_pump();
         if(!foreground || in_player)return;
@@ -461,13 +633,14 @@ public:
                 if(!scroll_changed&&!dirty){
                     covers.begin();
                     const auto [first,last]=visible_home_covers;
-                    for(size_t i=first;i<std::min(last,popular.size());++i)covers.want(popular[i].pic,home_cover_size,true);
+                    for(size_t i=first;i<std::min(last,popular.size());++i)
+                        covers.want(popular[i].pic,home_cover_size,true,persist_cover(home_cover_size));
                 }
             }else refresh_picture_targets=true;
-        }else if(const auto picture=covers.pump(now,network,page!=Page::login,!request_pending()))ready_picture=picture;
+        }else if(const auto picture=covers.pump(now,network,page!=Page::login,now>=cover_network_at&&!request_pending()))ready_picture=picture;
         if(info_until && now>info_until){info_until=0;dirty=true;}
     }
-    void suspend(){if(request_pending())deferred_fetch=true;cancel_api();covers.stop();save_pump();pointer_down=false;scroll_quiet_until=0;dirty=true;}
+    void suspend(){if(request_pending())deferred_fetch=true;cancel_api();covers.stop();save_pump();cancel_pointer();dirty=true;}
     bool busy() const{return request_pending();}
     bool search_input() const{return !in_player && page==Page::search;}
     void open(const Video& video,bool refresh=false) {
@@ -509,7 +682,7 @@ public:
     void begin_player(){reset_controller_focus();in_player=true;cancel_api();covers.stop();api.release_body();dirty=true;}
     void leave_player(){reset_controller_focus();in_player=false;play_request=false;page=Page::detail;dirty=true;}
     bool back() {
-        reset_controller_focus();
+        cancel_pointer();reset_controller_focus();
         logout_confirm=false;cancel_api();if(page==Page::login)login={};
         if(!trail.empty()){auto state=std::move(trail.back());trail.pop_back();page=state.page;scroll=state.scroll;selected=state.selected;section_context=state.context;
             section=state.section;section_page=state.number;folder_id=state.folder;cursors=std::move(state.cursors);std::snprintf(error,sizeof(error),"%s",state.error.c_str());
@@ -518,6 +691,7 @@ public:
     }
     void click(unsigned id) {
         if(in_player)return;
+        cancel_pointer();
         if(id>=120&&id<=122){home_section=id==120?Section::popular:id==121?Section::recommend:Section::dynamic;section=home_section;popular.clear();home_data.clear();popular_page=home_page=1;home_cursors={std::string{}};scroll=0;fetch_list();dirty=true;}
         else if(id==130){if(page!=Page::login&&!push_page())return;cancel_api();page=Page::login;scroll=0;login_start();dirty=true;}
         else if(id==131){if(!logout_confirm){logout_confirm=true;dirty=true;}else{clear_account();account_loaded=dirty=true;notice("已退出登录");}}
@@ -573,7 +747,7 @@ public:
         if (visible_hit(c,controller_focus)) return controller_focus;
         if (page==Page::detail && visible_hit(c,110)) return 110;
         if (page==Page::search && visible_hit(c,30)) return 30;
-        const auto [top,bottom]=scroll_bounds(c.h);
+        const auto [top,bottom]=scroll_bounds(c);
         for (unsigned i=0;i<c.count;++i)
             if (c.hits[i].h>0 && in_scroll_region(c.hits[i],top,bottom)) return c.hits[i].id;
         for (unsigned i=0;i<c.count;++i)
@@ -592,11 +766,12 @@ public:
     }
     void move_controller(const media::Canvas& c,int dx,int dy) {
         if (pointer_down) return;
+        fling_ms=0;
         controller_active=true;
         dirty=true;
         const auto* current=visible_hit(c,controller_focus);
         if (!current) { controller_focus=focused_action(c);return; }
-        const auto [top,bottom]=scroll_bounds(c.h);
+        const auto [top,bottom]=scroll_bounds(c);
         const bool in_body=in_scroll_region(*current,top,bottom);
         if (in_body) {
             if (const auto* next=directional_hit(c,*current,dx,dy,top,bottom,true)) {
@@ -624,7 +799,7 @@ public:
     void render_controller_focus(media::Canvas& c) {
         if (!controller_active || in_player) return;
         if (focus_scroll_direction) {
-            const auto [top,bottom]=scroll_bounds(c.h);
+            const auto [top,bottom]=scroll_bounds(c);
             if (const auto* next=directional_hit(c,focus_before_scroll,0,focus_scroll_direction,top,bottom,true))
                 controller_focus=next->id;
             focus_scroll_direction=0;
@@ -632,14 +807,26 @@ public:
         controller_focus=focused_action(c);
         if (const auto* hit=visible_hit(c,controller_focus)) draw_controller_focus(c,*hit,pink);
     }
-    std::pair<int,int> scroll_bounds(int height) const {
+    bool compact_home(const media::Canvas& c) const {
+        return page==Page::home && c.w>=320 && c.h<=320 && c.w>=c.h;
+    }
+    // Give spare space to the controls, rather than repainting a narrow
+    // sliver of the next two thumbnails at rest. Keep short screens usable.
+    static int home_inset(const media::Canvas& c) {
+        if(c.w>=520)return 0;
+        const int row=(c.w-2*card_margin-10)/2*9/16+60;
+        return std::clamp((c.h-86-row)/2,0,15);
+    }
+    std::pair<int,int> scroll_bounds(const media::Canvas& c) const {
+        const int height=c.h;
+        if(compact_home(c))return {44+home_inset(c),height-42-home_inset(c)};
         if(page==Page::detail)return {50,height-58};
         if(page==Page::section)return {92,height-12};
         if(page==Page::library)return {52,height-55};
         return {height<380?88:103,height-65};
     }
     pxa_canvas_dirty_rect_t scroll_region(const media::Canvas& c) const {
-        const auto [top,bottom]=scroll_bounds(c.h);
+        const auto [top,bottom]=scroll_bounds(c);
         const int margin=page==Page::home?card_margin:0;
         return {c.viewport.content.x+margin,c.viewport.content.y+top,c.w-2*margin,bottom-top};
     }
@@ -651,34 +838,47 @@ public:
         regions=picture_damage.data();
         return damage_count;
     }
-    void cancel_pointer(){pointer_down=false;scroll_quiet_until=0;}
-    void pointer(media::Canvas& c,const pxa_ui_pointer_data_t& p) {
+    void cancel_pointer(){pointer_down=false;fling_ms=0;scroll_quiet_until=cover_network_at=0;}
+    void pointer(media::Canvas& c,const pxa_ui_pointer_data_t& p,uint64_t received_ms) {
+        // pump() runs after dispatch. Its previous timestamp may be a whole
+        // render behind; anchoring the fling there skips the release frame.
+        now=received_ms;
         int x=p.x-c.viewport.content.x,y=p.y-c.viewport.content.y;
         if(p.phase==PXA_POINTER_DOWN){
             if(pointer_down)return;
             leave_controller();
             pointer_down=true;pointer_id=p.pointer_id;scrolled=false;down_x=x;down_y=y;down_scroll=scroll;down_hit=c.find(x,y);
-            const auto [top,bottom]=scroll_bounds(c.h);
+            const auto [top,bottom]=scroll_bounds(c);
             scroll_pointer=max_scroll>0&&y>=top&&y<bottom;
+            if(fling_ms&&scroll_pointer)down_hit=0; // A tap brakes without opening a card.
+            fling_ms=0;drag_stamp=p.timestamp_us;drag_scroll=scroll;drag_speed=0;
         }
         else if(pointer_down&&p.pointer_id==pointer_id&&(p.phase==PXA_POINTER_MOVE||p.phase==PXA_POINTER_UP)){
             if(std::abs(y-down_y)>6||std::abs(x-down_x)>6)scrolled=true;
             if(scrolled&&scroll_pointer){
-                const int next=std::clamp(down_scroll+down_y-y,0,max_scroll);
-                if(next!=scroll){scroll=next;scroll_changed=update_cover_targets=true;}
+                set_scroll(down_scroll+down_y-y);
+                if(p.phase==PXA_POINTER_MOVE || scroll!=drag_scroll)track_drag(p.timestamp_us);
             }
             if(p.phase==PXA_POINTER_UP){
                 pointer_down=false;
-                if(update_cover_targets)scroll_quiet_until=now+64;
+                if(scrolled&&scroll_pointer&&std::abs(drag_speed)>=360&&
+                   p.timestamp_us>=drag_stamp&&p.timestamp_us-drag_stamp<65000&&
+                   (drag_speed<0?scroll>0:scroll<max_scroll)){
+                    fling_start=now;fling_origin=scroll;
+                    fling_ms=std::min(360,120+std::abs(drag_speed)/5);
+                    fling_distance=drag_speed*fling_ms/2000;
+                }
+                if(update_cover_targets)settle_scroll();
                 if(!scrolled&&down_hit==c.find(x,y))click(down_hit);
             }
         }
         else if(p.phase==PXA_POINTER_CANCEL&&pointer_down&&p.pointer_id==pointer_id){
             pointer_down=false;
-            if(update_cover_targets)scroll_quiet_until=now+64;
+            if(update_cover_targets)settle_scroll();
         }
     }
-    void render(media::Canvas& c,bool loading,const char *player_message) {
+    void render(media::Canvas& c,bool loading,const char *player_message,bool incremental=false) {
+        if(!incremental)top_strip.size=bottom_strip.size=0;
         damage_count=0;merged_damage=false;
         visible_home_covers={};
         if(!scroll_busy())covers.begin();
@@ -812,7 +1012,13 @@ public:
                 c.rect(w-4,56+scroll*(track-thumb)/max_scroll,2,thumb,ui::colors.border,1);}
 
         } else {
-            if(page==Page::home) {
+            const bool small=compact_home(c);
+            const int header=small?44+home_inset(c):0,mid=header/2;
+            const auto start=HomeStrip::start(c);
+            const bool cached=small&&incremental&&top_strip.replay(c);
+            if(small){
+                if(!cached){ui::icon(c,"search",22,mid,ink,22);c.hit(100,0,0,43,header-1);}
+            }else if(page==Page::home) {
                 c.rect(12,10,w-24,36,ui::colors.surface,18);ui::icon(c,"search",32,28,muted,20);
                 ui::label(c,48,10,w-72,36,"搜索视频 / BV号",muted);c.hit(100,12,8,w-24,42);
             } else if(page==Page::search) {
@@ -837,14 +1043,30 @@ public:
                     text(c,122,y+4,w-146,v.title,2);author(c,v,122,y+44,w-146,16,top,bottom,muted);c.hit(300+i,12,std::max(top,y),w-24,std::min(bottom,y+68)-std::max(top,y));}y+=76;}
                 for(unsigned i=first_hit;i<c.count;++i){auto& hit=c.hits[i];int end=std::min(bottom,hit.y+hit.h);hit.y=std::max(top,hit.y);hit.h=std::max(0,end-hit.y);}c.unclip();
             } else {
-                int row=h<380?56:66,top=h<380?88:103;
-                if(page==Page::home){const char *tabs[]={"热门","推荐","动态"};for(unsigned i=0;i<3;++i)ui::pill(c,120+i,12+int(i)*58,row-5,52,tabs[i],home_section==(i==0?Section::popular:i==1?Section::recommend:Section::dynamic),pink,muted,ui::colors.surface);}
-                else ui::label(c,12,row-5,w-136,28,*query?"搜索结果":searches.terms.empty()?"搜索视频":"最近搜索",ink,0,1);
-                unsigned p=page==Page::home?(home_section==Section::dynamic?home_page:popular_page):search_page;char number[24];std::snprintf(number,sizeof(number),"%u",p);
-                if(page==Page::home||*query){
-                ui::icon(c,"back",w-90,row+8,muted,18);c.hit(105,w-108,row-10,36,36);ui::label(c,w-76,row-6,22,28,number,muted,1);
-                ui::icon(c,"next",w-38,row+8,muted,18);c.hit(106,w-56,row-10,36,36);ui::icon(c,"refresh",w-15,row+8,pink,18);c.hit(104,w-32,row-10,32,36);
-                }else if(!searches.terms.empty()){ui::label(c,w-64,row-6,52,28,"清空",muted,1);c.hit(170,w-70,row-10,64,36);}
+                const auto [top,bottom]=scroll_bounds(c);
+                if(!cached){
+                    const int row=small?mid-10:h<380?56:66;
+                    if(page==Page::home){
+                        const char *tabs[]={"热门","推荐","动态"};
+                        const int step=small?std::min(60,(w-44-118)/3):58;
+                        for(unsigned i=0;i<3;++i)
+                            ui::pill(c,120+i,(small?44:12)+int(i)*step,row-5,step-4,tabs[i],
+                                     home_section==(i==0?Section::popular:i==1?Section::recommend:Section::dynamic),
+                                     pink,muted,ui::colors.surface);
+                    }
+                    else ui::label(c,12,row-5,w-136,28,*query?"搜索结果":searches.terms.empty()?"搜索视频":"最近搜索",ink,0,1);
+                    unsigned p=page==Page::home?(home_section==Section::dynamic?home_page:popular_page):search_page;char number[24];std::snprintf(number,sizeof(number),"%u",p);
+                    if(small){
+                        ui::icon(c,"back",w-101,mid,muted,18);c.hit(105,w-118,2,34,header-4);
+                        ui::label(c,w-84,mid-14,16,28,number,muted,1);
+                        ui::icon(c,"next",w-51,mid,muted,18);c.hit(106,w-68,2,34,header-4);
+                        ui::icon(c,"refresh",w-17,mid,pink,18);c.hit(104,w-34,2,34,header-4);
+                    }else if(page==Page::home||*query){
+                    ui::icon(c,"back",w-90,row+8,muted,18);c.hit(105,w-108,row-10,36,36);ui::label(c,w-76,row-6,22,28,number,muted,1);
+                    ui::icon(c,"next",w-38,row+8,muted,18);c.hit(106,w-56,row-10,36,36);ui::icon(c,"refresh",w-15,row+8,pink,18);c.hit(104,w-32,row-10,32,36);
+                    }else if(!searches.terms.empty()){ui::label(c,w-64,row-6,52,28,"清空",muted,1);c.hit(170,w-70,row-10,64,36);}
+                    if(small)top_strip.capture(c,start);
+                }
 
                 const auto& videos=page==Page::home?popular:results;
                 if(*error&&!(page==Page::search&&!*query)){text(c,20,top+20,w-40,error,2,muted);ui::pill(c,page==Page::home&&home_section==Section::dynamic&&!account.logged_in()?130:104,w/2-50,top+74,100,page==Page::home&&home_section==Section::dynamic&&!account.logged_in()?"扫码登录":"重试",true,pink,ink,ui::colors.surface);}
@@ -858,12 +1080,16 @@ public:
                         c.hit(180+i,12,std::max(top,y),w-24,std::min(bottom,y+38)-std::max(top,y));}
                     c.unclip();
                 }else if(videos.empty()||(page==Page::search&&!*query)){
-                    int y=top+std::max(24,(h-65-top)/2-30);ui::icon(c,"search",w/2,y,muted,36);
+                    int y=top+std::max(24,(bottom-top)/2-30);ui::icon(c,"search",w/2,y,muted,36);
                     ui::label(c,20,y+28,w-40,24,page==Page::search&&!*query?"输入关键词或 BV 号":"暂时没有视频",muted,1);
 
-                } else cards(c,videos,top,h-65,200);
+                } else cards(c,videos,top,bottom,200);
             }
-            nav(c);
+            if(!small||!incremental||!bottom_strip.replay(c)){
+                const auto footer=HomeStrip::start(c);
+                nav(c);
+                if(small)bottom_strip.capture(c,footer);
+            }
         }
         if(info_until>now){c.rect(16,h-102,w-32,32,ink,12);ui::label(c,24,h-102,w-48,32,info,ui::colors.surface,1);}
         ready_picture=0;refresh_picture_targets=false;

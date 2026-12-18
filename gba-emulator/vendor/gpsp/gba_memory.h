@@ -317,7 +317,6 @@ extern u8 ws_cyc_nseq[16][2];
 
 extern u32 gamepak_size;
 extern u32 gamepak_buffer_count;
-extern bool gamepak_mini_materialized;
 extern bool gamepak_header_nonstandard;
 extern char gamepak_code[5];
 extern char gamepak_filename[512];
@@ -325,13 +324,17 @@ extern char gamepak_filename[512];
 cpu_alert_type dma_transfer(unsigned dma_chan, int *cycles);
 u8 *memory_region(u32 address, u32 *memory_limit);
 u32 load_gamepak(const struct retro_game_info* info, const char *name,
-                 int force_rtc, int force_rumble, int force_serial,
-                 bool first_bank_ready);
+                 int force_rtc, int force_rumble, int force_serial);
 const u8 *gamepak_title(void);
 s32 load_bios(char *name);
 void init_memory(void);
 void init_gamepak_buffer(void);
-void init_gamepak_buffer_with_limit(unsigned limit, u8 *first_bank);
+enum { GAMEPAK_BANK_BYTES = 64 * 1024, GAMEPAK_PAGES_PER_BANK = GAMEPAK_BANK_BYTES / 32768,
+       GAMEPAK_PAGE_PREFIX = 128 };
+void init_gamepak_buffer_with_limit(unsigned limit);
+void resize_gamepak_buffer(unsigned limit);
+u8 *gamepak_page(unsigned slot);
+void gamepak_scan_bytes(const u8 *data, unsigned bytes);
 void rtc_set_time_source(rtc_time_source_type source);
 bool gamepak_must_swap(void);
 void memory_term(void);
@@ -348,8 +351,12 @@ extern u16 palette_ram_converted[512];
 extern u16 io_registers[512];
 extern u8 vram[1024 * 96];
 extern u8 bios_rom[1024 * 16];
-// Double buffer used for SMC detection
+// Only native translated code uses the second half for SMC tags.
+#ifdef HAVE_DYNAREC
 extern u8 ewram[1024 * 256 * 2];
+#else
+extern u8 ewram[1024 * 256];
+#endif
 extern u8 iwram[1024 * 32 * 2];
 
 extern u8 *memory_map_read[8 * 1024];
@@ -399,7 +406,7 @@ static inline void touch_gamepak_page(u32 physical_index)
   u32 idx = (physical_index >> 5) & 31;
   u32 bof = physical_index & 31;
 
-  gamepak_sticky_bit[idx] |= (1 << bof);
+  gamepak_sticky_bit[idx] |= (1u << bof);
 }
 
 static inline void clear_gamepak_stickybits(void)

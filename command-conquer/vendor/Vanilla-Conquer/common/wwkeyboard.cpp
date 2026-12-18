@@ -168,9 +168,17 @@ KeyNumType WWKeyboardClass::Check(void) const
  * HISTORY:                                                                                    *
  *   10/16/1995 PWG : Created.                                                                 *
  *=============================================================================================*/
+#ifdef ESP_PLATFORM_CNC
+#include "port.h"
+#endif
 KeyNumType WWKeyboardClass::Get(void)
 {
     while (!Check()) {
+#ifdef ESP_PLATFORM_CNC
+        // Briefings may wait indefinitely. Sleep on the PXA event port
+        // between polls so the next touch, pad or suspend can be processed.
+        port_sleep(4);
+#endif
     } // wait for key in buffer
     return (KeyNumType)(Buff_Get());
 }

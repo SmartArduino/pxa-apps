@@ -13,7 +13,7 @@
     1
   ],
   "id": "pxa-command-conquer",
-  "version": "0.2.13+pxa07",
+  "version": "0.2.14+pxa07",
   "name": "Command & Conquer",
   "description": "Community game port with automatically installed demo assets, without original music",
   "build": {
@@ -21,6 +21,7 @@
     "source_dir": ".",
     "linear_memory": {
       "maximum_bytes": 7077888,
+      "maximum_bytes_by_target": {"esp32s31": 7864320},
       "pinned": true
     }
   },
@@ -75,7 +76,7 @@
       "scope": "media"
     }
   ],
-  "release_sequence": 214,
+  "release_sequence": 215,
   "publisher": {
     "handle": "lucinhu",
     "display_name": "lucinhu"

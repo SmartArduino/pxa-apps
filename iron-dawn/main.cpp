@@ -12,6 +12,7 @@
 #include "hud_layout.hpp"
 #include "minimap.hpp"
 #include "save.hpp"
+#include "async_save.hpp"
 #ifdef IRON_PROFILE
 #include "profile.hpp"
 #endif
@@ -85,12 +86,45 @@ struct App {
   }while(display.width!=desired_display.width||display.height!=desired_display.height||display.density_q16!=desired_display.density_q16||display.font_scale_q16!=desired_display.font_scale_q16);
   display=desired_display;layout_viewport(screen_viewport(),center);ready=true;surface_rebuild=false;set_clock(screen==Screen::battle||screen==Screen::research?33:100);char message[220];std::snprintf(message,sizeof message,"Iron Dawn display %ux%u canvas=%dx%d wide=%d world=%d top=%d bottom=%d scale=%d dpi=%u font=%u",display.width,display.height,w,h,wide_ui(),field.width,field.top,field.bottom,display_plan.scale,display.density_q16,display.font_scale_q16);log(message);render();co_return pxa::Result<void>{};
  }
+ AsyncSave writer;
  void save(){if(online())return;pending_save=true;if(!saving){saving=true;if(!ctx->tasks().start(persist()))saving=false;}}
- pxa::Task<void> persist(){while(pending_save){pending_save=false;new(&save_buffer) Save{};save_buffer.career=career;save_buffer.has_run=has_run;save_buffer.world=online()?*net.solo:world;save_buffer.defense_best=defense_best;save_buffer.generation=save_bank+1;save_buffer.checksum=checksum(save_buffer);auto bytes=std::as_bytes(std::span{&save_buffer,1});
-   auto opened=co_await ctx->fs().open("iron-dawn.tmp",pxa::OpenMode::write|pxa::OpenMode::create|pxa::OpenMode::truncate);if(!opened){log("Iron Dawn save open failed");break;}size_t at=0;
-   while(at<bytes.size()){auto wrote=opened->write(bytes.subspan(at,std::min(size_t(4096),bytes.size()-at)));if(!wrote||!*wrote)break;at+=*wrote;}auto closed=opened->close();
-   if(at==bytes.size()&&closed){auto committed=co_await ctx->fs().replace("iron-dawn.tmp",save_buffer.generation%2?"iron-dawn-1.save":"iron-dawn-0.save");if(committed){save_bank=save_buffer.generation;save_flash=1.5f;log("Iron Dawn saved");}else log("Iron Dawn save publish failed");}else log("Iron Dawn save write failed");
-  }saving=false;co_return pxa::Result<void>{};}
+ pxa::Task<void> persist(){
+  while(pending_save){
+   pending_save=false;
+   new(&save_buffer) Save{};
+   save_buffer.career=career;
+   save_buffer.has_run=has_run;
+   save_buffer.world=online()?*net.solo:world;
+   save_buffer.defense_best=defense_best;
+   save_buffer.generation=save_bank+1;
+   save_buffer.checksum=checksum(save_buffer);
+   auto bytes=std::as_bytes(std::span{&save_buffer,1});
+   const char *dest=save_buffer.generation%2?"iron-dawn-1.save":"iron-dawn-0.save";
+   auto published=co_await writer.publish(*ctx,dest,bytes);
+   if(!published){log("Iron Dawn async save failed");continue;}
+   if(!*published){
+    auto opened=co_await ctx->fs().open("iron-dawn.tmp",pxa::OpenMode::write|pxa::OpenMode::create|pxa::OpenMode::truncate);if(!opened){log("Iron Dawn save open failed");break;}size_t at=0;
+    // The coroutine owns the snapshot until replace completes. Let queued
+    // input and frame events run between SD writes during active play.
+    while(at<bytes.size()){
+     auto wrote=opened->write(bytes.subspan(at,std::min(size_t(4096),bytes.size()-at)));
+     if(!wrote||!*wrote)break;
+     at+=*wrote;
+     if(at<bytes.size()&&!exit_pending&&ctx->foreground()&&
+        (screen==Screen::battle||screen==Screen::research))
+      (void)co_await ctx->clock().yield();
+    }
+    auto closed=opened->close();
+    if(at!=bytes.size()||!closed){log("Iron Dawn save write failed");continue;}
+    if(!co_await ctx->fs().replace("iron-dawn.tmp",dest)){log("Iron Dawn save publish failed");continue;}
+   }
+   save_bank=save_buffer.generation;
+   save_flash=1.5f;
+   log(*published?"Iron Dawn saved (async)":"Iron Dawn saved");
+  }
+  saving=false;
+  co_return pxa::Result<void>{};
+ }
 
  void new_mission(int ch){field.ground.release();brief_page=0;combined_page=false;dock.close();world.init(ch,career.harbor_plan);if(career.easy){world.credits+=600;for(auto& a:world.e)if(a.hp>0&&a.team==0)a.hp*=1.35f;}field.focus(world.deployment_view());placing=-1;tab=0;screen=Screen::briefing;has_run=true;skirmish=false;set_clock(100);save();}
  void new_defense(uint32_t seed,Faction faction,DefenseMap map){field.ground.release();brief_page=0;combined_page=false;dock.close();world.init_defense(seed?seed:uint32_t(now)^0x51d39f17u,faction,map);if(career.easy){world.credits+=600;for(auto& a:world.e)if(a.hp>0&&a.team==0)a.hp*=1.35f;}field.focus(world.deployment_view());placing=-1;tab=0;screen=Screen::briefing;has_run=true;skirmish=true;selection.cancel();save();}
@@ -514,7 +548,7 @@ struct App {
    int left=x+24+buttons*i/4,right=x+24+buttons*(i+1)/4-8;
    button(r,{left,y+row+gap,right-left,small_row},actions[i],labels[i]);
   }
-  if(!readable_ui())r.text(w-18,h-17,"1.14.0",muted,10,2);
+  if(!readable_ui())r.text(w-18,h-17,"1.14.3",muted,10,2);
  }
  void defense_map_screen(Raster& r){
   r.native_text=&native_text;

@@ -107,7 +107,7 @@ struct Pane {
     bool bar_drawn = false;
     std::optional<Item> lookahead;
     unsigned page = 0, revision = 0;
-    bool more = false, writable = true, scoped_replace = false;
+    bool more = false, writable = true, mutations = true, scoped_replace = false;
     media::SmoothList scroll;
     std::string child(std::string_view name) const { return join(path, name); }
     std::string label() const { return root ? "授权目录" : "文件空间"; }

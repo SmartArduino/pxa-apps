@@ -7,8 +7,7 @@ static uint32_t offsets[4096];
 static struct {uint32_t offset;uint8_t value;} patches[128];
 static unsigned patch_count;
 static bool reorder;
-bool snes_rom_fetch_guard;
-uint32_t snes_rom_fetch_block;
+uint32_t snes_rom_fetch_base;
 static uint8_t fetch_guard[8],c4_guard[3][2048];
 const rom_cache_t *emu_core_rom_cache(void){return &cache;}
 bool snes_rom_active;
@@ -39,7 +38,7 @@ bool snes_rom_open(const rom_source_t *source,size_t budget){
     rom_source_t logical={NULL,read_rom,size,source->checksum};
     snes_rom_active=rom_cache_init(&cache,&logical,4096,budget,5);return snes_rom_active;
 }
-void snes_rom_close(void){snes_rom_fetch_guard=false;snes_rom_active=false;rom_cache_close(&cache);patch_count=0;reorder=false;}
+void snes_rom_close(void){snes_rom_fetch_base=0x1000000u;snes_rom_active=false;rom_cache_close(&cache);patch_count=0;reorder=false;}
 uint8_t *snes_rom_pointer(size_t offset,unsigned owner){
     if(!snes_rom_paged())return Memory.ROM+offset;
     return rom_cache_get(&cache,offset,owner);
@@ -67,8 +66,15 @@ void snes_rom_bind_maps(void){
 static uint8_t *snes_rom_cache_pointer(size_t offset, unsigned owner) {
     /* No LRU bookkeeping or imports for a hit in ordinary data reads. */
     uint32_t index=offset<cache.source.size?cache.lookup[offset>>12]:UINT32_MAX;
-    if(owner==UINT32_MAX && index!=UINT32_MAX && !cache.error)
-        return cache.data+(size_t)index*4096+(offset&4095);
+    if(index!=UINT32_MAX && !cache.error){
+        if(owner==UINT32_MAX)return cache.slots[index].data+(offset&4095);
+        /* Branching within the executing page retains its live reference.
+         * LRU age need not move while that page cannot be evicted. */
+        if(owner<cache.owner_count && cache.owners[owner]==index){
+            ++cache.hits;
+            return cache.slots[index].data+(offset&4095);
+        }
+    }
     return snes_rom_pointer(offset,owner);
 }
 uint8_t *snes_rom_mapped(uint32_t address,unsigned owner){
@@ -143,16 +149,16 @@ void snes_rom_copy_mapped(void *output,uint32_t address,size_t bytes){
 }
 void snes_rom_fetch_rebase(void){
     unsigned pc=(unsigned)(CPU.PC-CPU.PCBase)&65535;
-    S9xSetPCBase(ICPU.ShiftedPB|pc);snes_rom_fetch_guard=false;
+    S9xSetPCBase(ICPU.ShiftedPB|pc);
     if((pc&4095)>4091){
         for(unsigned i=0;i<8;++i){uint32_t a=ICPU.ShiftedPB|((pc+i)&65535);
             uint8_t *p=snes_rom_pinned_pointer(a,UINT32_MAX);fetch_guard[i]=p?*p:OpenBus;}
-        CPU.PCBase=(uint8_t*)((uintptr_t)fetch_guard-pc);CPU.PC=fetch_guard;snes_rom_fetch_guard=true;
+        CPU.PCBase=(uint8_t*)((uintptr_t)fetch_guard-pc);CPU.PC=fetch_guard;snes_rom_fetch_base=0x1000000u;
     }
 }
 
 void snes_rom_fetch_bind(uint32_t address){
-    snes_rom_fetch_block=address>>12;snes_rom_fetch_guard=false;
+    snes_rom_fetch_base=address&~4095u;
     CPU.WaitAddress=NULL;CPU.WaitCounter=0;
     if(Memory.Map[(address>>12)&4095]!=(uint8_t*)MAP_PAGED_ROM)rom_cache_unpin(&cache,0);
 }

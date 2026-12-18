@@ -16,3 +16,18 @@ public:
     }
     void invalidate() {for(auto &entry:entries)entry={nullptr,nullptr};}
 };
+
+// Frames and their owning sprite cache are retired together.
+template<unsigned Capacity> class PxaFramePool {
+    char *frames[Capacity];
+    unsigned used=0;
+public:
+    char **take(unsigned slot, unsigned end, unsigned count) {
+        if(slot>=end || !count || count>Capacity-used)return nullptr;
+        char **result=frames+used;
+        used+=count;
+        for(unsigned i=0;i<count;++i)result[i]=nullptr;
+        return result;
+    }
+    void reset() {used=0;}
+};

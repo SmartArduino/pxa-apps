@@ -23,8 +23,12 @@ uint8_t *snes_rom_pinned_pointer(uint32_t address,unsigned owner);
 void snes_rom_release_c4(void);
 
 void snes_rom_copy_mapped(void *output,uint32_t address,size_t bytes);
-extern bool snes_rom_fetch_guard;
+
 void snes_rom_fetch_rebase(void);
 
-extern uint32_t snes_rom_fetch_block;
+/* A start outside the 24-bit address space forces rebase after a guarded fetch. */
+extern uint32_t snes_rom_fetch_base;
+static inline bool snes_rom_fetch_needs_rebase(uint32_t address){
+    return address-snes_rom_fetch_base>=4092u;
+}
 void snes_rom_fetch_bind(uint32_t address);

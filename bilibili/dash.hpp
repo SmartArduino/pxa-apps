@@ -21,6 +21,13 @@ struct DashStream {
     std::string url;
     std::string backup_url;
     size_t init_bytes = 0;
+    bool init_retried = false;
+    bool retry_init() {
+        if (init_retried || backup_url.empty()) return false;
+        init_retried=true;
+        url.swap(backup_url);
+        return true;
+    }
     std::vector<Segment> segments;
     FragmentDefaults defaults;
     uint64_t presentation_skip = 0;
@@ -53,6 +60,19 @@ inline DashRange dash_opening_range(const DashStream& stream,size_t normal,size_
         ++range.next;
     }
     return range;
+}
+
+// Reserve at least six seconds to fetch the next range. Use the opening
+// transfer to estimate its cost, allowing for decode contention and TLS.
+// A zero result keeps eager prefetch on short buffers or slow connections.
+inline uint64_t opening_prefetch_delay_ms(uint64_t video_us, uint64_t audio_us,
+                                          uint64_t elapsed_ms, size_t bytes, size_t next) {
+    if (video_us<8000000 || audio_us<19000000 || !elapsed_ms || elapsed_ms>=5000 ||
+        !bytes || !next || next>dash_max_range) return 0;
+    const uint64_t transfer=(elapsed_ms*next+bytes-1)/bytes;
+    const uint64_t reserve=std::max<uint64_t>(6000,1500+2*transfer);
+    const auto window=video_us/1000;
+    return reserve>=window ? 0 : std::min<uint64_t>(3500,window-reserve);
 }
 
 inline bool https_url(media::json::Value value, std::string& url) {
@@ -105,6 +125,7 @@ inline bool dash_stream(media::json::Value entry, DashStream& stream) {
     stream.url = std::move(url);
     stream.backup_url = std::move(backup_url);
     stream.init_bytes = end + 1;
+    stream.init_retried=false;
     return true;
 }
 
@@ -257,47 +278,6 @@ inline bool parse_run(Bytes moof, uint64_t moof_offset, uint64_t data, uint64_t 
     return true;
 }
 
-// Some indexes omit the SAP type. Verify the first access unit in a
-// resident segment before abandoning any reference pictures from its predecessor.
-inline bool starts_with_idr(Bytes segment,const DashStream& stream,const Track& video) {
-    Bytes moof{};
-    size_t moof_at=0;
-    Sample first{};
-    Track description;
-    description.timescale=video.timescale;
-    if (!video.nal_bytes || video.nal_bytes>4) return false;
-    boxes(segment,[&](Box box) {
-        const size_t at=size_t(box.data.data()-segment.data());
-        if (box.type==tag("moof")) {
-            if (!moof.empty()) return false;
-            moof=box.data;
-            moof_at=at-box.header;
-        } else if (box.type==tag("mdat")) {
-            if (!moof.empty())
-                parse_run(moof,moof_at,at,at+box.data.size(),0,stream,description,&first);
-            return false;
-        }
-        return true;
-    });
-    auto au=segment.subspan(first.offset,first.size);
-    bool idr=false;
-    while (!au.empty()) {
-        if (au.size()<=video.nal_bytes) return false;
-        uint32_t size=0;
-        for (unsigned i=0;i<video.nal_bytes;++i) size=(size<<8)|au[i];
-        au=au.subspan(video.nal_bytes);
-        if (!size || size>au.size() || (au.front()&0x80)) return false;
-        const unsigned type=au.front()&31;
-        if (type==5) {
-            if (!(au.front()&0x60) || size<2) return false;
-            idr=true;
-        }
-        else if (type!=6 && type!=7 && type!=8 && type!=9 && type!=12) return false;
-        au=au.subspan(size);
-    }
-    return idr;
-}
-
 // A fully received moof can index samples as soon as the mdat header arrives.
 // The declared mdat extent must fit the requested range, and the caller still
 // checks that each sample's bytes have arrived before feeding it to the codec.
@@ -308,7 +288,7 @@ struct DashRangeParser {
     size_t required_offset() const { return moof_size ? moof_offset : next_box; }
 
     bool append(Bytes bytes, size_t total, uint64_t start, const DashStream& stream, Track& track,
-                size_t window_offset = 0) {
+                size_t window_offset = 0, Sample *first = nullptr) {
         if (window_offset > required_offset() || window_offset > total ||
             bytes.size() > total - window_offset || total > UINT64_MAX - start) return false;
         const size_t received = window_offset + bytes.size();
@@ -329,8 +309,9 @@ struct DashRangeParser {
             if (type == tag("mdat")) {
                 if (!moof_size ||
                     !parse_run(bytes.subspan(moof_offset - window_offset + moof_header, moof_size - moof_header),
-                        moof_offset, next_box + header, next_box + size, start, stream, track))
+                        moof_offset, next_box + header, next_box + size, start, stream, track, first))
                     return false;
+                if (first) return true;
                 moof_size = 0;
             } else if (type == tag("moof")) {
                 if (moof_size || size == header) return false;
@@ -345,6 +326,36 @@ struct DashRangeParser {
     }
 };
 
+// Some indexes omit the SAP type. The mdat may still be arriving. Require
+// a bounded box and the entire first access unit before changing references.
+// The probe uses a private parser and does not build a second sample table.
+inline bool starts_with_idr(Bytes segment,const DashStream& stream,const Track& video,size_t total=0) {
+    if (!video.nal_bytes || video.nal_bytes>4) return false;
+    Track description;
+    description.timescale=video.timescale;
+    DashRangeParser probe;
+    Sample first{};
+    if (!probe.append(segment,total ? total : segment.size(),0,stream,description,0,&first) ||
+        !first.size || first.offset>segment.size() || first.size>segment.size()-first.offset) return false;
+    auto au=segment.subspan(first.offset,first.size);
+    bool idr=false;
+    while (!au.empty()) {
+        if (au.size()<=video.nal_bytes) return false;
+        uint32_t size=0;
+        for (unsigned i=0;i<video.nal_bytes;++i) size=(size<<8)|au[i];
+        au=au.subspan(video.nal_bytes);
+        if (!size || size>au.size() || (au.front()&0x80)) return false;
+        const unsigned type=au.front()&31;
+        if (type==5) {
+            if (!(au.front()&0x60) || size<2) return false;
+            idr=true;
+        }
+        else if (type!=6 && type!=7 && type!=8 && type!=9 && type!=12) return false;
+        au=au.subspan(size);
+    }
+    return idr;
+}
+
 // Keep a partial moof and a frame crossing the HTTP boundary readable.
 struct VideoPage { uint64_t offset; size_t bytes; };
 
@@ -357,6 +368,23 @@ inline bool buffered_through(const Track& track,size_t next,uint64_t start,size_
         if (sample.pts>=until) return true;
     }
     return false;
+}
+
+// Give one short video request the shared connection only when the AAC
+// already in memory can cover a slow request and the next audio refill.
+inline bool urgent_video_range(uint64_t media, uint64_t video_end, uint64_t audio_end,
+                               size_t bytes, const Track& audio, size_t next,
+                               uint64_t start, size_t used) {
+    if (video_end==UINT64_MAX || audio_end==UINT64_MAX || audio_end<=media ||
+        !bytes || bytes>384*1024) return false;
+    const auto lead=video_end>media ? video_end-media : 0;
+    // An AAC refill can occupy the only HTTPS slot for a full 5 s GOP.
+    // To advance a video request by up to 2 s, require that much more
+    // playable audio. A parsed index alone does not guarantee those bytes.
+    if (lead>5000000) return false;
+    const uint64_t reserve=lead>3000000 ? 12000000 : 10000000;
+    return audio_end-media>=reserve &&
+        buffered_through(audio,next,start,used,media+reserve);
 }
 inline VideoPage next_video_page(const DashRange& segment,const DashRangeParser& parser,
                                 const Sample *sample,size_t target,uint64_t previous,size_t received) {
@@ -396,6 +424,18 @@ inline size_t dash_segment_at(const DashStream& stream, uint64_t time) {
     auto it = std::upper_bound(stream.segments.begin(), stream.segments.end(), time,
         [](uint64_t value, const Segment& segment) { return value < segment.pts; });
     return it == stream.segments.begin() ? 0 : size_t(it - stream.segments.begin() - 1);
+}
+
+// Keep a resident access point for a late download unless that entire
+// window is obsolete and the current GOP is known to start independently.
+inline size_t dash_catchup_index(const DashStream& stream,uint64_t media,size_t resident_end) {
+    const auto current=dash_segment_at(stream,media);
+    if (resident_end<=stream.next || resident_end>stream.segments.size()) return current;
+    const auto end=stream.segments[resident_end-1].end;
+    if (current>=resident_end && stream.segments[current].random_access &&
+        media>=end && media-end>=500000)
+        return current;
+    return stream.next;
 }
 
 // Avoid spending a whole HTTPS request on a GOP that will expire before

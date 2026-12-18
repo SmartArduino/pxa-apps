@@ -6,6 +6,7 @@ endif()
 # Resolve indexed frames and the original mouse cursor in the Host. This avoids
 # doing the full 640x400 -> 320x240 palette conversion in the WASM interpreter.
 set(PXA_RECROF_HOST_BLIT ON)
+set(PXA_RECROF_BULK_READ_COPY ON)
 set(PXA_RECROF_PACKED_GAME_CODEC ON)
 if(NOT CNC_GAME STREQUAL "ra")
 set(PXA_RECROF_ENGINE_STACK_BYTES 65536)
@@ -90,6 +91,9 @@ if(CNC_GAME STREQUAL "ra")
     set(VC_GAME_SRC ${VC_RA_SRC})
     set(VC_GAME_DEFS CNC_GAME_RA)
 else()
+    # Keep reusable sprite data bounded on 16 MiB hosts, including long missions.
+    set_source_files_properties(${VC_COMMON}/keyframe.cpp PROPERTIES
+        COMPILE_DEFINITIONS "PXA_CNC_SHAPE_CACHE_BYTES=524288;PXA_CNC_THEATER_CACHE_BYTES=262144")
     set(VC_GAME ${VC_TD})
     set(VC_GAME_SRC ${VC_TD_SRC})
     set(VC_GAME_DEFS CNC_GAME_TD)
@@ -114,7 +118,7 @@ pxa_recrof_component(RTS TITLE "${GAME_TITLE}" SOURCES ${VC_COMMON_SRC} ${VC_GAM
     DEFINITIONS TRUE_FALSE_DEFINED ENGLISH SDL_BUILD SDL2_BUILD NEW_VIDEO_BUILD
         FIXIT_FAST_LOAD ESP_PLATFORM_CNC ${VC_GAME_DEFS})
 target_compile_options(pxa_main PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-std=gnu++14>")
-target_compile_definitions(pxa_main PRIVATE PORT_MISSING_PATHS_CAPACITY=64
+target_compile_definitions(pxa_main PRIVATE PORT_MISSING_PATHS_CAPACITY=64 PORT_ARCHIVE_READ_AHEAD=1
     PORT_CNC_MEDIA_CACHE_SLOTS=8 PORT_CNC_PRIVATE_INDEX=1)
 set_property(SOURCE ${VC_GAME}/startup.cpp APPEND PROPERTY COMPILE_DEFINITIONS main=cnc_game_main)
 

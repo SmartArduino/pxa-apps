@@ -44,6 +44,9 @@ boot_mode selected_boot_mode = boot_game;
 static uint16_t pixels[240*161];
 static int16_t pcm[1100*2];
 static rom_cache_t cartridge;
+static rom_read_fn page_reader;
+void emu_core_set_page_reader(rom_read_fn read) {page_reader=read;}
+static unsigned snapshot_banks;
 static RFILE stream;
 static unsigned sample_remainder, pcm_frames;
 static uint16_t buttons;
@@ -94,16 +97,23 @@ int64_t filestream_seek(RFILE *file,int64_t offset,int whence) {
     if (base<0 || offset < -base || offset>INT64_MAX-base) return -1;
     file->offset=(uint64_t)(base+offset);return (int64_t)file->offset;
 }
-int64_t filestream_read(RFILE *file,void *out,int64_t bytes) {
+static int64_t read_stream(RFILE *file,void *out,int64_t bytes,rom_read_fn reader) {
     if (!file || !out || bytes<0) return -1;
     if (file->offset>=cartridge.source.size) return 0;
     uint64_t left=cartridge.source.size-file->offset;
     if ((uint64_t)bytes>left) bytes=(int64_t)left;
-    if (!rom_source_read(&cartridge.source,file->offset,out,(size_t)bytes)) {
+    if (!reader || reader(cartridge.source.context,file->offset,out,(size_t)bytes)) {
         cartridge.error=1;return -1;
     }
     file->offset+=(uint64_t)bytes;cartridge.bytes+=(uint64_t)bytes;++cartridge.misses;
     return bytes;
+}
+
+int64_t filestream_read(RFILE *file,void *out,int64_t bytes) {
+    return read_stream(file,out,bytes,cartridge.source.read);
+}
+int64_t filestream_read_page(RFILE *file,void *out) {
+    return read_stream(file,out,32768,page_reader?page_reader:cartridge.source.read);
 }
 
 static int16_t input(unsigned port,unsigned device,unsigned index,unsigned id) {
@@ -120,40 +130,71 @@ const char *emu_core_validate(const uint8_t *rom,size_t size) {
     return NULL;
 }
 void emu_core_close(void) {
-    memory_term();loaded=false;pcm_frames=sample_remainder=0;buttons=0;
+    memory_term();page_reader=NULL;loaded=false;pcm_frames=sample_remainder=0;buttons=0;
     gba_screen_pixels=NULL;memset(&cartridge,0,sizeof(cartridge));
 }
-const char *emu_core_load_verified_source(const rom_source_t *source,size_t budget,uint8_t *prefix) {
-    if (!source || !source->read || source->size<0xc0 || source->size>EMU_ROM_LIMIT) {
-        free(prefix);
+/* The frontend fills these banks during its CRC pass. Each pointer is
+ * independently owned by gpSP, including the partially allocated case. */
+_Static_assert(EMU_ROM_BANK_BYTES == GAMEPAK_BANK_BYTES, "bank size mismatch");
+bool emu_core_prepare_rom(size_t bytes,size_t budget) {
+    emu_core_close();
+    if (bytes < EMU_ROM_MIN_SIZE || bytes > EMU_ROM_LIMIT || budget < EMU_ROM_BANK_BYTES)
+        return false;
+    size_t banks=(bytes+EMU_ROM_BANK_BYTES-1)/EMU_ROM_BANK_BYTES;
+    if (banks>budget/EMU_ROM_BANK_BYTES) banks=budget/EMU_ROM_BANK_BYTES;
+    init_gamepak_buffer_with_limit((unsigned)banks);
+    snapshot_banks=gamepak_buffer_count;
+    cartridge.page_size=32768;
+    cartridge.pages=(unsigned)((bytes+32767)/32768);
+    cartridge.count=gamepak_buffer_count*GAMEPAK_PAGES_PER_BANK;
+    cartridge.source.size=bytes;
+    return gamepak_buffer_count!=0;
+}
+/* Snapshot and rollback storage is unused during play. Lend part of that
+ * budget to ROM paging, without extending the pinned Wasm linear memory. */
+void emu_core_set_gameplay_cache(bool playing) {
+    if (!loaded || !snapshot_banks) return;
+    unsigned banks=snapshot_banks;
+    if (playing) banks+=1024u*1024u/EMU_ROM_BANK_BYTES;
+    unsigned needed=(cartridge.pages+GAMEPAK_PAGES_PER_BANK-1)/GAMEPAK_PAGES_PER_BANK;
+    resize_gamepak_buffer(banks<needed?banks:needed);
+    cartridge.count=gamepak_buffer_count*GAMEPAK_PAGES_PER_BANK;
+}
+uint8_t *emu_core_rom_destination(size_t offset,size_t *bytes) {
+    if (offset>=cartridge.source.size) return NULL;
+    uint8_t *page=gamepak_page((unsigned)(offset/32768));
+    if (!page) return NULL;
+    size_t inside=offset%32768;
+    if (*bytes>32768-inside) *bytes=32768-inside;
+    return page+inside;
+}
+void emu_core_scan_rom(const uint8_t *data,size_t bytes) {
+    gamepak_scan_bytes(data,(unsigned)bytes);
+}
+const char *emu_core_load_verified_source(const rom_source_t *source) {
+    if (!source || !source->read || !gamepak_buffer_count || loaded ||
+        source->size!=cartridge.source.size) {
+        emu_core_close();
         return "Invalid GBA cartridge source";
     }
-    if (budget<EMU_ROM_CACHE_PREFIX_BYTES) {
-        free(prefix);
-        return "gpSP needs a 1 MiB cartridge cache";
+    cartridge.source=*source;
+    size_t tail=source->size%32768;
+    if (tail) {
+        size_t bytes=1;
+        uint8_t *last=emu_core_rom_destination(source->size-1,&bytes);
+        if (last) memset(last+1,0xff,32768-tail);
     }
-    rom_source_t copy=*source;emu_core_close();cartridge.source=copy;
-    cartridge.page_size=32768;
-    cartridge.pages=(unsigned)((copy.size+32767)/32768);
-    size_t blocks=(copy.size+EMU_ROM_CACHE_PREFIX_BYTES-1)/EMU_ROM_CACHE_PREFIX_BYTES;
-    if (blocks>budget/EMU_ROM_CACHE_PREFIX_BYTES) blocks=budget/EMU_ROM_CACHE_PREFIX_BYTES;
-    const bool first_bank_ready=prefix!=NULL;
-    if (first_bank_ready && copy.size<EMU_ROM_CACHE_PREFIX_BYTES)
-        memset(prefix+copy.size,0xff,EMU_ROM_CACHE_PREFIX_BYTES-copy.size);
-    init_gamepak_buffer_with_limit((unsigned)blocks,prefix);
-    cartridge.count=gamepak_buffer_count*32;
-    if (!gamepak_buffer_count) {emu_core_close();return "Cannot allocate GBA ROM cache";}
     memset(pixels,0,sizeof(pixels));gba_screen_pixels=pixels;
     memcpy(bios_rom,open_gba_bios_rom,sizeof(bios_rom));
     sound_frequency=32768;sound_freq_bits=15;init_sound();
     memset(gamepak_backup,0xff,sizeof(gamepak_backup));
     struct retro_game_info info={.path="cartridge.gba"};
-    if (load_gamepak(&info,info.path,FEAT_AUTODETECT,FEAT_DISABLE,SERIAL_MODE_DISABLED,first_bank_ready) || cartridge.error) {
+    if (load_gamepak(&info,info.path,FEAT_AUTODETECT,FEAT_DISABLE,SERIAL_MODE_DISABLED) || cartridge.error) {
         emu_core_close();return "Cannot read GBA cartridge";
     }
     emu_core_info=(emu_core_info_t){.width=240,.height=160,.stride=240,
         .aspect_num=3,.aspect_den=2,.rate_num=16777216,.rate_den=280896,
-        .audio_rate=32768,.checksum=copy.checksum};
+        .audio_rate=32768,.checksum=cartridge.source.checksum};
     const uint8_t *title=gamepak_title();
     for(unsigned i=0;i<12;++i) emu_core_info.title[i]=title[i]>=32 && title[i]<127 ? title[i] : ' ';
     emu_core_info.title[12]=0;
@@ -168,7 +209,24 @@ const char *emu_core_load_verified_source(const rom_source_t *source,size_t budg
     loaded=true;return NULL;
 }
 const char *emu_core_load_source(const rom_source_t *source,size_t budget) {
-    return emu_core_load_verified_source(source,budget,NULL);
+    if (!source || !source->read) return "Invalid GBA cartridge source";
+    rom_source_t copy=*source;
+    if (!emu_core_prepare_rom(copy.size,budget)) return "Cannot allocate GBA ROM cache";
+    /* File/memory adapters without a frontend CRC pass must populate the
+     * exact same prefix and scan across bank boundaries. */
+    uint8_t scratch[4096];
+    size_t limit=copy.size<1024*1024 ? copy.size : 1024*1024;
+    for (size_t offset=0;offset<limit;) {
+        size_t size=limit-offset;
+        uint8_t *out=emu_core_rom_destination(offset,&size);
+        if (!out) {out=scratch;if(size>sizeof(scratch))size=sizeof(scratch);}
+        if (!rom_source_read(&copy,offset,out,size)) {
+            emu_core_close();return "Cannot read GBA cartridge";
+        }
+        emu_core_scan_rom(out,size);
+        cartridge.bytes+=size;++cartridge.misses;offset+=size;
+    }
+    return emu_core_load_verified_source(&copy);
 }
 static int read_memory_rom(void *context,uint64_t offset,void *out,size_t size) {
     memcpy(out,(uint8_t*)context+(size_t)offset,size);return 0;
@@ -274,11 +332,11 @@ const char *emu_state_load(const void *data,size_t size) {
        get32(p+8)!=emu_core_checksum()||get32(p+12)!=STATE_BODY||
        get32(p+16)!=emu_port_crc32(0,p+STATE_HEADER,STATE_BODY)||get32(p+size-4)>=512||
        !bson_valid(p+STATE_HEADER,GBA_STATE_MEM_SIZE,0,false))return "Invalid or mismatched GBA snapshot";
-    uint8_t *previous=calloc(1,GBA_STATE_MEM_SIZE+MIX_BYTES);if(!previous)return "Cannot allocate snapshot rollback";
+    /* The mixer ring stays untouched until the entire BSON state commits. */
+    uint8_t *previous=calloc(1,GBA_STATE_MEM_SIZE);if(!previous)return "Cannot allocate snapshot rollback";
     gba_save_state(previous);
-    sound_save_mix(previous+GBA_STATE_MEM_SIZE);
     bool ok=gba_load_state(p+STATE_HEADER);
-    if(!ok) {gba_load_state(previous);sound_load_mix(previous+GBA_STATE_MEM_SIZE);}
+    if(!ok) gba_load_state(previous);
     free(previous);if(!ok)return "Unsupported GBA snapshot";
     sound_load_mix(p+STATE_HEADER+MIX_OFFSET);
     memcpy(gamepak_backup,p+STATE_HEADER+GBA_STATE_MEM_SIZE,sizeof(gamepak_backup));

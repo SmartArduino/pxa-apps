@@ -7,6 +7,23 @@
 namespace music {
 using media::json::Array;
 using media::json::Value;
+// A malformed label makes the Host reject the entire display list. Older
+// favorites may end in a partial UTF-8 character from a truncated artist list.
+static void clean_label(char *s) {
+  size_t n = std::strlen(s);
+  if (!n)
+    return;
+  size_t last = n - 1;
+  while (last && (uint8_t(s[last]) & 0xc0) == 0x80)
+    --last;
+  const uint8_t c = s[last];
+  const size_t bytes = c < 0x80 ? 1 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
+  if (last + bytes > n)
+    s[last] = 0;
+  for (; *s; ++s)
+    if (uint8_t(*s) < 0x20)
+      *s = ' ';
+}
 bool parse_track(Value v, Track &t) {
   Track s;
   s.id = v.get("id").number();
@@ -24,8 +41,10 @@ bool parse_track(Value v, Track &t) {
     if (n[0]) {
       int k = std::snprintf(s.artist + used, sizeof(s.artist) - used, "%s%s",
                             used ? " / " : "", n);
-      if (k < 0 || size_t(k) >= sizeof(s.artist) - used)
+      if (k < 0 || size_t(k) >= sizeof(s.artist) - used) {
+        s.artist[used] = 0; // Drop the whole separator and incomplete name.
         break;
+      }
       used += k;
     }
   }
@@ -36,6 +55,8 @@ bool parse_track(Value v, Track &t) {
   album.get("picUrl").string(s.cover, sizeof(s.cover));
   s.duration = v.get("duration").number(v.get("dt").number());
   s.fee = v.get("fee").number();
+  clean_label(s.name);
+  clean_label(s.artist);
   t = s;
   return true;
 }
@@ -314,6 +335,8 @@ bool load_track(const uint8_t *in, size_t size, Track &out) {
     dest[i][z] = 0;
     n += z;
   }
+  clean_label(t.name);
+  clean_label(t.artist);
   if (n != size || !t.id || !t.name[0])
     return false;
   out = t;

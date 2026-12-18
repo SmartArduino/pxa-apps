@@ -15,6 +15,7 @@ static Icon action_icon(Action a) {
     case Action::edit_text:
     case Action::rename:
         return Icon::rename;
+    case Action::clear_clip:
     case Action::remove:
         return Icon::trash;
     case Action::pack:
@@ -36,8 +37,11 @@ static Icon action_icon(Action a) {
     case Action::extract_all:
     case Action::extract:
         return Icon::unpack;
+    case Action::clip_copy:
+    case Action::paste:
     case Action::copy:
         return Icon::copy;
+    case Action::cut:
     case Action::move:
         return Icon::move;
     case Action::order_menu:
@@ -272,6 +276,8 @@ void browser_header(Commands &c) {
     std::string summary = busy ? (status.empty() ? "处理中…" : status) : status;
     if (summary.empty() && !sel.empty())
         summary = "已选 " + std::to_string(sel.size()) + " 项";
+    if (summary.empty() && !clipboard.entries.empty())
+        summary = clip_label();
     if (summary.empty() && !p.filter.empty())
         summary = "筛选  " + p.filter;
     if (summary.empty()) {
@@ -439,6 +445,7 @@ void draw() {
                              : confirm_action == Action::extract || (confirm_action == Action::extract_all ||
                                                                      confirm_action == Action::extract_zip)
                                  ? "解压"
+                             : confirm_action == Action::paste ? (clipboard.cut ? "移动" : "粘贴")
                              : confirm_action == Action::move ? "移动"
                                                               : "复制";
             label(overlay, x + 8, y + 6, cw - 16, 40, ink,
@@ -446,6 +453,7 @@ void draw() {
                   : confirm_action == Action::external_view ? "导出副本并选择打开应用？"
                   : (confirm_action == Action::extract_all || confirm_action == Action::extract_zip)
                       ? "解压整个压缩包？"
+                  : confirm_action == Action::paste ? op + "剪贴板中的 " + std::to_string(clipboard.entries.size()) + " 项？"
                       : op + "选中的 " + std::to_string(selected().size()) + " 项？",
                   w < 225 ? 1 : 2);
             std::string target =
@@ -453,7 +461,7 @@ void draw() {
                         (!panes[1 - active].root || !panes[1 - active].writable || panes[1 - active].archive)
                     ? "下一步选择保存目录"
                 : confirm_action == Action::remove ? "文件夹中的内容也会删除"
-                                                   : "目标  /" + panes[1 - active].location();
+                                                   : "目标  /" + panes[confirm_action == Action::paste ? active : 1 - active].location();
             label(overlay, x + 8, y + 47, cw - 16, ch - confirm_footer() - 47, dim, clipped(target, 100), 0);
             if (key_navigation)
                 draw_focus(overlay, x + 1 + choice_focus * (cw / 2), y + ch - confirm_footer(),

@@ -203,7 +203,12 @@ static void slot_date(const char *name, char date[32]) {
         stamp = (stamp << 4) | digit;
     }
     time_t seconds = stamp / 1000;
+#ifdef __wasi__
+    /* PXA snapshot timestamps use UTC and do not request a TZ environment. */
+    const struct tm *time = gmtime(&seconds);
+#else
     const struct tm *time = localtime(&seconds);
+#endif
     date[0] = '\0';
     if (time) strftime(date, 32, "%m-%d %H:%M:%S", time);
 }

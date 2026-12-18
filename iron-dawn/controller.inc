@@ -133,7 +133,9 @@
    clamp_camera();
   }
   if(screen!=Screen::battle)pad_hud=false;
-  render();
+  // Camera motion is drawn by the battle tick. Rendering here as well
+  // would submit two complete battle views for a single direction press.
+  if(screen!=Screen::battle||pad_hud||pad.pressed(controller_button_mask&~directions))render();
  }
 
  std::string_view pad_button_key(int a)const{

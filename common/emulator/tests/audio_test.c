@@ -75,6 +75,25 @@ static void half_rate_mono_matches_stereo(void) {
     }
 }
 
+static void fractional_mono_matches_stereo(void) {
+    int16_t input[FRAMES*2],mono[FRAMES],stereo[FRAMES*2];
+    for(unsigned i=0;i<2*FRAMES;++i)input[i]=(int16_t)(i*12971u+30173u);
+    emu_audio_t a,b;
+    emu_audio_start(&a,16000,1);emu_audio_start(&b,16000,2);
+    /* GBA 32768 Hz to a 16 kHz mono sink. Stereo always takes the scalar
+     * path and serves as the reference before the final channel average. */
+    a.step=b.step=(uint32_t)((UINT64_C(32768)<<16)/16000u);
+    for(unsigned n=0;n<500;++n) {
+        unsigned count=n*73u%(FRAMES+1),cap=n%11?FRAMES:n%7;
+        unsigned used=emu_audio_convert(&a,input,count,mono,cap);
+        assert(used==emu_audio_convert(&b,input,count,stereo,cap));
+        for(unsigned i=0;i<used;++i)
+            assert(mono[i]==((int32_t)stereo[2*i]+stereo[2*i+1])/2);
+        assert(a.phase==b.phase && a.fade_remaining==b.fade_remaining);
+        assert(!memcmp(a.previous,b.previous,sizeof(a.previous)));
+    }
+}
+
 int main(void) {
     /* A 1 kHz tone at the core rate must survive the streaming conversion. */
     static int16_t source[FRAMES * 2];
@@ -119,6 +138,7 @@ int main(void) {
     }
     continuous_stream();
     half_rate_mono_matches_stereo();
+    fractional_mono_matches_stereo();
     printf("PASS\n");
     return 0;
 }

@@ -153,10 +153,11 @@ SV_WipeSavegame
 Delete save/<XXX>/
 =====================
 */
+static void SV_WipeLevels (char *savename);
+
 void SV_WipeSavegame (char *savename)
 {
 	char	name[MAX_OSPATH];
-	char	*s;
 
 	Com_DPrintf("SV_WipeSaveGame(%s)\n", savename);
 
@@ -164,7 +165,12 @@ void SV_WipeSavegame (char *savename)
 	remove (name);
 	Com_sprintf (name, sizeof(name), "%s/save/%s/game.ssv", FS_Gamedir (), savename);
 	remove (name);
+	SV_WipeLevels (savename);
+}
 
+static void SV_WipeLevels (char *savename)
+{
+	char name[MAX_OSPATH], *s;
 	Com_sprintf (name, sizeof(name), "%s/save/%s/*.sav", FS_Gamedir (), savename);
 	s = Sys_FindFirst( name, 0, 0 );
 	while (s)
@@ -227,7 +233,7 @@ void CopyFile (char *src, char *dst)
 SV_CopySaveGame
 ================
 */
-void SV_CopySaveGame (char *src, char *dst)
+void SV_CopySaveGame (char *src, char *dst, qboolean publish_checkpoint)
 {
 	char	name[MAX_OSPATH], name2[MAX_OSPATH];
 	int		l, len;
@@ -235,18 +241,27 @@ void SV_CopySaveGame (char *src, char *dst)
 
 	Com_DPrintf("SV_CopySaveGame(%s, %s)\n", src, dst);
 
-	SV_WipeSavegame (dst);
+	// On a map transition the current .ssv files are complete scratch files. Load
+	// always restores them from a slot, and manual save regenerates both.
+	// Publish each once. Keep the .sav and .sv2 files for level re-entry.
+	extern int port_replace (const char *, const char *);
+	if (!publish_checkpoint)
+		SV_WipeSavegame (dst);
 
 	// copy the savegame over
 	Com_sprintf (name, sizeof(name), "%s/save/%s/server.ssv", FS_Gamedir(), src);
 	Com_sprintf (name2, sizeof(name2), "%s/save/%s/server.ssv", FS_Gamedir(), dst);
 	FS_CreatePath (name2);
-	CopyFile (name, name2);
+	if (!publish_checkpoint || port_replace (name, name2))
+		CopyFile (name, name2);
 
 	Com_sprintf (name, sizeof(name), "%s/save/%s/game.ssv", FS_Gamedir(), src);
 	Com_sprintf (name2, sizeof(name2), "%s/save/%s/game.ssv", FS_Gamedir(), dst);
-	CopyFile (name, name2);
+	if (!publish_checkpoint || port_replace (name, name2))
+		CopyFile (name, name2);
 
+	if (publish_checkpoint)
+		SV_WipeLevels (dst);
 	Com_sprintf (name, sizeof(name), "%s/save/%s/", FS_Gamedir(), src);
 	len = strlen(name);
 	Com_sprintf (name, sizeof(name), "%s/save/%s/*.sav", FS_Gamedir(), src);
@@ -333,7 +348,7 @@ SV_WriteServerFile
 
 ==============
 */
-void SV_WriteServerFile (qboolean autosave)
+static qboolean SV_WriteServerFile (qboolean autosave)
 {
 	FILE	*f;
 	cvar_t	*var;
@@ -349,7 +364,7 @@ void SV_WriteServerFile (qboolean autosave)
 	if (!f)
 	{
 		Com_Printf ("Couldn't write %s\n", name);
-		return;
+		return false;
 	}
 	// write the comment field
 	memset (comment, 0, sizeof(comment));
@@ -393,11 +408,17 @@ void SV_WriteServerFile (qboolean autosave)
 		fwrite (string, 1, sizeof(string), f);
 	}
 
-	fclose (f);
+	int failed = ferror (f);
+	if (fclose (f) || failed)
+	{
+		Com_Printf ("Could not finish server checkpoint\n");
+		return false;
+	}
 
 	// write game state
 	Com_sprintf (name, sizeof(name), "%s/save/current/game.ssv", FS_Gamedir());
 	ge->WriteGame (name, autosave);
+	return true;
 }
 
 /*
@@ -540,11 +561,12 @@ void SV_GameMap_f (void)
 	// archive server state
 	strncpy (svs.mapcmd, Cmd_Argv(1), sizeof(svs.mapcmd)-1);
 
-	// copy off the level to the autosave slot
-	if (!dedicated->value)
+	// Cinematics, static pictures and demos are transitions, not playable
+	// checkpoints. Save only after the destination level has actually loaded.
+	if (!dedicated->value && sv.state == ss_game)
 	{
-		SV_WriteServerFile (true);
-		SV_CopySaveGame ("current", "save0");
+		if (SV_WriteServerFile (true))
+			SV_CopySaveGame ("current", "save0", true);
 	}
 }
 
@@ -623,7 +645,7 @@ void SV_Loadgame_f (void)
 	}
 	fclose (f);
 
-	SV_CopySaveGame (Cmd_Argv(1), "current");
+	SV_CopySaveGame (Cmd_Argv(1), "current", false);
 
 	SV_ReadServerFile ();
 
@@ -688,10 +710,11 @@ void SV_Savegame_f (void)
 	SV_WriteLevelFile ();
 
 	// save server state
-	SV_WriteServerFile (false);
+	if (!SV_WriteServerFile (false))
+		return;
 
 	// copy it off
-	SV_CopySaveGame ("current", dir);
+	SV_CopySaveGame ("current", dir, false);
 
 	Com_Printf ("Done.\n");
 }

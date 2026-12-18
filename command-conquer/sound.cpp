@@ -13,7 +13,7 @@
 #define TRACKER_BUFFER_COUNT 4   // queued buffers per tracker
 #define TRACKER_BUFFER_SIZE 8192 // soundio_common.cpp BUFFER_CHUNK_SIZE
 #define FILL_BUFFERS_MAX 2       // free buffers reported at once (as OpenAL)
-#define MAX_TRACKERS 8
+#define MAX_TRACKERS 5 // soundio_common.cpp MAX_SAMPLE_TRACKERS
 #define MIX_FRAMES 256 // output frames per mixing pass (11.6 ms)
 #define MIXER_TASK_PRIORITY (configMAX_PRIORITIES - 3)
 #define MIXER_TASK_CORE 0
@@ -22,7 +22,9 @@
 static const char *TAG = "sound";
 
 struct SampleTrackerTypeImp {
-  uint8_t *Buffers[TRACKER_BUFFER_COUNT];
+  // These five queues live for the entire audio session. Keep them within
+  // paged Guest storage, without a partial allocation path on reinitialization.
+  uint8_t Buffers[TRACKER_BUFFER_COUNT][TRACKER_BUFFER_SIZE];
   int Length[TRACKER_BUFFER_COUNT];
   int Head;          // buffer being played
   int Count;         // queued buffers
@@ -129,13 +131,6 @@ SampleTrackerTypeImp *SoundImp_Init_Sample(int bits_per_sample, bool stereo,
   for (int t = 0; t < MAX_TRACKERS; t++) {
     SampleTrackerTypeImp *st = &trackers[t];
     if (!st->Used) {
-      for (int i = 0; i < TRACKER_BUFFER_COUNT; i++) {
-        st->Buffers[i] =
-            (uint8_t *)heap_caps_malloc(TRACKER_BUFFER_SIZE, MALLOC_CAP_SPIRAM);
-        if (!st->Buffers[i]) {
-          return nullptr;
-        }
-      }
       setFormat(st, bits_per_sample, stereo, rate);
       st->Gain = 256;
       st->Head = st->Count = 0;
@@ -149,11 +144,9 @@ SampleTrackerTypeImp *SoundImp_Init_Sample(int bits_per_sample, bool stereo,
 }
 
 void SoundImp_Shutdown_Sample(SampleTrackerTypeImp *st) {
-  st->Used = false;
-  for (int i = 0; i < TRACKER_BUFFER_COUNT; i++) {
-    free(st->Buffers[i]);
-    st->Buffers[i] = nullptr;
-  }
+  st->Used = st->Started = false;
+  st->Head = st->Count = 0;
+  st->Position = 0;
 }
 
 void SoundImp_Set_Sample_Attributes(SampleTrackerTypeImp *st,

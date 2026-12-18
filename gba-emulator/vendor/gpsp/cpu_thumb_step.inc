@@ -201,13 +201,22 @@
                    break;
                 }
              }
+             /* Keep the sequential PC local until a visible boundary. High
+              * register operations above read pc+4 directly. */
              pc += 2;
-             reg[REG_PC] = pc;
-             if ((pc >> 15) != pc_region)
+             if ((pc >> 15) != pc_region) {
+                reg[REG_PC] = pc;
                 goto thumb_charge_fetch; /* The next region sets the wait state. */
+             }
              cycles_remaining -= fetch_cycles;
              if (pc == idle_loop_target_pc && cycles_remaining > 0) cycles_remaining = 0;
-             if (cycles_remaining <= 0 || pc == cheat_master_hook) goto thumb_step_finished;
+             if (cycles_remaining <= 0 || pc == cheat_master_hook) {
+                reg[REG_PC] = pc;
+                goto thumb_step_finished;
+             }
+#if defined(TRACE_INSTRUCTIONS) || defined(PXA_GBA_PROFILE)
+             reg[REG_PC] = pc;
+#endif
              using_instruction(thumb);
              GBA_PROFILE_INSTRUCTION(1, pc);
 #ifdef TRACE_INSTRUCTIONS
@@ -215,6 +224,7 @@
 #endif
              opcode = cpu_readmap16(pc_address_block, pc & 0x7fff);
           } while (opcode < 0x4700);
+          reg[REG_PC] = pc;
        }
 
        switch (opcode >> 8)

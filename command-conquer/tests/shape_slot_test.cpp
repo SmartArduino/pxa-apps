@@ -7,6 +7,14 @@ struct Map : std::unordered_map<const void*,uint32_t> {
     uint32_t &operator[](const void *key) {++lookups;return std::unordered_map<const void*,uint32_t>::operator[](key);}
 };
 int main() {
+    PxaFramePool<8> pool;
+    assert(!pool.take(1000,1000,1) && !pool.take(1500,1500,1));
+    char **first_batch=pool.take(0,1000,5);
+    assert(first_batch && !first_batch[4]);
+    char pixel=1;first_batch[4]=&pixel;
+    assert(!pool.take(1,1000,4) && pool.take(1,1000,3)==first_batch+5);
+    assert(!pool.take(2,1000,1) && first_batch[4]==&pixel);
+    pool.reset();assert(pool.take(0,1000,8)==first_batch && !first_batch[4]);
     Map values;PxaShapeSlotCache cache;unsigned keys[2048]{};
     uint32_t &first=cache.get(values,keys);first=56789;
     for(unsigned i=0;i<10000;++i)assert(cache.get(values,keys)==56789);

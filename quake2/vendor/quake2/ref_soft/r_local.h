@@ -68,6 +68,7 @@ typedef struct image_s
 	qboolean        transparent;    // true if any 255 pixels in image
 	int             registration_sequence;  // 0 = free
 	byte		*pixels[4];				// mip levels
+	int			wal_offsets[2];		// validated against file length on each lazy read
 	int			minmip;					// ESP32: first mip level loaded (pixels[0] = pixels[1] if 1)
 	int			lastframe;				// ESP32: last use, wall textures are freed when not used
 } image_t;

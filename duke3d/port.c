@@ -141,9 +141,11 @@ void port_game_key(int key, int down) {
     }
     return;
   }
-  if (key == PORT_PAD_NEXT_WEAPON || key == PORT_PAD_PREVIOUS_WEAPON) {
+  /* WPN is a pulse too. Touch down and up may both arrive between two
+   * simulation ticks even though the keyboard was polled in between. */
+  if (key == 'q' || key == PORT_PAD_NEXT_WEAPON || key == PORT_PAD_PREVIOUS_WEAPON) {
     if (down && !menu) {
-      weapon_select_used = true;
+      if (weapon_select_held) weapon_select_used = true;
       const int sc = port_duke_scancode(key, false);
       /* One change per press, retained until an actual simulation step. */
       post_action_tap(sc);

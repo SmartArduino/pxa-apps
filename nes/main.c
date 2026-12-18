@@ -75,6 +75,9 @@ static char save_path[40], save_tmp[48];
 static uint8_t *rom_data, *save_data;
 static size_t rom_size, rom_used, save_size, save_used;
 static pxa_rom_file_t rom_file;
+enum { T_ROM_REWIND = T_ROM + 102 };
+static unsigned rom_stream_capacity,rom_stream_calls;
+static uint64_t rom_load_started;
 static unsigned rom_paged,rom_crc_start;
 static uint8_t rom_crc_header[16];
 static uint32_t rom_stream_crc;
@@ -439,7 +442,7 @@ static void game_ready(void) {
     mode=PLAYING;release_input();nes_schedule_reset(&schedule);
     metric_at=micros();n_frames=n_present=skipped=cpu_us=scan_us=paint_us=paint_frames=paint_pixels=core_draw_us=core_skip_us=0;save_failed=0;
     skip_pacing=skip_buffer=tick_us=tick_count=0;nes_pacer_reset(&pacer);
-    nes_port_log("NES READY name=%s mapper=%u hz=%u bytes=%u crc=%08x",names[selected],nes_core_mapper(),nes_core_rate(),(unsigned)rom_size,nes_core_checksum());
+    nes_port_log("NES READY name=%s mapper=%u hz=%u bytes=%u crc=%08x load_us=%llu read_calls=%u",names[selected],nes_core_mapper(),nes_core_rate(),(unsigned)rom_size,nes_core_checksum(),(unsigned long long)(micros()-rom_load_started),rom_stream_calls);
 }
 static void finish_rom(void) {
     const char *error;
@@ -462,6 +465,7 @@ static void finish_rom(void) {
 static void select_rom(unsigned n) {
     if (mode != MENU || n >= count || save_pending || writing_save || save_replace_pending) return;
     rom_size = rom_used = 0;
+    rom_load_started=micros();rom_stream_calls=0;
     selected=n;mode=LOADING;redraw=1;release_input();nes_schedule_reset(&schedule);
     if (!++rom_load_generation) ++rom_load_generation;
     int r=emu_rom_open(rom_load_token(T_ROM), source == ROM_LIBRARY_FOLDER ? library_folder.root : media, source, names[n]);
@@ -520,12 +524,12 @@ static __attribute__((noinline)) void io_tick(void) {
     if(mode!=PLAYING)slots_tick();
     drain_audio();
     uint64_t started=micros();
-    if(file && rom_data && !reading_save && mode==LOADING) {
-        for(unsigned k=0;k<8 && micros()-started<4000;++k) {
-            size_t left=rom_size-rom_used;if(left>4096)left=4096;
-            int r=pxa_fs_read(file,rom_data+(rom_paged?0:rom_used),left);
+    if(file && rom_data && !reading_save && mode==LOADING && rom_used<rom_size){
+        for(unsigned k=0;k<PXA_ROM_STREAM_CALLS && micros()-started<PXA_ROM_STREAM_SLICE_US;++k){
+            ++rom_stream_calls;
+            int r=pxa_rom_stream_read(file,rom_data+(rom_paged?0:rom_used),rom_size-rom_used,&rom_stream_capacity);
             if(r==PXA_STATUS_WOULD_BLOCK)break;
-            if(r<=0 || (unsigned)r>left){close_handle(&file);fail("ROM read failed or truncated");break;}
+            if(r<=0){close_handle(&file);fail("ROM read failed or truncated");break;}
             if(rom_paged){
                 if(rom_used<16){
                     unsigned header_bytes=16-rom_used;if(header_bytes>(unsigned)r)header_bytes=(unsigned)r;
@@ -535,7 +539,14 @@ static __attribute__((noinline)) void io_tick(void) {
                 unsigned start=rom_used<rom_crc_start?rom_crc_start-rom_used:0;
                 if(start<(unsigned)r)rom_stream_crc=rom_crc32(rom_stream_crc,rom_data+start,(unsigned)r-start);
             }
-            rom_used+=r;if(rom_used==rom_size){finish_rom();break;}
+            rom_used+=r;
+            if(rom_used==rom_size){
+                if(!rom_paged)finish_rom();
+                else if(pxa_fs_request_seek(rom_load_token(T_ROM_REWIND),file,0,PXA_FS_SEEK_START)){
+                    close_handle(&file);fail("Cannot rewind verified ROM");
+                }
+                break;
+            }
         }
     }
     if(file && reading_save) {
@@ -596,8 +607,8 @@ static __attribute__((noinline)) void tick(uint64_t now) {
         cpu_us+=core_elapsed;if(draw)core_draw_us+=core_elapsed;else core_skip_us+=core_elapsed;
         scan_us+=nes_core_scan_time();
         ++n_frames;nes_schedule_step(&schedule);
-        if(draw){paint(index,1);nes_pacer_drew(&pacer,frame_started);}else ++skipped;
         if(audio){size_t samples;const int16_t *pcm=nes_core_audio(&samples);enqueue_audio(pcm,samples);}
+        if(draw){paint(index,1);nes_pacer_drew(&pacer,frame_started);}else ++skipped;
         nes_pacer_observe(&pacer,draw,micros()-frame_started);
         /* A heavy PAL/NTSC frame can exceed 12ms. Allow a second frame in
            the same callback to amortize host dispatch and catch up. */
@@ -960,12 +971,20 @@ int32_t pxa_app_on_event(const uint8_t *data,uint32_t size) {
             return PXA_EVENT_HANDLED;
         }
         if(rom_event==T_ROM+101) {pxa_fs_seek_result_t r;if(!pxa_fs_parse_seek(&e, e.token, &r) || r.status){close_handle(&file);fail("Cannot seek ROM");return PXA_EVENT_HANDLED;}}
+        if(rom_event==T_ROM_REWIND){
+            pxa_fs_seek_result_t r;
+            if(!file || !rom_paged || rom_used!=rom_size)return PXA_EVENT_HANDLED;
+            if(!pxa_fs_parse_seek(&e,e.token,&r) || r.status || r.position){
+                close_handle(&file);fail("Cannot rewind verified ROM");
+            }else finish_rom();
+            return PXA_EVENT_HANDLED;
+        }
         if(rom_event==T_ROM || rom_event==T_ROM+101) {
             if(rom_size<16 || rom_size>NES_ROM_LIMIT){close_handle(&file);fail("ROM size invalid (max 6 MiB)");return PXA_EVENT_HANDLED;}
-            rom_paged=rom_size>1024u*1024u;rom_stream_crc=0;rom_crc_start=16;
-            rom_data=malloc(rom_paged?4096:rom_size);
-            if(!rom_data && !rom_paged){rom_paged=1;rom_data=malloc(4096);}
-            if(!rom_data){close_handle(&file);fail("Not enough memory for ROM");}
+            rom_stream_crc=0;
+            rom_data=pxa_rom_stream_buffer(rom_size,&rom_paged,&rom_stream_capacity);
+            if(!rom_data){close_handle(&file);fail("Not enough memory for ROM");return PXA_EVENT_HANDLED;}
+            rom_crc_start=16;
             return PXA_EVENT_HANDLED;
         }
         if(rom_event==T_SAVE_READ) {
