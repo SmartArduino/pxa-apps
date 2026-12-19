@@ -12,7 +12,7 @@ namespace bili {
 struct Http {
     uint64_t token=0,handle=0,deadline=0;
     std::string response_cookies;bool capture_cookies=false;
-    size_t used=0,limit=0;
+    size_t used=0,limit=0,transport_limit=0;
     uint64_t start=0,range_total=0;
     unsigned status=0;
     bool active=false,done=false,failed=false,have_headers=false,ranged=false;
@@ -35,7 +35,7 @@ struct Http {
     void accept_body(Http& source) {
         cancel();
         body=std::move(source.body);
-        capacity=source.capacity; used=source.used; limit=source.limit; start=source.start;
+        capacity=source.capacity; used=source.used; limit=source.limit; transport_limit=source.transport_limit; start=source.start;
         range_total=source.range_total;
         token=source.token; handle=source.handle; deadline=source.deadline;
         status=source.status; have_headers=source.have_headers; ranged=source.ranged;
@@ -52,7 +52,7 @@ struct Http {
     }
     bool begin(uint64_t id,const char *url,uint64_t permission,uint64_t now,
         size_t bytes=65536,bool range=false,uint64_t offset=0,const char *cookie=nullptr,const char *referer=nullptr,
-        uint32_t timeout_ms=60000,int32_t *submit_status=nullptr) {
+        uint32_t timeout_ms=60000,int32_t *submit_status=nullptr,size_t prefix_limit=0) {
         if (submit_status) *submit_status=PXA_STATUS_INVALID_ARGUMENT;
         if (!url || !*url || std::strlen(url)>2048 || bytes>4*1024*1024 || !bytes || bytes-1>UINT64_MAX-offset) return false;
         cancel();
@@ -67,7 +67,10 @@ struct Http {
             }
             capacity=bytes;
         }
-        used=0; limit=bytes; start=offset; ranged=range;range_total=0;
+        // Some metadata endpoints append large unrelated arrays. The caller
+        // may finish a complete JSON subtree before downloading the suffix.
+        transport_limit=bytes;
+        used=0; limit=prefix_limit&&!range ? std::min(bytes,prefix_limit) : bytes; start=offset; ranged=range;range_total=0;
         have_headers=false; status=0;response_cookies.clear();
         capture_cookies=std::string_view(url).starts_with("https://passport.bilibili.com/x/passport-login/web/qrcode/poll?");
         char range_value[80]; std::snprintf(range_value,sizeof(range_value),"bytes=%llu-%llu",
@@ -99,6 +102,19 @@ struct Http {
         if (used==limit) failed=false;
         return true;
     }
+    static bool temporary(int32_t result) {
+        return result==PXA_STATUS_BUSY || result==PXA_STATUS_WOULD_BLOCK || result==PXA_STATUS_RESOURCE_LIMIT;
+    }
+    bool transient_failure() const {
+        return !status || status==408 || status==502 || status==503 || status==504 || status==500;
+    }
+    const char *failure_message() const {
+        if(status==403||status==410)return "播放地址已失效，请返回详情重新播放";
+        if(status==429||status==412)return "站点暂时限制请求，请稍后再试";
+        if(status==404)return "视频资源暂时不可用";
+        if(status==200||status==206)return "媒体数据不完整，请检查网络后重试";
+        return "网络连接中断，请检查 Wi-Fi 后重试";
+    }
     static constexpr unsigned max_range_retries=4;
     bool has_range_prefix() const {
         return ranged && range_total && used && used<limit && have_headers && status==206;
@@ -109,7 +125,7 @@ struct Http {
     }
     bool can_resume_range() const {
         return !active && ranged && used<limit && capacity>=limit &&
-            (!status || status>=500 || (status==206 && have_headers));
+            (!status || status==408 || status>=500 || (status==206 && have_headers));
     }
     // A transport error can arrive before Wi-Fi has an IP again. Keep done
     // set so playback can consume the prefix without replacing this window.
@@ -129,7 +145,7 @@ struct Http {
         if (started) return true;
         fail();
         // done schedules the same bounded retry/backoff as a delayed open error.
-        return result==PXA_STATUS_WOULD_BLOCK || result==PXA_STATUS_BUSY || result==PXA_STATUS_RESOURCE_LIMIT;
+        return temporary(result);
     }
     bool event(const pxa_event_t& e) {
         if (e.service!=PXA_NET_SERVICE || e.opcode!=PXA_HTTP_OPEN) return false;
@@ -154,8 +170,8 @@ struct Http {
             pxa_http_response_t r{}; if (n<0 || !pxa_http_parse_response(header_packet,n,&r)) { fail(); return; }
             status=r.status_code;
             if ((!ranged && status!=200) || (ranged && status!=206)) { fail(); return; }
-            if (r.body_length_known && r.body_length>limit-used) { fail(); return; }
-            if (!ranged && r.body_length_known && !reserve_body(size_t(r.body_length))) {
+            if (r.body_length_known && r.body_length>(ranged?limit-used:transport_limit)) { fail(); return; }
+            if (!ranged && r.body_length_known && !reserve_body(std::min(limit,size_t(r.body_length)))) {
                 fail(); return;
             }
             if (ranged) {
@@ -189,7 +205,7 @@ struct Http {
             have_headers=true;
         }
         for (unsigned work=0;work<read_steps;++work) {
-            if (ranged && used==limit) { finish(); return; }
+            if ((ranged || limit<transport_limit) && used==limit) { finish(); return; }
             const size_t room=limit-used;
             const size_t count=std::min({size_t(16384),room,capacity-used});
             // A chunked response can end exactly at capacity. Read ahead in

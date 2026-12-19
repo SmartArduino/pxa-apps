@@ -64,6 +64,9 @@ uint32_t dm_loaded=0,dm_requested=0,dm_painted_ms=UINT32_MAX,dm_ui_generation=0;
 size_t dm_cursor=0;
 bool dm_enabled=false,dm_canvas_visible=false,dm_layer_error=false,dm_paint_logged=false;
 int dm_x=0,dm_y=0,dm_width=0;
+bili::OverlayPacing dm_pacing;
+std::array<bili::LaneBounds,bili::danmaku_lanes> dm_bounds{};
+uint64_t dm_frame=0;
 bili::Track video,audio_track;
 bili::DashStream dash_video,dash_audio;
 bili::DashRangeParser video_range_parser, audio_range_parser;
@@ -74,8 +77,15 @@ unsigned video_range_retries=0;
 
 bili::DashRange opening_video_segment{}, paged_video{};
 
-bool playurl_retried=false;
-uint64_t playurl_retry_at=0;
+// Metadata and MP4 reads do not use DASH's byte-range state machine.
+struct PlaybackRequest {
+    std::string url;
+    size_t bytes=0;
+    uint64_t offset=0,retry_at=0;
+    Job kind=Job::none;
+    bool range=false;
+    unsigned attempts=0;
+} pending_request;
 media::PcmPacket pcm_packet;
 pxa_video_capability_t capability{};
 uint8_t control[4096]{},info[32]{};
@@ -166,7 +176,12 @@ void browser_window() {
 }
 uint64_t position();
 void stop() {
-    if(client.in_player){if(playing||surface)client.record(position(),ended);client.leave_player();}
+    if(client.in_player){
+        // A failed open or a cancelled seek before the first decoded picture
+        // must not overwrite an existing resume point with zero.
+        if(frame_id||ended)client.record(position(),ended);
+        client.leave_player();
+    }
     pxa_window_keep_screen_on(0);
     browser_window(); pxa_window_set_rotation(0);
     http.cancel(); audio_http.cancel(); dm_http.cancel(); close(decoder); close(surface); close(audio);
@@ -177,6 +192,7 @@ void stop() {
     video_cid=displayed_pts=dm_retry_at=dm_next_paint=0;
     dm_painted_ms=UINT32_MAX;
     dm_layer_error=dm_paint_logged=false;
+    dm_pacing={};dm_bounds={};dm_frame=0;
     mapped_pixels=nullptr; mapped_index=-1; surface_retry_at=0;
     host_surface=mapped_surface=mapped_filled=mapped_strided=false;
     mapped_buffer_count=2;
@@ -188,7 +204,7 @@ void stop() {
     decltype(scaled){}.swap(scaled);
     decltype(scale_x){}.swap(scale_x);
     dash_video={}; dash_audio={}; dash_playback=dash_opening=false;
-    paged_video={};opening_video_segment={};opening_reserve_started=0;playurl_retried=false;playurl_retry_at=0;
+    paged_video={};opening_video_segment={};opening_reserve_started=0;pending_request={};
     limit_video_pages=false;
     video_range_parser={}; range_started_early=false;
     audio_range_retries=0;
@@ -222,12 +238,20 @@ void defer_danmaku() {
     dm_requested=0;
     dm_retry_at=now_ms()+2500;
 }
-bool request(const char *url,Job next,size_t bytes=65536,bool range=false,uint64_t offset=0) {
+bool submit_request() {
+    const auto& r=pending_request;
+    auto cookies=r.range?std::string{}:client.cookie();
+    int32_t result=0;
+    if(http.begin(++serial,r.url.c_str(),net_permission,now_ms(),r.bytes,r.range,r.offset,
+                  cookies.c_str(),nullptr,r.range?30000:12000,&result))return true;
+    if(http.done && bili::Http::temporary(result))return true;
+    fail("无法创建视频请求，请检查网络权限和可用内存");return false;
+}
+bool request(const char *url,Job next,size_t bytes=256*1024,bool range=false,uint64_t offset=0) {
     defer_danmaku();
     job=next;
-    auto cookies=client.cookie();
-    if (!http.begin(++serial,url,net_permission,now_ms(),bytes,range,offset,cookies.c_str())) { fail("无法创建网络请求"); return false; }
-    return true;
+    pending_request={url,bytes,offset,0,next,range,0};
+    return submit_request();
 }
 void permission(uint64_t token,const char *name,const char *scope) {
     uint32_t bytes=0; if (pxa_permission_build(control,sizeof(control),PXA_PERMISSION_ACQUIRE,token,
@@ -266,7 +290,10 @@ void audio_open_failed(int32_t result) {
 void request_playurl(uint64_t cid) {
     video_cid=cid;
     char url[256];
-    std::snprintf(url,sizeof(url),"https://api.bilibili.com/x/player/playurl?bvid=%s&cid=%llu&qn=%u&fnval=%u&fnver=0&fourk=0&platform=%s",
+    if(client.selected.ep_id){
+        std::snprintf(url,sizeof(url),"https://api.bilibili.com/pgc/player/web/playurl?ep_id=%llu&cid=%llu&qn=%u&fnval=16&fnver=0&fourk=0",
+            (unsigned long long)client.selected.ep_id,(unsigned long long)cid,qn);
+    }else std::snprintf(url,sizeof(url),"https://api.bilibili.com/x/player/playurl?bvid=%s&cid=%llu&qn=%u&fnval=%u&fnver=0&fourk=0&platform=%s",
         bvid,(unsigned long long)cid,qn,qn<=32?16:1,qn<=32?"pc":"html5");
     status("正在获取播放地址…");request(url,Job::playurl);
 }
@@ -400,12 +427,12 @@ bool fetch_dash(bool audio_stream) {
             return audio_http.begin(++serial,stream.url.c_str(),net_permission,now_ms(),range.bytes,true,
                                     range.offset,nullptr,nullptr,dash_transfer_timeout_ms,&result);
         };
-        if (!request_audio()) {
+        if (!request_audio() && !(audio_http.done && bili::Http::temporary(result))) {
             if (!prime || result!=PXA_STATUS_RESOURCE_LIMIT || range.bytes<=normal) {
                 fail("无法读取 DASH 音轨");return false;
             }
             range=bili::dash_range(stream,normal);
-            if (!request_audio()) { fail("无法读取 DASH 音轨");return false; }
+            if (!request_audio() && !(audio_http.done && bili::Http::temporary(result))) { fail("无法读取 DASH 音轨");return false; }
         }
         audio_cache_offset=range.offset;
         reset_audio_range();
@@ -425,7 +452,7 @@ bool fetch_dash(bool audio_stream) {
             // An individual GOP may itself exceed the remaining linear heap.
             // Retain its index and read sample-aligned pages from the same GOP.
             if (status==PXA_STATUS_RESOURCE_LIMIT) limit_video_pages=true;
-            if (!begin_range()) { fail("无法创建视频分段请求");return false; }
+            if (!begin_range() && !(http.done && bili::Http::temporary(status))) { fail("无法创建视频分段请求");return false; }
             pxa_log_write(PXA_LOG_LEVEL_INFO,"BILI_REFILL video demand retried with one segment");
         }
         job=Job::dash_video;
@@ -876,12 +903,14 @@ void complete_http() {
             return;
         }
     }
-    if (job==Job::playurl && http.failed && !playurl_retried &&
-        (!http.status || http.status==200 || http.status>=500)) {
-        playurl_retried=true;
-        playurl_retry_at=now_ms()+1500;
-        status("网络连接中断，正在重试播放地址…");
-        return;
+    if (pending_request.kind==job && job!=Job::none) {
+        if (http.failed && pending_request.attempts<2 &&
+            (http.transient_failure() || (http.status==200 && !http.ranged))) {
+            pending_request.retry_at=now_ms()+(500u << pending_request.attempts++);
+            if(!playing)status("连接中断，正在重新获取视频…");
+            return;
+        }
+        pending_request={};
     }
     // Keep the startup buffer on healthy connections. On a stalled transfer
     // only the first indexed segment is needed to hand off to the decoder.
@@ -923,17 +952,22 @@ void complete_http() {
             return;
         }
     }
-    if (http.failed) { char text[192]; std::snprintf(text,sizeof(text),"网络请求失败（HTTP %u），可重试或重新获取链接",http.status); fail(text); return; }
+    if (http.failed) { fail(http.failure_message());return; }
     auto root=media::json::Value{http.data(),http.used};
     if (job==Job::view) {
         if (!json_ok(root)) return;
         client.apply_view(root);
-        auto data=root.get("data"); uint64_t cid=data.get("cid").number();
+        auto data=root.get("data"); uint64_t cid=client.selected.cid?client.selected.cid:data.get("cid").number();
         if (!cid || !data.get("title").string(title,sizeof(title))) { fail("视频不存在或没有可播放分P"); return; }
         request_playurl(cid);
     } else if (job==Job::playurl) {
+        if(const auto* reason=bili::playback_restriction(root,client.selected,client.logged_in())){
+            fail(reason);return;
+        }
         if (!json_ok(root)) return;
-        auto data=root.get("data"); media::json::Array urls(data.get("durl")); media::json::Value first;
+        auto data=root.get(client.selected.ep_id?"result":"data");
+        if(!data || data.get("code").number()!=0){fail("未取得可用播放地址，请检查账号权限");return;}
+        media::json::Array urls(data.get("durl")); media::json::Value first;
         if (data.get("dash")) {
             if (!bili::dash_tracks(data.get("dash"),qn,dash_video,dash_audio)) {
                 fail("当前视频没有所选画质的 AVC 码流");return;
@@ -1045,6 +1079,7 @@ void show_hud(bool visible) {
     hud_until=now_ms()+player_hud_ms;
 }
 void reset_danmaku_timeline(uint32_t time_ms) {
+    dm_pacing={};dm_frame=0;dm_next_paint=0;
     dm_cursor=0;
     if (dm_segment.size) {
         const auto first=dm_segment.entries.get();
@@ -1621,9 +1656,9 @@ bool submit_video(uint64_t pts, bool drain,const bili::CachedAvcPacket& packet={
 void pump() {
     uint64_t net_started=now_us();
     const auto now=now_ms();
-    if (playurl_retry_at && now>=playurl_retry_at) {
-        playurl_retry_at=0;
-        request_playurl(video_cid);
+    if(pending_request.retry_at && now>=pending_request.retry_at){
+        pending_request.retry_at=0;
+        if(!submit_request())return;
     }
     http.pump_with_idle(now,job==Job::dash_video ? dash_media_idle_ms : 0);
     audio_http.pump_with_idle(now,dash_playback ? dash_media_idle_ms : 0);
@@ -1646,7 +1681,7 @@ void pump() {
     net_us+=now_us()-net_started;
     if (audio_http.done && !(dash_playback && audio_http.defer_retry(now,audio_range_retries))) { audio_http.done=false;
         if (audio_http.failed || (dash_playback && audio_http.used!=audio_http.limit)) {
-            if (!dash_playback || audio_range_retries>=bili::Http::max_range_retries || !retry_dash_audio()) { fail("音轨网络请求失败，请重新播放"); return; }
+            if (!dash_playback || audio_range_retries>=bili::Http::max_range_retries || !retry_dash_audio()) { fail(audio_http.failure_message()); return; }
         } else {
             audio_cache_offset=audio_http.start;
             if (dash_playback) {
@@ -1886,7 +1921,7 @@ void pump_danmaku() {
     if (!dm_enabled || !playing || !frame_id || seeking || !video_cid) return;
     const uint32_t media_ms=uint32_t(displayed_pts/1000);
     const uint32_t segment=media_ms/bili::danmaku_segment_ms+1;
-    dm_http.pump(now_ms());
+    dm_http.pump(now_ms(),1);
     if (dm_http.done) {
         dm_http.done=false;
         if (!dm_http.failed && dm_requested==segment &&
@@ -1906,7 +1941,7 @@ void pump_danmaku() {
         }
         dm_http.release_body();
     }
-    if (segment!=dm_requested && !paused && !http.active && !audio_http.active &&
+    if (segment!=dm_requested && !paused && !buffering && !sync_state.waiting && !http.active && !audio_http.active &&
         !video_prefetch.response.active && !audio_prefetch.response.active && now_ms()>=dm_retry_at) {
         char url[160];
         std::snprintf(url,sizeof(url),"https://api.bilibili.com/x/v2/dm/web/seg.so?type=1&oid=%llu&segment_index=%u",
@@ -1936,10 +1971,17 @@ void pump_danmaku() {
 }
 void present_danmaku() {
     constexpr uint32_t node=31;
-    const bool showing=dm_enabled && surface && playing && !seeking && !dragging &&
+    if(!dm_enabled && !dm_canvas_visible)return;
+    const auto now=now_ms();
+    const uint64_t clock=playing&&!paused&&!dragging?position():displayed_pts;
+    const auto lag=clock>displayed_pts?(clock-displayed_pts)/1000:0;
+    const auto interval=dm_pacing.interval_ms(lag,video.height>360,
+        buffering||sync_state.waiting||speed_quarters>4);
+    const bool showing=dm_enabled && interval && surface && playing && !seeking && !dragging &&
         std::any_of(dm_lanes.begin(),dm_lanes.end(),[](auto* lane){return lane!=nullptr;});
     if (dm_ui_generation!=scene.ui_generation) dm_canvas_visible=false;
-    if (!scene.initialized || (!showing && !dm_canvas_visible) || now_ms()<dm_next_paint) return;
+    if (!scene.initialized || (!showing && !dm_canvas_visible))return;
+    if(showing && dm_canvas_visible && (dm_frame==frame_id || now<dm_next_paint))return;
     const auto to_dp=[](unsigned pixels){return int(uint64_t(pixels)*65536/scene.density);};
     const auto& viewport=scene.viewport.content;
     const int left_edge=int((uint64_t(surface_x)*65536+scene.density-1)/scene.density);
@@ -1979,12 +2021,13 @@ void present_danmaku() {
         dm_ui_generation=scene.ui_generation=scene.generation;
         dm_canvas_visible=fits;
         dm_x=x;dm_y=y;dm_width=width;
-        dm_painted_ms=UINT32_MAX;
+        dm_painted_ms=UINT32_MAX;dm_bounds={};dm_next_paint=0;
         if (!fits) return;
     }
     const uint32_t media_ms=uint32_t(displayed_pts/1000);
     if (media_ms==dm_painted_ms || now_ms()<dm_next_paint) return;
     uint8_t commands[1024];
+    std::array<bili::LaneBounds,bili::danmaku_lanes> bounds{};
     pxa_canvas_frame_t canvas{};
     pxa_canvas_begin(&canvas,commands,sizeof(commands));
     for (size_t i=0;i<dm_lanes.size();++i) {
@@ -1993,6 +2036,7 @@ void present_danmaku() {
         const int estimated_width=int(item->chars)*16+6;
         const int text_width=item->mode==5 ? std::min(width,estimated_width) : estimated_width;
         const int left=bili::danmaku_left(item->mode,width,text_width,media_ms-item->time_ms);
+        bounds[i]=bili::LaneBounds::visible(left,text_width,width);
         const int row=int(i*bili::danmaku_line_dp);
         const auto length=std::strlen(item->text);
         const uint8_t alignment=item->mode==5 ? PXA_CANVAS_ALIGN_CENTER : PXA_CANVAS_ALIGN_LEFT;
@@ -2001,10 +2045,31 @@ void present_danmaku() {
         pxa_canvas_text_role(&canvas,left,row,text_width,pxa_canvas_rgba(item->color),0,alignment,item->text,length);
         pxa_canvas_clip_pop(&canvas);
     }
+    // A stationary top comment can stay on screen for several seconds.
+    // Avoid re-rasterizing identical text while the video keeps advancing.
+    static uint8_t previous[sizeof(commands)];
+    static size_t previous_size=0;
+    if(dm_painted_ms!=UINT32_MAX && !canvas.failed && previous_size==canvas.length &&
+       !std::memcmp(previous,commands,previous_size)){
+        dm_frame=frame_id;dm_painted_ms=media_ms;dm_next_paint=now+interval;return;
+    }
     uint8_t initialized=1;
+    // Damage both the old and the new positions. The rest of the transparent
+    // overlay does not need repainting, including unoccupied lanes.
+    std::array<pxa_canvas_dirty_rect_t,bili::danmaku_lanes> damage{};
+    uint8_t count=0;
+    if(dm_painted_ms!=UINT32_MAX){
+        for(size_t i=0;i<bounds.size();++i){
+            auto area=dm_bounds[i].merged(bounds[i]);
+            if(!area.empty())damage[count++]={area.left,int(i*bili::danmaku_line_dp),
+                area.right-area.left,int(bili::danmaku_line_dp)};
+        }
+    }
     if (pxa_canvas_present_regions(node,&canvas,&scene.generation,&initialized,0,control,sizeof(control),
-        control,sizeof(control),nullptr,0)) {
-        dm_painted_ms=media_ms;
+        control,sizeof(control),damage.data(),count)) {
+        previous_size=canvas.length;
+        std::memcpy(previous,commands,previous_size);
+        dm_painted_ms=media_ms;dm_bounds=bounds;dm_frame=frame_id;
         if (!dm_paint_logged) {
             pxa_log_write(PXA_LOG_LEVEL_INFO,"BILI_DANMAKU overlay submitted");
             dm_paint_logged=true;
@@ -2013,14 +2078,14 @@ void present_danmaku() {
         dm_layer_error=true;
         pxa_log_write(PXA_LOG_LEVEL_WARN,"BILI_DANMAKU overlay submit failed");
     }
-    dm_next_paint=now_ms()+90;
+    dm_next_paint=now+interval;
 }
 void time_text(uint64_t us,char *out,size_t bytes) {
     bili::duration_text(us/1000000,out,bytes);
 }
 // Bind the optional stream to this Canvas instance only. A refused or
 // interrupted write falls back to a fresh generation on the packet path.
-struct HomeStream {
+struct ListStream {
     uint64_t handle=0;
     uint32_t pending=0,sequence=0;
     bool attempted=false;
@@ -2031,9 +2096,9 @@ struct HomeStream {
         if(id!=pending){close(ready);return;}
         pending=0;handle=ready;
     }
-    bool present(const pxa_canvas_dirty_rect_t* damage,uint8_t count,bool home) {
+    bool present(const pxa_canvas_dirty_rect_t* damage,uint8_t count,bool streaming) {
         const bool fresh=!scene.initialized;
-        if(fresh||!home)reset();
+        if(fresh||!streaming)reset();
         if(handle){
             if(scene.content_clip){scene.unclip();scene.content_clip=false;}
             uint8_t initialized=1;
@@ -2042,14 +2107,14 @@ struct HomeStream {
             reset();attempted=true;
         }
         const bool ok=scene.present(damage,count);
-        if(ok&&home&&!attempted){
+        if(ok&&streaming&&!attempted){
             attempted=true;
             if(!++sequence)++sequence;
             if(pxa_canvas_stream_open(sequence,2))pending=sequence;
         }
         return ok;
     }
-} home_stream;
+} list_stream;
 void render(bool incremental=false) {
     bool editing=!surface && client.search_input();
     if (scene.input_mode!=editing) {scene.input_mode=editing;scene.invalidate();}
@@ -2099,7 +2164,8 @@ void render(bool incremental=false) {
         else if(!(region_count=client.picture_regions(regions)))return;
     }
     client.scroll_changed=false;
-    bool presented=home_stream.present(regions,region_count,!surface&&!client.in_player&&client.page==bili::Page::home);
+    bool presented=list_stream.present(regions,region_count,!surface&&!client.in_player&&
+        (client.page==bili::Page::home||client.reading_comments()));
     if(presented&&surface)overlay();
     bool input_ok=true;
     if (fresh && editing)input_ok=scene.input(30,49,12,std::max(40,w-113),client.query,sizeof(client.query)-1,bili::ui::colors.surface,bili::ui::colors.text);
@@ -2224,7 +2290,7 @@ extern "C" int32_t pxa_app_start(const uint8_t *data,uint32_t size) {
 }
 extern "C" int32_t pxa_app_on_event(const uint8_t *data,uint32_t size) {
     pxa_event_t e{}; if (!pxa_parse_event(data,size,&e)) return PXA_EVENT_UNHANDLED;
-    if(e.service==PXA_UI_SERVICE && e.opcode==PXA_UI_CANVAS_STREAM_READY)home_stream.receive(e);
+    if(e.service==PXA_UI_SERVICE && e.opcode==PXA_UI_CANVAS_STREAM_READY)list_stream.receive(e);
     if (surface_retry_at && e.service==PXA_SURFACE_SERVICE && e.opcode==PXA_SURFACE_RELEASED) {
         pxa_surface_released_t released{};
         if (pxa_surface_parse_released(&e,&released) && released.handle==surface) surface_retry_at=0;

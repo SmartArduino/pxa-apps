@@ -190,6 +190,16 @@ int main(){bili::Http http;uint64_t permission=uint64_t(1)<<32;
         }
     }
     ordinary_response=true;
+    for(bool known:{false,true}){
+        bili::Http meta;
+        reply_body=std::string(100000,'a');
+        content_length=known?reply_body.size():UINT64_MAX;
+        assert(meta.begin(15,"https://api.bilibili.com/pgc/view/web/season",permission,0,
+            200000,false,0,nullptr,nullptr,10000,nullptr,65536));
+        meta.handle=uint64_t(1)<<32;meta.token=0;
+        while(meta.active)meta.pump(1);
+        assert(meta.done&&!meta.failed&&meta.used==65536&&meta.body_capacity()<=65536&&!reply_body.empty());
+    }
     constexpr size_t maximum=512*1024;
     for (bool known:{false,true}) {
         for (size_t length:{0u,4096u,83818u,512u*1024,512u*1024+1}) {

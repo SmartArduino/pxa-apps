@@ -13,6 +13,30 @@ constexpr uint32_t danmaku_segment_ms=360000;
 constexpr uint32_t danmaku_lifetime_ms=4600;
 constexpr unsigned danmaku_lanes=3;
 constexpr unsigned danmaku_line_dp=17;
+// The video clock owns presentation. A late decoder gets time to catch up
+// before the overlay can reappear. Hysteresis avoids toggling every frame.
+struct OverlayPacing {
+    bool yielding=false;
+    unsigned interval_ms(uint64_t lag_ms,bool large_frame,bool constrained) {
+        if(lag_ms>=400)yielding=true;
+        if(lag_ms<180)yielding=false;
+        if(yielding)return 0;
+        if(constrained || lag_ms>180)return 125;
+        return large_frame?66:50;
+    }
+};
+struct LaneBounds {
+    int left=0,right=0;
+    static LaneBounds visible(int x,int width,int viewport) {
+        return {std::clamp(x-2,0,viewport),std::clamp(x+width+2,0,viewport)};
+    }
+    bool empty() const{return left>=right;}
+    LaneBounds merged(LaneBounds other) const {
+        if(empty())return other;
+        if(other.empty())return *this;
+        return {std::min(left,other.left),std::max(right,other.right)};
+    }
+};
 struct Danmaku {
     uint32_t time_ms=0, color=0xffffff;
     uint8_t mode=1, chars=0;

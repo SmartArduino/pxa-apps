@@ -9,7 +9,9 @@
 namespace bili {
 struct Video {
     char bvid[13]{},title[192]{},author[64]{},pic[256]{},description[512]{},avatar[160]{};
-    uint64_t cid=0,aid=0,mid=0;
+    uint64_t cid=0,aid=0,mid=0,ep_id=0;
+    uint32_t start_sec=0;
+    bool chapter=false,paid=false,supporters_only=false;
     uint32_t duration=0,views=0,danmaku=0;
 };
 inline bool video_id(std::string_view id) {
@@ -111,6 +113,9 @@ inline std::vector<Video> parse_list(media::json::Value root,bool search) {
     return result;
 }
 struct Record {Video video;uint32_t position=0;};
+// The firmware KV backend accepts 960 bytes per value, including framing
+// on some older Hosts. Leave room for the wire record and key.
+inline constexpr size_t library_budget=920;
 struct SearchHistory {
     std::vector<std::string> terms;
     void put(std::string_view term) {
@@ -119,21 +124,73 @@ struct SearchHistory {
         terms.insert(terms.begin(),std::string(term));if(terms.size()>8)terms.resize(8);
     }
     std::vector<uint8_t> encode() const {
-        std::vector<uint8_t> bytes(8+terms.size()*192);std::memcpy(bytes.data(),"BSH1",4);bytes[4]=terms.size();
-        for(unsigned i=0;i<terms.size();++i)std::memcpy(bytes.data()+8+i*192,terms[i].data(),std::min<size_t>(191,terms[i].size()));
+        std::vector<uint8_t> bytes{'B','S','H','2',0,0,0,0};
+        for(const auto& term:terms){
+            if(bytes.size()+term.size()+1>library_budget)break;
+            bytes.insert(bytes.end(),term.begin(),term.end());
+            bytes.push_back(0);++bytes[4];
+        }
         return bytes;
     }
     bool decode(const uint8_t *data,size_t size) {
-        if(!data||size<8||std::memcmp(data,"BSH1",4)||data[4]>8||data[5]||data[6]||data[7]||size!=8+data[4]*192u)return false;
+        if(!data||size<8||data[4]>8||data[5]||data[6]||data[7])return false;
+        const bool fixed=!std::memcmp(data,"BSH1",4);
+        if(fixed?size!=8+data[4]*192u:std::memcmp(data,"BSH2",4)!=0)return false;
         std::vector<std::string> next;
-        for(unsigned i=0;i<data[4];++i){auto *p=reinterpret_cast<const char*>(data+8+i*192);auto *end=static_cast<const char*>(std::memchr(p,0,192));
-            if(!end||end==p)return false;std::string term(p,end);
-            if(std::find(next.begin(),next.end(),term)!=next.end())return false;next.push_back(std::move(term));}
+        size_t at=8;
+        for(unsigned i=0;i<data[4];++i){
+            const char* value=reinterpret_cast<const char*>(data+at);
+            auto *end=static_cast<const char*>(std::memchr(value,0,std::min<size_t>(192,size-at)));
+            if(!end||end==value)return false;
+            std::string term(value,end);
+            if(std::find(next.begin(),next.end(),term)!=next.end())return false;
+            at+=fixed?192:term.size()+1;
+            next.push_back(std::move(term));
+        }
+        if(at!=size)return false;
         terms=std::move(next);return true;
     }
 };
+
+// Archive thumbnails normally consist of one shard digit, a 40-hex-digit
+// object id and an extension. Unknown long URLs are expendable cache hints.
+inline void encode_cover(uint8_t* out,std::string_view url) {
+    if(url.size()<32){std::memcpy(out,url.data(),url.size());return;}
+    constexpr std::string_view prefix="https://i",path=".hdslb.com/bfs/archive/";
+    if(!url.starts_with(prefix))return;
+    url.remove_prefix(prefix.size());
+    if(url.empty()||url[0]<'0'||url[0]>'9'||!url.substr(1).starts_with(path))return;
+    const auto shard=url[0];
+    url.remove_prefix(1+path.size());
+    if(url.size()<40)return;
+    const auto ext=url.substr(40);
+    if(ext!=".jpg"&&ext!=".png"&&ext!=".webp")return;
+    uint8_t id[20]{};
+    for(size_t i=0;i<40;++i){
+        const char c=url[i];
+        const int n=c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;
+        if(n<0)return;
+        id[i/2]=uint8_t(id[i/2]*16+n);
+    }
+    out[0]=255;out[1]=shard;out[2]=ext==".jpg"?1:ext==".png"?2:3;
+    std::memcpy(out+3,id,sizeof(id));
+}
+inline bool decode_cover(const uint8_t* in,Video& video){
+    if(*in!=255){
+        if(!std::memchr(in,0,32))return false;
+        std::memcpy(video.pic,in,32);return true;
+    }
+    if(in[1]<'0'||in[1]>'9'||!in[2]||in[2]>3)return false;
+    constexpr char hex[]="0123456789abcdef";
+    char name[41]{};
+    for(unsigned i=0;i<20;++i){name[2*i]=hex[in[3+i]>>4];name[2*i+1]=hex[in[3+i]&15];}
+    std::snprintf(video.pic,sizeof(video.pic),"https://i%c.hdslb.com/bfs/archive/%s.%s",in[1],name,
+        in[2]==1?"jpg":in[2]==2?"png":"webp");
+    return true;
+}
 struct Library {
-    static constexpr unsigned capacity=6,record_bytes=301;
+    static constexpr unsigned capacity=6,record_bytes=152;
+    static_assert(8+capacity*record_bytes<=library_budget);
     std::vector<Record> records;
     const Record *find(const char *id) const {for(auto& r:records)if(!std::strcmp(id,r.video.bvid))return &r;return nullptr;}
     bool erase(const char *id) {
@@ -145,25 +202,40 @@ struct Library {
         if(records.size()>capacity)records.resize(capacity);
     }
     std::vector<uint8_t> encode() const {
-        std::vector<uint8_t> bytes(8+records.size()*record_bytes);std::memcpy(bytes.data(),"BLY2",4);bytes[4]=uint8_t(records.size());
+        std::vector<uint8_t> bytes(8+records.size()*record_bytes);std::memcpy(bytes.data(),"BLY3",4);bytes[4]=uint8_t(records.size());
         auto put32=[](uint8_t *p,uint32_t v){for(unsigned i=0;i<4;++i)p[i]=uint8_t(v>>(8*i));};
         auto text=[](uint8_t *p,const char *s,size_t n){size_t count=std::min(std::strlen(s),n-1);while(count && (uint8_t(s[count])&0xc0)==0x80)--count;std::memcpy(p,s,count);};
         for(unsigned i=0;i<records.size();++i){auto *p=bytes.data()+8+i*record_bytes;auto& r=records[i];
             std::memcpy(p,r.video.bvid,13);put32(p+13,r.video.duration);put32(p+17,r.position);
-            text(p+21,r.video.title,96);text(p+117,r.video.author,48);text(p+165,r.video.pic,128);
-            for(unsigned j=0;j<8;++j)p[293+j]=uint8_t(r.video.cid>>(8*j));}
+            text(p+21,r.video.title,64);text(p+85,r.video.author,27);encode_cover(p+112,r.video.pic);
+            for(unsigned j=0;j<8;++j)p[144+j]=uint8_t(r.video.cid>>(8*j));}
         return bytes;
     }
     bool decode(const uint8_t *data,size_t size) {
         if(!data||size<8||data[4]>capacity||data[5]||data[6]||data[7])return false;
-        bool v2=!std::memcmp(data,"BLY2",4);if(!v2&&std::memcmp(data,"BLY1",4))return false;
-        size_t stride=v2?301:293;if(size!=8+data[4]*stride)return false;
-        auto get32=[](const uint8_t *p){return uint32_t(p[0])|(uint32_t(p[1])<<8)|(uint32_t(p[2])<<16)|(uint32_t(p[3])<<24);};
+        const bool compact=!std::memcmp(data,"BLY3",4);
+        const bool v2=!std::memcmp(data,"BLY2",4);
+        if(!compact&&!v2&&std::memcmp(data,"BLY1",4))return false;
+        const size_t stride=compact?record_bytes:v2?301:293;
+        if(size!=8+data[4]*stride)return false;
+        const auto get32=[](const uint8_t *p){return uint32_t(p[0])|(uint32_t(p[1])<<8)|(uint32_t(p[2])<<16)|(uint32_t(p[3])<<24);};
         std::vector<Record> next;
-        for(unsigned i=0;i<data[4];++i){auto *p=data+8+i*stride;
-            if(p[12]||!video_id({reinterpret_cast<const char*>(p),12})||!std::memchr(p+21,0,96)||!std::memchr(p+117,0,48)||!std::memchr(p+165,0,128))return false;
-            Record r{};std::memcpy(r.video.bvid,p,13);r.video.duration=get32(p+13);r.position=get32(p+17);if(v2)for(unsigned j=0;j<8;++j)r.video.cid|=uint64_t(p[293+j])<<(8*j);
-            std::memcpy(r.video.title,p+21,96);std::memcpy(r.video.author,p+117,48);std::memcpy(r.video.pic,p+165,128);
+        for(unsigned i=0;i<data[4];++i){
+            const auto *p=data+8+i*stride;
+            const size_t title_bytes=compact?64:96,author_bytes=compact?27:48;
+            if(p[12]||!video_id({reinterpret_cast<const char*>(p),12})||
+               !std::memchr(p+21,0,title_bytes)||!std::memchr(p+21+title_bytes,0,author_bytes))return false;
+            Record r{};
+            std::memcpy(r.video.bvid,p,13);r.video.duration=get32(p+13);r.position=get32(p+17);
+            std::memcpy(r.video.title,p+21,title_bytes);
+            std::memcpy(r.video.author,p+21+title_bytes,author_bytes);
+            if(compact) {
+                if(!decode_cover(p+112,r.video))return false;
+            }else{
+                if(!std::memchr(p+165,0,128))return false;
+                std::memcpy(r.video.pic,p+165,128);
+            }
+            if(v2||compact)for(unsigned j=0;j<8;++j)r.video.cid|=uint64_t(p[stride-8+j])<<(8*j);
             if(!*r.video.title || std::any_of(next.begin(),next.end(),[&](auto& q){return !std::strcmp(q.video.bvid,r.video.bvid);}))return false;
             next.push_back(r);}
         records=std::move(next);return true;

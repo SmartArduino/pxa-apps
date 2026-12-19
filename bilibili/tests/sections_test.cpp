@@ -25,8 +25,47 @@ int main(int argc,char **argv){using namespace bili;
     data.parse(json(dynamic),Section::dynamic,parent);
     assert(data.videos.size()==1&&data.videos[0].mid==42&&data.videos[0].duration==95&&
            !std::strcmp(data.videos[0].avatar,"https://i0.hdslb.com/dynamic.jpg"));
-    std::string c=R"({"data":{"replies":[{"rpid":1,"member":{"uname":"测试"},"content":{"message":"一条评论🙂"},"replies":[{"member":{"uname":"回复"},"content":{"message":"二级"}}]}],"page":{"num":1,"count":21}}})";
-    data.parse(json(c),Section::comments,parent);assert(data.entries.size()==2&&data.more);
+    std::string c=R"({"data":{"replies":[{"rpid":1,"rcount":23,"member":{"uname":"测试"},"content":{"message":"一条评论🙂"},"replies":[{"member":{"uname":"回复"},"content":{"message":"二级"}}]}],"page":{"num":1,"count":21}}})";
+    data.parse(json(c),Section::comments,parent);
+    assert(data.entries.size()==1&&data.more&&data.entries[0].opens_thread());
+    assert(data.entries[0].replies==23&&std::strstr(data.entries[0].subtitle,"查看 23 条回复"));
+    assert(!std::strcmp(data.entries[0].body,"一条评论🙂"));
+    std::string replies=R"({"data":{"root":{"rpid":1},"replies":[{"rpid":2,"rcount":5,"member":{"uname":"回复"},"content":{"message":"二级"}}],"page":{"num":2,"size":10,"count":20}}})";
+    data.parse(json(replies),Section::replies,parent);
+    assert(data.entries.size()==1&&!data.entries[0].opens_thread()&&!data.more);
+    assert(!std::strcmp(data.entries[0].body,"二级"));
+    std::string missing=R"({"data":{"replies":[{"rcount":9,"content":{"message":"无 ID"}},{"rpid":7,"rcount":0,"content":{"message":"无回复"}}]}})";
+    data.parse(json(missing),Section::comments,parent);
+    assert(data.entries.size()==2&&!data.entries[0].opens_thread()&&!data.entries[1].opens_thread());
+    data.parse(json(R"({"data":{"replies":null}})"),Section::replies,parent);
+    assert(data.entries.empty()&&!data.more);
+    const std::string pinned=R"({"data":{"top":{"upper":{"rpid":7,"rcount":3,"content":{"message":"楼主置顶"}},
+        "admin":{"rpid":7,"content":{"message":"重复置顶"}}},"replies":[
+        {"rpid":7,"content":{"message":"列表里的置顶"}},{"rpid":9,"content":{"message":"其他评论"}},
+        {"rpid":9,"content":{"message":"重复评论"}}],"page":{"size":20,"acount":25}}})";
+    data.parse(json(pinned),Section::comments,parent);
+    assert(data.entries.size()==2&&data.more&&data.entries[0].pinned&&data.entries[0].opens_thread());
+    assert(!std::strcmp(data.entries[0].body,"楼主置顶")&&!data.entries[1].pinned&&data.entries[1].id==9);
+    data.parse(json(pinned),Section::comments,parent,2);
+    assert(data.entries.size()==1&&!data.more&&!data.entries[0].pinned&&data.entries[0].id==9);
+    auto folders=std::string(R"({"data":{"list":[{"id":17,"attr":1,"title":"私密"},{"id":18,"attr":0,"title":"公开"},
+        {"id":19,"is_public":false,"title":"隐藏"}],"has_more":true}})");
+    data.parse(json(folders),Section::author_folders,parent);
+    assert(data.more&&data.private_content&&data.entries.size()==1&&data.entries.front().id==18);
+    data.parse(json(folders),Section::folders,parent);
+    assert(data.entries.size()==3&&!data.private_content);
+    auto count_only=std::string(R"({"data":{"list":[],"count":22}})");
+    data.parse(json(count_only),Section::author_folders,parent);
+    assert(data.more&&data.entries.empty());
+    data.parse(json(count_only),Section::author_folders,parent,2);
+    assert(!data.more);
+    const auto media=std::string(R"({"data":{"info":{"attr":1},"medias":[{"bvid":"BV1J4411v7g6","title":"私密视频"}]}})");
+    data.parse(json(media),Section::author_favorites,parent);
+    assert(data.private_content&&data.videos.empty());
+    data.parse(json(media),Section::favorites,parent);
+    assert(data.videos.size()==1);
+    assert(api_code(json(std::string("-403")))==-403);
+    assert(api_code(json(std::string("0")))==0);
     std::string qr=R"({"url":"https://passport.bilibili.com/h5-app/passport/login/scan?navhide=1&qrcode_key=0123456789abcdef0123456789abcdef&from=main-fe-header","qrcode_key":"0123456789abcdef0123456789abcdef"})";
     LoginCode login;assert(login.generate(json(qr),1000));assert(login.valid&&login.expires==181000&&qrcodegen_getSize(login.pixels)<=49);
     if(argc>1){std::ifstream input(argv[1]);std::string body((std::istreambuf_iterator<char>(input)),{});assert(login.generate(json(body).get("data"),2000));}

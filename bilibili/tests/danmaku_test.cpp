@@ -6,6 +6,17 @@
 #include <vector>
 
 int main(int argc,char** argv) {
+    bili::OverlayPacing pacing;
+    assert(pacing.interval_ms(30,false,false)==50);
+    assert(pacing.interval_ms(30,true,false)==66);
+    assert(pacing.interval_ms(200,false,false)==125);
+    assert(!pacing.interval_ms(450,false,false)&&!pacing.interval_ms(190,false,false));
+    assert(pacing.interval_ms(90,false,false)==50);
+    const auto old=bili::LaneBounds::visible(-10,35,100);
+    const auto next=bili::LaneBounds::visible(50,90,100);
+    assert(old.left==0&&old.right==27&&next.right==100);
+    assert(old.merged(next).left==0&&old.merged(next).right==100);
+    assert(old.merged({}).right==old.right);
     bili::DanmakuSegment segment;
     // Two scroll comments with different timestamps, followed by one advanced
     // comment that is ignored. The first color is the non-default value 0x80.
