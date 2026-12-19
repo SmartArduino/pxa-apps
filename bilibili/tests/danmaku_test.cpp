@@ -6,6 +6,10 @@
 #include <vector>
 
 int main(int argc,char** argv) {
+    assert(bili::overlay_lanes(640,360,24000)==3);
+    assert(bili::overlay_lanes(854,480,12000)==3);
+    assert(bili::overlay_lanes(480,852,20000)==2);
+    assert(bili::overlay_lanes(852,480,27000)==1);
     bili::OverlayPacing pacing;
     assert(pacing.interval_ms(30,false,false)==50);
     assert(pacing.interval_ms(30,true,false)==66);

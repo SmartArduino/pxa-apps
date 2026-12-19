@@ -63,7 +63,8 @@ uint64_t video_cid=0,displayed_pts=0,dm_retry_at=0,dm_next_paint=0;
 uint32_t dm_loaded=0,dm_requested=0,dm_painted_ms=UINT32_MAX,dm_ui_generation=0;
 size_t dm_cursor=0;
 bool dm_enabled=false,dm_canvas_visible=false,dm_layer_error=false,dm_paint_logged=false;
-int dm_x=0,dm_y=0,dm_width=0;
+int dm_x=0,dm_y=0,dm_width=0,dm_height=0;
+unsigned dm_lane_limit=bili::danmaku_lanes;
 bili::OverlayPacing dm_pacing;
 std::array<bili::LaneBounds,bili::danmaku_lanes> dm_bounds{};
 uint64_t dm_frame=0;
@@ -1079,6 +1080,7 @@ void show_hud(bool visible) {
     hud_until=now_ms()+player_hud_ms;
 }
 void reset_danmaku_timeline(uint32_t time_ms) {
+    dm_lane_limit=bili::overlay_lanes(video.width,video.height,decoded_frames?decoded_us/decoded_frames:0);
     dm_pacing={};dm_frame=0;dm_next_paint=0;
     dm_cursor=0;
     if (dm_segment.size) {
@@ -1965,8 +1967,9 @@ void pump_danmaku() {
     while (dm_cursor<dm_segment.size && dm_segment.entries[dm_cursor].time_ms<=media_ms) {
         const auto& item=dm_segment.entries[dm_cursor++];
         if (media_ms-item.time_ms>800) continue;
-        auto slot=std::find(dm_lanes.begin(),dm_lanes.end(),nullptr);
-        if (slot!=dm_lanes.end()) *slot=&item;
+        const auto end=dm_lanes.begin()+dm_lane_limit;
+        auto slot=std::find(dm_lanes.begin(),end,nullptr);
+        if (slot!=end) *slot=&item;
     }
 }
 void present_danmaku() {
@@ -1988,9 +1991,9 @@ void present_danmaku() {
     const int x=std::max(left_edge,viewport.x);
     const int y=std::max(to_dp(surface_y)+4,viewport.y+(hud?player_header_dp+2:4));
     const int width=std::min(to_dp(surface_x+surface_w),viewport.x+viewport.w)-x;
-    const int height=bili::danmaku_lanes*bili::danmaku_line_dp+1;
+    const int height=dm_lane_limit*bili::danmaku_line_dp+1;
     const bool fits=showing && width>20 && y+height<=to_dp(surface_y+surface_h);
-    if (!fits || !dm_canvas_visible || x!=dm_x || y!=dm_y || width!=dm_width) {
+    if (!fits || !dm_canvas_visible || x!=dm_x || y!=dm_y || width!=dm_width || height!=dm_height) {
         if (!fits && !dm_canvas_visible) return;
         pxa_ui_transaction_t tx{};
         bool ok=pxa_ui_transaction_begin(&tx,++scene.generation,PXA_UI_TRANSACTION_PATCH,control,sizeof(control));
@@ -2020,7 +2023,7 @@ void present_danmaku() {
         }
         dm_ui_generation=scene.ui_generation=scene.generation;
         dm_canvas_visible=fits;
-        dm_x=x;dm_y=y;dm_width=width;
+        dm_x=x;dm_y=y;dm_width=width;dm_height=height;
         dm_painted_ms=UINT32_MAX;dm_bounds={};dm_next_paint=0;
         if (!fits) return;
     }

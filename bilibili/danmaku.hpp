@@ -13,6 +13,12 @@ constexpr uint32_t danmaku_segment_ms=360000;
 constexpr uint32_t danmaku_lifetime_ms=4600;
 constexpr unsigned danmaku_lanes=3;
 constexpr unsigned danmaku_line_dp=17;
+// Select once per timeline reset. Resizing an active plane would invalidate
+// the retained raster and make existing comments jump between lanes.
+inline unsigned overlay_lanes(unsigned width,unsigned height,uint64_t decode_mean_us) {
+    if(std::min(width,height)<=360 || decode_mean_us<17000)return danmaku_lanes;
+    return decode_mean_us>=23000 ? 1u : 2u;
+}
 // The video clock owns presentation. A late decoder gets time to catch up
 // before the overlay can reappear. Hysteresis avoids toggling every frame.
 struct OverlayPacing {
