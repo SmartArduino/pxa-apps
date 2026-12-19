@@ -1245,6 +1245,10 @@ static int create_card(pxa_ui_transaction_t *transaction, uint8_t index) {
     uint32_t meta = card + 8u;
     size_t offset;
     const auto handle = store::media_handle(item->icon_url);
+    // The compact list has only an icon and two labels per row. Let its
+    // single background show through instead of filling each rounded row
+    // again on every scroll frame. Keep native button focus and hit targets.
+    const bool flat = app.width < 340u;
     if (!pxa_ui_create_typed(transaction, card, NODE_LIST, 0,
                              PXA_UI_NODE_CONTROL, PXA_UI_CONTROL_BUTTON) ||
         !pxa_ui_set_length(transaction, card, PXA_UI_PROPERTY_WIDTH,
@@ -1258,10 +1262,11 @@ static int create_card(pxa_ui_transaction_t *transaction, uint8_t index) {
         !pxa_ui_set_padding(transaction, card, m->card_pad, m->card_pad,
                            m->card_pad, m->card_pad) ||
         !pxa_ui_set_dp(transaction, card, PXA_UI_PROPERTY_GAP, m->card_gap) ||
-        !pxa_ui_set_dp(transaction, card, PXA_UI_PROPERTY_RADIUS, m->card_radius) ||
+        !pxa_ui_set_dp(transaction, card, PXA_UI_PROPERTY_RADIUS, flat ? 0 : m->card_radius) ||
         !pxa_ui_set_dp(transaction, card, PXA_UI_PROPERTY_BORDER_WIDTH, 0) ||
-        !pxa_ui_set_theme_color(transaction, card, PXA_UI_PROPERTY_BACKGROUND,
-                                PXA_UI_THEME_SURFACE_CONTAINER_LOW) ||
+        !(flat ? pxa_ui_set_rgba(transaction, card, PXA_UI_PROPERTY_BACKGROUND, 0)
+               : pxa_ui_set_theme_color(transaction, card, PXA_UI_PROPERTY_BACKGROUND,
+                                        PXA_UI_THEME_SURFACE_CONTAINER_LOW)) ||
         !pxa_ui_set_theme_color(transaction, card, PXA_UI_PROPERTY_BORDER_COLOR,
                                 PXA_UI_THEME_BORDER) ||
         !pxa_ui_set_event_mask(transaction, card,
@@ -1315,7 +1320,7 @@ static int create_card(pxa_ui_transaction_t *transaction, uint8_t index) {
                                 PXA_UI_PROPERTY_FOREGROUND,
                                 PXA_UI_THEME_MUTED))
         return 0;
-    if (app.width < 340u) return 1;
+    if (flat) return 1;
     copy_text(app.scratch, sizeof(app.scratch), item->summary);
     if (!pxa_ui_create(transaction, summary, info, 0, PXA_UI_NODE_TEXT) ||
         !pxa_ui_set_length(transaction, summary, PXA_UI_PROPERTY_WIDTH,
