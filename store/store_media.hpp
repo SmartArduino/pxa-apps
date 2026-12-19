@@ -21,6 +21,8 @@ std::uint64_t media_handle(std::string_view path, bool screenshot = false);
 bool media_failed(std::string_view path, bool screenshot = false);
 bool media_event(std::span<const std::byte> event);
 bool media_changed();
+// Kinetic scrolling may finish the active request but should not start another.
+void media_defer(bool deferred);
 void media_pause(bool paused);
 void media_retry();
 void media_stop();

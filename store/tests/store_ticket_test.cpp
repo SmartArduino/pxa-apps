@@ -126,6 +126,16 @@ int main(void) {
     assert(store_client_build_download_url(url, sizeof(url), ticket));
     assert(strncmp(url, PXA_STORE_ORIGIN, strlen(PXA_STORE_ORIGIN)) == 0);
     assert(strcmp(url + strlen(PXA_STORE_ORIGIN), ticket) == 0);
+    assert(store_client_download_ticket_reusable(ticket, 1000, 60999, 1790157509));
+    assert(!store_client_download_ticket_reusable(ticket, 1000, 61000, 1790157509));
+    assert(!store_client_download_ticket_reusable(ticket, 1000, 999, 1790157509));
+    assert(!store_client_download_ticket_reusable(ticket, 0, 1000, 1790157509));
+    assert(!store_client_download_ticket_reusable(ticket, 1000, 2000, 1790157510));
+    assert(!store_client_download_ticket_reusable(ticket, 1000, 2000, 0));
+    assert(!store_client_download_ticket_reusable(
+        "/api/v2/artifacts/3/download?expires=18446744073709551616&signature="
+        "3c93b01415b64e5f12741f0ca5918a99a9a49afcac761c648a0fc00b629f95ad",
+        1000, 2000, 1790157509));
     assert(!store_client_build_download_url(url, sizeof(url),
            "https://evil.example/api/v2/artifacts/3/download?expires=1&signature=abcd"));
     assert(!store_client_build_download_url(url, sizeof(url),

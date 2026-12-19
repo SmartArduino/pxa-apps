@@ -13,7 +13,7 @@
     0
   ],
   "id": "pxa-store",
-  "version": "0.9.17",
+  "version": "0.9.18",
   "name": "App Store",
   "description": "浏览适用于本机的应用和游戏，查看截图与下载大小。安装时可分别查看程序和资源的进度，系统会校验签名。登录后可与网站同步点赞。",
   "icon": "assets/icon.png",
@@ -68,7 +68,38 @@
       "scope": "https://app.doit.am"
     }
   ],
-  "release_sequence": 50,
+  "interaction": {
+    "schema": "pxa-app-interaction-1",
+    "profiles": [
+      {
+        "id": "touch",
+        "kind": "touch",
+        "complete": true,
+        "contacts": 1,
+        "requires": {
+          "tap": "tap"
+        },
+        "min_width": 320,
+        "min_height": 240
+      },
+      {
+        "id": "gamepad",
+        "kind": "controller",
+        "complete": true,
+        "min_width": 320,
+        "min_height": 240,
+        "requires": {
+          "up": "press",
+          "down": "press",
+          "left": "press",
+          "right": "press",
+          "a": "press",
+          "b": "press"
+        }
+      }
+    ]
+  },
+  "release_sequence": 51,
   "build": {
     "system": "cmake",
     "source_dir": "."

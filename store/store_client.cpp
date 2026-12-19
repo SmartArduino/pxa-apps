@@ -274,15 +274,11 @@ int store_client_build_variant_url(char *output, size_t capacity, const char *pr
            append_text(output, capacity, &offset, format == STORE_FORMAT_WASM ? "wasm" : "aot");
 }
 
-int store_client_build_download_url(char *output, size_t capacity,
-                                    const char *ticket_path) {
-    size_t offset = 0;
+static bool parse_download_ticket(const char *ticket_path, uint64_t &expiry) {
     size_t index = 0;
     static const char download_suffix[] = "/download?expires=";
     static const char signature_key[] = "&signature=";
-    if (output == NULL || ticket_path == NULL || capacity == 0 ||
-        capacity > STORE_URL_CAPACITY) return 0;
-    output[0] = '\0';
+    if (ticket_path == NULL) return false;
     while (index < STORE_MAX_DOWNLOAD_TICKET && ticket_path[index] != '\0')
         ++index;
     if (index == STORE_MAX_DOWNLOAD_TICKET) return 0;
@@ -296,7 +292,12 @@ int store_client_build_download_url(char *output, size_t capacity,
     for (size_t suffix = 0; download_suffix[suffix] != '\0'; ++suffix)
         if (ticket_path[index++] != download_suffix[suffix]) return 0;
     if (ticket_path[index] < '0' || ticket_path[index] > '9') return 0;
-    while (ticket_path[index] >= '0' && ticket_path[index] <= '9') ++index;
+    expiry = 0;
+    while (ticket_path[index] >= '0' && ticket_path[index] <= '9') {
+        const uint8_t digit = uint8_t(ticket_path[index++] - '0');
+        if (expiry > (UINT64_MAX - digit) / 10u) return false;
+        expiry = expiry * 10u + digit;
+    }
     for (size_t key = 0; signature_key[key] != '\0'; ++key)
         if (ticket_path[index++] != signature_key[key]) return 0;
     for (size_t digit = 0; digit < 64u; ++digit) {
@@ -304,10 +305,32 @@ int store_client_build_download_url(char *output, size_t capacity,
         if (!((byte >= '0' && byte <= '9') ||
               (byte >= 'a' && byte <= 'f'))) return 0;
     }
-    if (index >= STORE_MAX_DOWNLOAD_TICKET || ticket_path[index] != '\0' ||
-        !append_text(output, capacity, &offset, PXA_STORE_ORIGIN) ||
-        !append_text(output, capacity, &offset, ticket_path)) return 0;
-    return 1;
+    return index < STORE_MAX_DOWNLOAD_TICKET && ticket_path[index] == '\0';
+}
+
+int store_client_build_download_url(char *output, size_t capacity,
+                                    const char *ticket_path) {
+    if (output == NULL || capacity == 0 || capacity > STORE_URL_CAPACITY) return 0;
+    output[0] = '\0';
+    uint64_t expiry;
+    size_t offset = 0;
+    return parse_download_ticket(ticket_path, expiry) &&
+           append_text(output, capacity, &offset, PXA_STORE_ORIGIN) &&
+           append_text(output, capacity, &offset, ticket_path);
+}
+
+bool store_client_download_ticket_reusable(const char *ticket_path,
+                                           uint64_t obtained_ms, uint64_t now_ms,
+                                           int64_t unix_seconds) {
+    // Use a fresh view and leave time for the Host to authenticate and ask for consent.
+    constexpr uint64_t max_age_ms = 60000;
+    constexpr uint64_t min_remaining_seconds = 120;
+    constexpr int64_t earliest_clock = 1700000000; // Detect an unset RTC.
+    if (!obtained_ms || now_ms < obtained_ms || now_ms - obtained_ms >= max_age_ms ||
+        unix_seconds < earliest_clock) return false;
+    uint64_t expiry;
+    return parse_download_ticket(ticket_path, expiry) &&
+           expiry > uint64_t(unix_seconds) + min_remaining_seconds;
 }
 
 int32_t store_client_fetch_status(store_client_t *client, uint64_t request_id,

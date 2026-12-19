@@ -5,7 +5,12 @@ A reference PXA application that browses the DOIT PXA device catalog
 compatibility, permissions and service requirements, and requests Host-managed
 download and installation. Icons load independently of catalog pages; application
 details show a bounded screenshot gallery. Loaded cards stay usable while the
-next page or an image is downloading.
+next page or an image is downloading. The Store defers icon work during list
+gestures and combines completed icons into partial updates. Opening Downloads
+loads its records on demand. Installing pauses gallery and icon requests.
+A matching download ticket from the last minute can be reused when the clock
+is valid and more than two minutes remain before expiry. The Host still
+confirms the install location and verifies the package before activation.
 
 Application details let users switch between compatible AOT and pure WASM packages
 of the same release. AOT remains the recommended default; WASM reduces download

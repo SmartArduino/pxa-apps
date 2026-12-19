@@ -196,6 +196,7 @@ static uint64_t account_now() {
 #define NODE_DETAIL_HERO_INFO 33u
 #define NODE_DETAIL_HERO_NAME 34u
 #define NODE_DETAIL_HERO_META 35u
+#define NODE_DETAIL_HERO_IMAGE 36u
 #define NODE_CARD_BASE 200u
 #define NODE_CARD_STRIDE 12u
 #define NODE_CARD_CONTINUATION 10000u
@@ -279,6 +280,7 @@ typedef struct {
         store_gallery_t gallery;
         uint64_t seen_at;
     } recent_details[2];
+    uint64_t detail_seen_at;
     uint8_t screenshot;
     store::ViewerTransform viewer;
     store::ViewerContacts viewer_contacts;
@@ -304,6 +306,8 @@ typedef struct {
     uint8_t download_started;
     uint64_t downloaded_bytes;
     uint64_t download_total;
+    uint64_t download_painted_at;
+    uint64_t download_paint_at;
     uint8_t installed_count;
     uint8_t download_count;
     uint8_t failed_count;
@@ -362,6 +366,7 @@ typedef struct {
     store_taxonomy_t taxonomy;
     char draft[STORE_MAX_QUERY];
     int32_t list_scroll;
+    uint64_t catalog_media_at;
     int32_t installed_scroll;
     int32_t downloads_scroll;
     int32_t detail_scroll;
@@ -371,6 +376,10 @@ typedef struct {
     char url[512];
     char device_id[24];
     char profile[64];
+    pxa_device_runtime_info_t runtime_info;
+    bool runtime_pending;
+    bool runtime_ready;
+    bool installer_pending;
     uint8_t profile_ready;
     uint8_t installer_ready;
     uint32_t installer_features;
@@ -691,15 +700,31 @@ static void format_icon_letter(char *output, size_t capacity,
     output[length] = '\0';
 }
 
+static int create_icon_image(pxa_ui_transaction_t *tx, uint32_t image, uint32_t box,
+                             uint16_t size, uint64_t handle) {
+    return pxa_ui_create(tx, image, box, 0, PXA_UI_NODE_IMAGE) &&
+        pxa_ui_set_length(tx, image, PXA_UI_PROPERTY_WIDTH, PXA_UI_LENGTH_PX, size) &&
+        pxa_ui_set_length(tx, image, PXA_UI_PROPERTY_HEIGHT, PXA_UI_LENGTH_PX, size) &&
+        pxa_ui_set_u8(tx, image, PXA_UI_PROPERTY_IMAGE_FIT, PXA_UI_IMAGE_FIT_CONTAIN) &&
+        pxa_ui_set_image(tx, image, handle);
+}
+
+// Keep the fixed-size icon slot and the placeholder alive across image loads.
+static int patch_app_icon(pxa_ui_transaction_t *tx, uint32_t box, uint32_t letter,
+                          uint32_t image, uint16_t size, uint64_t before, uint64_t after) {
+    if (before && after) return pxa_ui_set_image(tx, image, after);
+    if (after)
+        return pxa_ui_set_u8(tx, letter, PXA_UI_PROPERTY_VISIBLE, 0) &&
+            pxa_ui_clear_property(tx, box, PXA_UI_PROPERTY_BACKGROUND) &&
+            create_icon_image(tx, image, box, size, after);
+    return pxa_ui_remove(tx, image) &&
+        pxa_ui_set_theme_color(tx, box, PXA_UI_PROPERTY_BACKGROUND, PXA_UI_THEME_BORDER) &&
+        pxa_ui_set_u8(tx, letter, PXA_UI_PROPERTY_VISIBLE, 1);
+}
+
 static int create_app_icon(pxa_ui_transaction_t *transaction, uint32_t box,
-                           uint32_t letter, uint32_t parent, int32_t size,
-                           const char *name, const char *path = "") {
-    uint64_t image = store::media_handle(path);
-    if (image) return pxa_ui_create(transaction, box, parent, 0, PXA_UI_NODE_IMAGE) &&
-        pxa_ui_set_length(transaction, box, PXA_UI_PROPERTY_WIDTH, PXA_UI_LENGTH_PX, size) &&
-        pxa_ui_set_length(transaction, box, PXA_UI_PROPERTY_HEIGHT, PXA_UI_LENGTH_PX, size) &&
-        pxa_ui_set_u8(transaction, box, PXA_UI_PROPERTY_IMAGE_FIT, PXA_UI_IMAGE_FIT_CONTAIN) &&
-        pxa_ui_set_image(transaction, box, image);
+                           uint32_t letter, uint32_t image, uint32_t parent,
+                           uint16_t size, const char *name, uint64_t handle) {
     char initial[8];
     format_icon_letter(initial, sizeof(initial), name);
     return pxa_ui_create(transaction, box, parent, 0, PXA_UI_NODE_BOX) &&
@@ -715,8 +740,8 @@ static int create_app_icon(pxa_ui_transaction_t *transaction, uint32_t box,
                          PXA_UI_ALIGN_CENTER) &&
            pxa_ui_set_dp(transaction, box, PXA_UI_PROPERTY_RADIUS,
                          8) &&
-           pxa_ui_set_theme_color(transaction, box, PXA_UI_PROPERTY_BACKGROUND,
-                                  PXA_UI_THEME_BORDER) &&
+           (handle || pxa_ui_set_theme_color(transaction, box, PXA_UI_PROPERTY_BACKGROUND,
+                                              PXA_UI_THEME_BORDER)) &&
            pxa_ui_create(transaction, letter, box, 0, PXA_UI_NODE_TEXT) &&
            pxa_ui_set_text(transaction, letter, initial,
                            string_length(initial)) &&
@@ -725,7 +750,9 @@ static int create_app_icon(pxa_ui_transaction_t *transaction, uint32_t box,
                                            : PXA_UI_FONT_ROLE_BODY) &&
            pxa_ui_set_theme_color(transaction, letter,
                                   PXA_UI_PROPERTY_FOREGROUND,
-                                  PXA_UI_THEME_PRIMARY);
+                                  PXA_UI_THEME_PRIMARY) &&
+           (!handle || (pxa_ui_set_u8(transaction, letter, PXA_UI_PROPERTY_VISIBLE, 0) &&
+                        create_icon_image(transaction, image, box, size, handle)));
 }
 
 static int locale_is_chinese(void) {
@@ -1211,11 +1238,13 @@ static int create_card(pxa_ui_transaction_t *transaction, uint8_t index) {
     uint32_t icon = card + 1u;
     uint32_t letter = card + 2u;
     uint32_t info = card + 3u;
+    uint32_t image = card + 4u;
     uint32_t name = card + 5u;
     uint32_t version = card + 6u;
     uint32_t summary = card + 7u;
     uint32_t meta = card + 8u;
     size_t offset;
+    const auto handle = store::media_handle(item->icon_url);
     if (!pxa_ui_create_typed(transaction, card, NODE_LIST, 0,
                              PXA_UI_NODE_CONTROL, PXA_UI_CONTROL_BUTTON) ||
         !pxa_ui_set_length(transaction, card, PXA_UI_PROPERTY_WIDTH,
@@ -1237,8 +1266,8 @@ static int create_card(pxa_ui_transaction_t *transaction, uint8_t index) {
                                 PXA_UI_THEME_BORDER) ||
         !pxa_ui_set_event_mask(transaction, card,
                                PXA_UI_EVENT_MASK_CLICK) ||
-        !create_app_icon(transaction, icon, letter, card, m->card_icon,
-                        item->name, item->icon_url) ||
+        !create_app_icon(transaction, icon, letter, image, card, m->card_icon,
+                        item->name, handle) ||
         !pxa_ui_create(transaction, info, card, 0, PXA_UI_NODE_BOX) ||
         !pxa_ui_set_u16(transaction, info, PXA_UI_PROPERTY_GROW, 1) ||
         !pxa_ui_set_length(transaction, info, PXA_UI_PROPERTY_HEIGHT,
@@ -1268,7 +1297,7 @@ static int create_card(pxa_ui_transaction_t *transaction, uint8_t index) {
                 return 0;
         }
     }
-    app.bound_icons[index] = store::media_handle(item->icon_url);
+    app.bound_icons[index] = handle;
     app.scratch[0] = '\0';
     offset = append_text(app.scratch, sizeof(app.scratch), 0, "v");
     offset = append_text(app.scratch, sizeof(app.scratch), offset, item->version);
@@ -1366,9 +1395,14 @@ static int32_t catalog_content_height(void) {
 // Keep media residency tied to the current viewport, with one request at a
 // time. Catalog JSON has its own request, so images never block navigation.
 static void sync_media(void) {
+    const bool paused = app.background || install_pending();
+    if (paused) store::media_pause(true);
+    if (app.screen != STORE_SCREEN_CATALOG) app.catalog_media_at = 0;
     store::MediaRequest visible[store::media_capacity];
     unsigned count = 0;
     if (app.screen == STORE_SCREEN_DETAIL || app.screen == STORE_SCREEN_VIEWER) {
+        if (app.screen == STORE_SCREEN_DETAIL && detail_item()->icon_url[0])
+            visible[count++] = {detail_item()->icon_url};
         if (app.screenshot < app.gallery.count) {
             visible[count++] = {app.gallery.screenshots[app.screenshot].url, true};
             if (app.screen == STORE_SCREEN_VIEWER && app.gallery.count > 1 && !install_pending()) {
@@ -1377,8 +1411,6 @@ static void sync_media(void) {
                 visible[count++] = {app.gallery.screenshots[neighbor].url, true};
             }
         }
-        if (app.screen == STORE_SCREEN_DETAIL && detail_item()->icon_url[0])
-            visible[count++] = {detail_item()->icon_url};
     } else if (app.screen == STORE_SCREEN_CATALOG) {
         const auto *m = metrics();
         const unsigned columns = catalog_columns();
@@ -1395,6 +1427,8 @@ static void sync_media(void) {
              count < store::media_capacity; --i) add(i - 1);
     }
     store::media_update({visible, count}, app.client.network_permission);
+    store::media_defer(app.catalog_media_at != 0);
+    if (!paused) store::media_pause(false);
 }
 
 static int create_catalog_list(pxa_ui_transaction_t *transaction) {
@@ -1641,22 +1675,23 @@ static int render_catalog(void) {
     return 1;
 }
 
-static int patch_catalog_status(bool include_footer = true) {
-    pxa_ui_transaction_t transaction{};
+static int update_catalog_header(pxa_ui_transaction_t *tx) {
+    if (metrics()->status_height == 0) return 1;
     char status[64];
-    uint32_t next;
-    if (!include_footer && metrics()->status_height == 0) return 1;
     (void)footer_status_text(status, sizeof(status));
-    next = app.generation + 1u;
+    return pxa_ui_set_text(tx, NODE_HEADER_STATUS, status, string_length(status)) &&
+        pxa_ui_set_theme_color(tx, NODE_HEADER_STATUS, PXA_UI_PROPERTY_FOREGROUND, status_color());
+}
+
+static int patch_catalog_status(bool include_footer = true) {
+    if (!include_footer && metrics()->status_height == 0) return 1;
+    pxa_ui_transaction_t transaction{};
+    const uint32_t next = app.generation + 1u;
     if (next == 0 ||
         !pxa_ui_transaction_begin(&transaction, next, PXA_UI_TRANSACTION_PATCH,
                                   app.packet, sizeof(app.packet)))
         return 0;
-    const bool header_ok = metrics()->status_height == 0 ||
-        (pxa_ui_set_text(&transaction, NODE_HEADER_STATUS, status, string_length(status)) &&
-         pxa_ui_set_theme_color(&transaction, NODE_HEADER_STATUS,
-                                PXA_UI_PROPERTY_FOREGROUND, status_color()));
-    if (!header_ok || (include_footer && !update_catalog_footer(&transaction)) ||
+    if (!update_catalog_header(&transaction) || (include_footer && !update_catalog_footer(&transaction)) ||
         !pxa_ui_transaction_commit(&transaction)) {
         if (transaction.active) (void)pxa_ui_transaction_cancel(&transaction);
         return 0;
@@ -1709,7 +1744,8 @@ static int append_catalog_page(uint8_t retained, uint8_t dropped) {
                                       i % columns, i / columns, 1, 1);
     }
     for (uint8_t i = retained; ok && i < app.catalog.count; ++i) ok = create_card(&tx, i);
-    ok = ok && pxa_ui_move(&tx, NODE_FOOTER, NODE_LIST, 0) && update_catalog_footer(&tx);
+    ok = ok && pxa_ui_move(&tx, NODE_FOOTER, NODE_LIST, 0) &&
+        update_catalog_footer(&tx) && update_catalog_header(&tx);
     if (columns > 1)
         ok = ok && pxa_ui_set_grid_cell(&tx, NODE_FOOTER, 0,
             (app.catalog.count + columns - 1) / columns, columns, 1);
@@ -1720,7 +1756,7 @@ static int append_catalog_page(uint8_t retained, uint8_t dropped) {
         return 0;
     }
     app.generation = next;
-    return patch_catalog_status(false);
+    return 1;
 }
 
 static int create_library_button(pxa_ui_transaction_t *transaction,
@@ -1827,10 +1863,16 @@ static bool download_in_detail(void) {
            text_equal(identity, app.completed_identity);
 }
 
+static constexpr uint64_t download_paint_interval_ms = 125;
+
+static store::DownloadPhase current_download_phase() {
+    return store::download_phase(app.download_started, app.downloaded_bytes,
+        app.download_total, app.install_candidate.size);
+}
+
 static void download_progress_text(char *status, size_t status_capacity,
                                    char *bytes, size_t bytes_capacity) {
-    const auto phase = store::download_phase(app.download_started,
-        app.downloaded_bytes, app.download_total, app.install_candidate.size);
+    const auto phase = current_download_phase();
     const auto label = phase == store::DownloadPhase::waiting ? PXA_MSG_STATUS_INSTALL_CONFIRM :
         phase == store::DownloadPhase::installing ? PXA_MSG_STATUS_INSTALLING :
         phase == store::DownloadPhase::resources ? PXA_MSG_STATUS_DOWNLOAD_RESOURCES :
@@ -2014,9 +2056,10 @@ static int render_library(void) {
     return 1;
 }
 
-static int patch_download_progress(void) {
+static int patch_download_progress(uint64_t now) {
+    app.download_paint_at = 0;
     const bool detail = app.screen == STORE_SCREEN_DETAIL && download_in_detail();
-    if (!detail && app.screen != STORE_SCREEN_DOWNLOADS) return 1;
+    if (!app.downloading || (!detail && app.screen != STORE_SCREEN_DOWNLOADS)) return 1;
     pxa_ui_transaction_t transaction = {0};
     const uint32_t next = app.generation + 1u;
     char status[112], bytes[72], progress[192];
@@ -2036,6 +2079,7 @@ static int patch_download_progress(void) {
         return 0;
     }
     app.generation = next;
+    app.download_painted_at = now;
     return 1;
 }
 
@@ -2520,6 +2564,7 @@ static int render_detail(void) {
     const store_metrics_t *m = metrics();
     pxa_ui_transaction_t transaction = {0};
     const store_app_t *item = detail_item();
+    const auto hero = store::media_handle(item->icon_url);
     uint32_t next = app.generation + 1u;
     char id_text[STORE_MAX_KEY_ID + 8];
     char size_text[32];
@@ -2592,8 +2637,8 @@ static int render_detail(void) {
              pxa_ui_set_dp(&transaction, NODE_DETAIL_HERO, PXA_UI_PROPERTY_GAP,
                            12) &&
              create_app_icon(&transaction, NODE_DETAIL_HERO_ICON,
-                             NODE_DETAIL_HERO_LETTER, NODE_DETAIL_HERO,
-                             m->hero_icon, item->name, item->icon_url) &&
+                             NODE_DETAIL_HERO_LETTER, NODE_DETAIL_HERO_IMAGE,
+                             NODE_DETAIL_HERO, m->hero_icon, item->name, hero) &&
              pxa_ui_create(&transaction, NODE_DETAIL_HERO_INFO,
                            NODE_DETAIL_HERO, 0, PXA_UI_NODE_BOX) &&
              pxa_ui_set_u16(&transaction, NODE_DETAIL_HERO_INFO,
@@ -2776,7 +2821,7 @@ static int render_detail(void) {
         return 0;
     }
     app.generation = next;
-    app.bound_hero = store::media_handle(item->icon_url);
+    app.bound_hero = hero;
     return 1;
 }
 
@@ -2868,36 +2913,43 @@ static int render_viewer(void) {
 
 // Image completion only replaces the affected icon/preview subtree. It must
 // never rebuild the list or disturb a drag, focus or scroll offset.
+static int patch_catalog_icons() {
+    uint64_t handles[STORE_MAX_APPS];
+    bool changed = false;
+    for (uint8_t i = 0; i < app.catalog.count; ++i) {
+        const auto *item = store_catalog_at_const(&app.catalog, i);
+        handles[i] = store::media_handle(item->icon_url);
+        changed |= handles[i] != app.bound_icons[i];
+    }
+    if (!changed) return 1;
+    pxa_ui_transaction_t tx{};
+    const uint32_t next = app.generation + 1;
+    if (!next || !pxa_ui_transaction_begin(&tx, next, PXA_UI_TRANSACTION_PATCH,
+        app.packet, sizeof(app.packet))) return 0;
+    int ok = 1;
+    for (uint8_t i = 0; ok && i < app.catalog.count; ++i) {
+        if (handles[i] == app.bound_icons[i]) continue;
+        const uint32_t card = catalog_card_node(app.catalog_first + i);
+        ok = patch_app_icon(&tx, card + 1, card + 2, card + 4, metrics()->card_icon,
+                            app.bound_icons[i], handles[i]);
+    }
+    if (!ok || !pxa_ui_transaction_commit(&tx)) {
+        if (tx.active) (void)pxa_ui_transaction_cancel(&tx);
+        return 0;
+    }
+    std::copy_n(handles, app.catalog.count, app.bound_icons);
+    app.generation = next;
+    return 1;
+}
+
 static int patch_media(bool force_gallery = false) {
     const auto gallery_changed = [&] {
         const auto &shot = app.gallery.screenshots[app.screenshot];
         return force_gallery || app.bound_screenshot != store::media_handle(shot.url, true) ||
                app.bound_screenshot_failed != store::media_failed(shot.url, true);
     };
-    auto replace_icon = [](uint32_t box, uint32_t letter, uint32_t parent,
-                           int size, const store_app_t *item) {
-        pxa_ui_transaction_t tx{};
-        const uint32_t next = app.generation + 1;
-        if (!next || !pxa_ui_transaction_begin_target(&tx, next, next,
-            PXA_UI_PRIMARY_SURFACE, box, PXA_UI_TRANSACTION_REPLACE_SUBTREE,
-            app.packet, sizeof(app.packet))) return 0;
-        if (!create_app_icon(&tx, box, letter, parent, size, item->name, item->icon_url) ||
-            !pxa_ui_transaction_commit(&tx)) {
-            if (tx.active) (void)pxa_ui_transaction_cancel(&tx);
-            return 0;
-        }
-        app.generation = next;
-        return 1;
-    };
     if (app.screen == STORE_SCREEN_CATALOG) {
-        for (uint8_t i = 0; i < app.catalog.count; ++i) {
-            const auto *item = store_catalog_at_const(&app.catalog, i);
-            const auto handle = store::media_handle(item->icon_url);
-            if (handle == app.bound_icons[i]) continue;
-            uint32_t card = catalog_card_node(app.catalog_first + i);
-            if (!replace_icon(card + 1, card + 2, card, metrics()->card_icon, item)) return 0;
-            app.bound_icons[i] = handle;
-        }
+        return patch_catalog_icons();
     } else if (app.screen == STORE_SCREEN_VIEWER && app.gallery.count && gallery_changed()) {
         pxa_ui_transaction_t tx{};
         const auto next = app.generation + 1;
@@ -2913,8 +2965,17 @@ static int patch_media(bool force_gallery = false) {
         const auto *item = detail_item();
         const auto handle = store::media_handle(item->icon_url);
         if (handle != app.bound_hero) {
-            if (!replace_icon(NODE_DETAIL_HERO_ICON, NODE_DETAIL_HERO_LETTER,
-                NODE_DETAIL_HERO, metrics()->hero_icon, item)) return 0;
+            pxa_ui_transaction_t tx{};
+            const uint32_t next = app.generation + 1;
+            if (!next || !pxa_ui_transaction_begin(&tx, next, PXA_UI_TRANSACTION_PATCH,
+                app.packet, sizeof(app.packet))) return 0;
+            if (!patch_app_icon(&tx, NODE_DETAIL_HERO_ICON, NODE_DETAIL_HERO_LETTER,
+                NODE_DETAIL_HERO_IMAGE, metrics()->hero_icon, app.bound_hero, handle) ||
+                !pxa_ui_transaction_commit(&tx)) {
+                if (tx.active) (void)pxa_ui_transaction_cancel(&tx);
+                return 0;
+            }
+            app.generation = next;
             app.bound_hero = handle;
         }
         if (app.gallery.count && gallery_changed()) {
@@ -3398,21 +3459,6 @@ static int sync_search_decoration(uint8_t update_field) {
     return 1;
 }
 
-static int patch_search_images(void) {
-    pxa_ui_transaction_t transaction{};
-    const auto next = app.generation + 1u;
-    if (!next || !pxa_ui_transaction_begin(&transaction, next,
-            PXA_UI_TRANSACTION_PATCH, app.packet, sizeof(app.packet))) return 0;
-    if (!store_search_image_set(&transaction, NODE_SEARCH_ICON) ||
-        !store_search_image_set(&transaction, NODE_SEARCH_EMPTY_ICON) ||
-        !pxa_ui_transaction_commit(&transaction)) {
-        if (transaction.active) (void)pxa_ui_transaction_cancel(&transaction);
-        return 0;
-    }
-    app.generation = next;
-    return 1;
-}
-
 /* Copies the text the system input method reported into the draft query. */
 static void adopt_field_text(const char *text, size_t length) {
     size_t copy = length < sizeof(app.draft) ? length : sizeof(app.draft) - 1u;
@@ -3421,6 +3467,24 @@ static void adopt_field_text(const char *text, size_t length) {
     app.draft[copy] = '\0';
 }
 #endif
+
+static int patch_search_images(void) {
+    pxa_ui_transaction_t transaction{};
+    const auto next = app.generation + 1u;
+    if (!next || !pxa_ui_transaction_begin(&transaction, next,
+            PXA_UI_TRANSACTION_PATCH, app.packet, sizeof(app.packet))) return 0;
+    const bool ok = app.screen == STORE_SCREEN_CATALOG ?
+        store_search_image_set(&transaction, NODE_SEARCH_BUTTON_LABEL) :
+        store_search_image_set(&transaction, NODE_SEARCH_ICON) &&
+            (!STORE_SEARCH_TEXT_INPUT ||
+                store_search_image_set(&transaction, NODE_SEARCH_EMPTY_ICON));
+    if (!ok || !pxa_ui_transaction_commit(&transaction)) {
+        if (transaction.active) (void)pxa_ui_transaction_cancel(&transaction);
+        return 0;
+    }
+    app.generation = next;
+    return 1;
+}
 
 static int render(void) {
     sync_media();
@@ -3680,6 +3744,7 @@ static int start_detail_fetch(void) {
     store_trace("detail fetch index", app.selected);
     app.detail_target = app.detail_revision;
     app.detail_ready = 0;
+    app.detail_seen_at = 0;
     app.detail_state = STORE_LOADING;
     if (!app.client.has_network_permission) {
         app.detail_state = STORE_FAILED;
@@ -3779,17 +3844,28 @@ static int finish_update_check(bool failed) {
  * identity, network permission, then the catalog request itself. Result
  * handlers call this to continue, so it must not check app.busy. */
 static int advance_catalog_request(void) {
-    if (!app.installer_ready) {
-        if (pxa_store_request_capabilities(STORE_REQUEST_CAPABILITIES) == PXA_STATUS_OK) return 1;
-        app.installer_ready = 1;
+    if (!app.installer_ready && !app.installer_pending) {
+        app.installer_pending =
+            pxa_store_request_capabilities(STORE_REQUEST_CAPABILITIES) == PXA_STATUS_OK;
+        app.installer_ready = !app.installer_pending;
     }
-    if (!app.profile_ready) {
+    if (!app.runtime_ready && !app.runtime_pending) {
         if (pxa_device_request_runtime_info(
                 STORE_REQUEST_RUNTIME_INFO) != PXA_STATUS_OK) {
             (void)fail_request(STORE_ERROR_UNSUPPORTED);
             return 0;
         }
-        return 1;
+        app.runtime_pending = true;
+    }
+    // Runtime discovery and installer capabilities are independent requests.
+    // Profile selection still depends on both, including on older Hosts.
+    if (!app.installer_ready || !app.runtime_ready) return 1;
+    if (!app.profile_ready) {
+        const auto &info = app.runtime_info;
+        if (info.status == PXA_STATUS_OK)
+            (void)store_client_profile_for_device(app.profile, sizeof(app.profile),
+                info.target, info.architecture, info.engine, info.formats, app.installer_features);
+        app.profile_ready = 1;
     }
     if (app.profile[0] == '\0') {
         (void)fail_request(STORE_ERROR_UNSUPPORTED);
@@ -3983,7 +4059,7 @@ static int finish_catalog_body(void) {
         if ((window_shifted > before || !append_catalog_page(before - window_shifted, window_shifted)) &&
             !render_catalog_list()) return 0;
     } else if (app.screen != STORE_SCREEN_SEARCH && !render()) return 0;
-    if (app.screen == STORE_SCREEN_CATALOG) {
+    if (app.screen == STORE_SCREEN_CATALOG && !app.catalog_media_at) {
         if (store::media_changed() && !patch_media()) return 0;
     }
     if (app.screen == STORE_SCREEN_DETAIL && app.detail_state == STORE_IDLE) {
@@ -4059,6 +4135,8 @@ static int32_t submit_install_candidate(void) {
         app.downloaded_bytes = 0u;
         app.download_total = 0u;
         app.download_started = 0u;
+        app.download_paint_at = 0;
+        app.download_painted_at = 0;
     }
     else {
         char text[96];
@@ -4110,6 +4188,7 @@ static bool restore_recent_detail() {
             !same_detail_release(app.detail, snapshot.item)) continue;
         app.detail = snapshot.item;
         app.gallery = snapshot.gallery;
+        app.detail_seen_at = snapshot.seen_at;
         app.detail_ready = 1;
         app.detail_state = STORE_READY;
         return true;
@@ -4127,7 +4206,7 @@ static void remember_detail() {
         }
         if (snapshot.seen_at < slot->seen_at) slot = &snapshot;
     }
-    *slot = {app.detail, app.gallery, account_now()};
+    *slot = {app.detail, app.gallery, app.detail_seen_at};
 }
 
 static int finish_detail_body(void) {
@@ -4151,6 +4230,7 @@ static int finish_detail_body(void) {
     if (app.screenshot >= app.gallery.count) app.screenshot = 0;
     app.detail_ready = 1;
     app.detail_state = STORE_READY;
+    app.detail_seen_at = account_now();
     remember_detail();
     if (app.install_refresh) {
         app.install_refresh = 0;
@@ -4284,18 +4364,12 @@ static int handle_mac_result(const pxa_event_t *parsed) {
 }
 
 static int handle_runtime_info(const pxa_event_t *parsed) {
-    pxa_device_runtime_info_t info;
-    app.profile_ready = 1;
-    if (pxa_device_parse_runtime_info(
-            parsed, STORE_REQUEST_RUNTIME_INFO, &info) &&
-        info.status == PXA_STATUS_OK) {
-        (void)store_client_profile_for_device(app.profile,
-                                               sizeof(app.profile),
-                                               info.target, info.architecture,
-                                               info.engine,
-                                               info.formats, app.installer_features);
-    }
-    if (!advance_catalog_request()) return PXA_EVENT_HANDLED;
+    if (!app.runtime_pending) return PXA_EVENT_HANDLED;
+    if (!pxa_device_parse_runtime_info(parsed, STORE_REQUEST_RUNTIME_INFO, &app.runtime_info))
+        app.runtime_info.status = PXA_STATUS_PROTOCOL_ERROR;
+    app.runtime_pending = false;
+    app.runtime_ready = true;
+    if (app.busy) (void)advance_catalog_request();
     return PXA_EVENT_HANDLED;
 }
 
@@ -4428,10 +4502,6 @@ extern "C" int32_t pxa_app_start(const uint8_t *config, uint32_t config_length) 
     app.update_scan = UpdateScan::idle;
     std::fill_n(app.update_results, PXA_STORE_INSTALLED_MAX, UpdateResult::unknown);
     app.update_detail_target = 0;
-    (void)pxa_store_manage(PXA_STORE_INSTALLED_LIST_REQUEST, STORE_REQUEST_INSTALLED,
-                           NULL, app.packet, sizeof(app.packet));
-    (void)pxa_store_manage(PXA_STORE_DOWNLOAD_LIST_REQUEST, STORE_REQUEST_DOWNLOADS,
-                           NULL, app.packet, sizeof(app.packet));
     app.screen = STORE_SCREEN_CATALOG;
 #if STORE_DEBUG_START_SEARCH
     app.screen = STORE_SCREEN_SEARCH;
@@ -4452,6 +4522,7 @@ extern "C" int32_t pxa_app_start(const uint8_t *config, uint32_t config_length) 
     app.catalog.has_more = 0;
     app.catalog.next_cursor = 0;
     app.auto_load_mark = 0;
+    app.catalog_media_at = 0;
     app.detail_ready = 0;
     app.detail_state = STORE_IDLE;
     app.detail_target = 0;
@@ -4471,6 +4542,7 @@ extern "C" int32_t pxa_app_start(const uint8_t *config, uint32_t config_length) 
     copy_text(app.device_id, sizeof(app.device_id), "");
     app.profile[0] = '\0';
     app.profile_ready = 0;
+    app.runtime_pending = app.runtime_ready = app.installer_pending = false;
     app.installer_ready = 0;
     app.installer_features = 0;
     store_trace("start", 1);
@@ -4484,6 +4556,8 @@ extern "C" int32_t pxa_app_start(const uint8_t *config, uint32_t config_length) 
     if (start_catalog_request()) {
         if (!render()) return PXA_STATUS_INTERNAL;
     }
+    (void)pxa_store_manage(PXA_STORE_INSTALLED_LIST_REQUEST, STORE_REQUEST_INSTALLED,
+                           NULL, app.packet, sizeof(app.packet));
     return PXA_STATUS_OK;
 }
 
@@ -4510,9 +4584,10 @@ static int32_t handle_installed_list(const pxa_event_t *parsed) {
     return render() ? PXA_EVENT_HANDLED : PXA_STATUS_INTERNAL;
 }
 
-static int32_t store_on_event(const uint8_t *event, uint32_t length) {
+static int32_t store_on_event(const uint8_t *event, uint32_t length, uint64_t now) {
     if (store::media_event({reinterpret_cast<const std::byte *>(event), length})) {
-        return !store::media_changed() || patch_media() ? PXA_EVENT_HANDLED : PXA_STATUS_INTERNAL;
+        return app.catalog_media_at || !store::media_changed() || patch_media()
+            ? PXA_EVENT_HANDLED : PXA_STATUS_INTERNAL;
     }
     pxa_event_t parsed;
     pxa_ui_event_data_t ui_event;
@@ -4520,17 +4595,15 @@ static int32_t store_on_event(const uint8_t *event, uint32_t length) {
         store_trace("unparsed event length", length);
         return PXA_EVENT_UNHANDLED;
     }
-    if (account.event(parsed, account_now())) return PXA_EVENT_HANDLED;
+    if (account.event(parsed, now)) return PXA_EVENT_HANDLED;
     store_trace("event service", parsed.service);
     store_trace("event opcode", parsed.opcode);
     if (store_search_image_on_event(&parsed)) {
         if (store_search_image_handle()) {
             pxa_log_write(2,"store: search image ready");
-#if STORE_SEARCH_TEXT_INPUT
-            if (app.screen == STORE_SCREEN_SEARCH)
+            if (app.screen == STORE_SCREEN_CATALOG || app.screen == STORE_SCREEN_SEARCH)
                 return patch_search_images() ? PXA_EVENT_HANDLED : PXA_STATUS_INTERNAL;
-#endif
-            return render() ? PXA_EVENT_HANDLED : PXA_STATUS_INTERNAL;
+            return PXA_EVENT_HANDLED;
         }
         if (store_search_image_error()) pxa_log_write(3,"store: search image unavailable");
         return PXA_EVENT_HANDLED;
@@ -4538,13 +4611,13 @@ static int32_t store_on_event(const uint8_t *event, uint32_t length) {
     if (parsed.service==PXA_SERVICE_SYSTEM && parsed.opcode==PXA_SYSTEM_LIFECYCLE_EVENT && parsed.payload_size==1) {
         app.background = parsed.payload[0] == PXA_SYSTEM_LIFECYCLE_BACKGROUND;
         account.pause(app.background);
-        if (!app.background) account.tick(account_now());
+        if (!app.background) account.tick(now);
         else {
             app.viewer_gesture.cancel();
             app.viewer_contacts = {};
         }
         store_search_image_pause(app.background);
-        store::media_pause(app.background);
+        store::media_pause(app.background || install_pending());
         return PXA_EVENT_HANDLED;
     }
     {
@@ -4603,12 +4676,14 @@ static int32_t store_on_event(const uint8_t *event, uint32_t length) {
         return handle_permission_result(&parsed);
     if (parsed.service == PXA_SERVICE_STORE_INSTALLER &&
         parsed.opcode == PXA_STORE_CAPABILITIES_REQUEST && parsed.token == STORE_REQUEST_CAPABILITIES) {
+        if (!app.installer_pending) return PXA_EVENT_HANDLED;
         pxa_store_capabilities_t capabilities;
+        app.installer_pending = false;
         app.installer_ready = 1;
         if (pxa_store_parse_capabilities(&parsed, STORE_REQUEST_CAPABILITIES, &capabilities) &&
             capabilities.status == PXA_STATUS_OK && capabilities.major == 0 && capabilities.minor >= 8)
             app.installer_features = capabilities.features;
-        (void)advance_catalog_request();
+        if (app.busy) (void)advance_catalog_request();
         return PXA_EVENT_HANDLED;
     }
     if (parsed.service == PXA_DEVICE_SERVICE &&
@@ -4696,10 +4771,18 @@ static int32_t store_on_event(const uint8_t *event, uint32_t length) {
         if (pxa_store_parse_download_progress(&parsed, &request_id, &received, &total) &&
             (request_id == STORE_REQUEST_DOWNLOAD || request_id == STORE_REQUEST_INSTALL) &&
             app.downloading) {
+            const auto previous = current_download_phase();
+            const bool changed = !app.download_started || received != app.downloaded_bytes ||
+                total != app.download_total;
             app.downloaded_bytes = received;
             app.download_total = total;
             app.download_started = 1u;
-            return patch_download_progress() ? PXA_EVENT_HANDLED : PXA_STATUS_INTERNAL;
+            if (!changed || (app.screen != STORE_SCREEN_DOWNLOADS &&
+                (app.screen != STORE_SCREEN_DETAIL || !download_in_detail()))) return PXA_EVENT_HANDLED;
+            const auto next = app.download_painted_at + download_paint_interval_ms;
+            if (!app.background && (previous != current_download_phase() || now >= next))
+                return patch_download_progress(now) ? PXA_EVENT_HANDLED : PXA_STATUS_INTERNAL;
+            app.download_paint_at = next;
         }
         return PXA_EVENT_HANDLED;
     }
@@ -4707,6 +4790,7 @@ static int32_t store_on_event(const uint8_t *event, uint32_t length) {
         parsed.opcode == PXA_STORE_DOWNLOAD_REQUEST &&
         parsed.token == STORE_REQUEST_DOWNLOAD) {
         app.downloading = 0u;
+        app.download_paint_at = 0;
         int32_t status = PXA_STATUS_PROTOCOL_ERROR;
         char filename[20];
         if (!pxa_store_download_result(&parsed, &status, filename) ||
@@ -4729,6 +4813,7 @@ static int32_t store_on_event(const uint8_t *event, uint32_t length) {
          parsed.opcode == PXA_STORE_INSTALL_REQUEST || parsed.opcode == PXA_STORE_INSTALL_IDENTITY_REQUEST) &&
         parsed.token == STORE_REQUEST_INSTALL) {
         app.downloading = 0u;
+        app.download_paint_at = 0;
         app.file_install_active = false;
         if (parsed.opcode == PXA_STORE_INSTALL_FILE_REQUEST)
             (void)pxa_store_manage(PXA_STORE_DOWNLOAD_LIST_REQUEST,
@@ -4757,9 +4842,15 @@ static int32_t store_on_event(const uint8_t *event, uint32_t length) {
     }
     if (parsed.service == PXA_CLOCK_SERVICE &&
         parsed.opcode == PXA_CLOCK_TICK) {
-        const auto now = account_now();
         account.tick(now);
         if (app.background) return PXA_EVENT_HANDLED;
+        if (app.catalog_media_at && now >= app.catalog_media_at) {
+            app.catalog_media_at = 0;
+            sync_media();
+            if (store::media_changed() && !patch_media()) return PXA_STATUS_INTERNAL;
+        }
+        if (app.download_paint_at && now >= app.download_paint_at &&
+            !patch_download_progress(now)) return PXA_STATUS_INTERNAL;
         if (app.transport_retry_at && now >= app.transport_retry_at) {
             app.transport_retry_at = 0;
             if (app.pending_request == STORE_REQUEST_DETAIL && detail_request_stale())
@@ -4841,9 +4932,9 @@ static int32_t store_on_event(const uint8_t *event, uint32_t length) {
             // Focus can also scroll a partially visible card into view. Only
             // pointer movement identifies a drag; scrolling alone is no reason
             // to discard the subsequent legitimate card click.
-            if (row_changed) {
-                sync_media();
-                if (store::media_changed() && !patch_media()) return PXA_STATUS_INTERNAL;
+            if (row_changed || app.catalog_media_at) {
+                app.catalog_media_at = now + 75;
+                store::media_defer(true);
             }
             if (!app.busy && app.catalog.has_more &&
                 offset > app.auto_load_mark &&
@@ -4960,13 +5051,13 @@ static int32_t store_on_event(const uint8_t *event, uint32_t length) {
         return render() ? PXA_EVENT_HANDLED : PXA_STATUS_INTERNAL;
     }
     if (ui_event.node == NODE_ACCOUNT_ACTION && app.screen == STORE_SCREEN_ACCOUNT) {
-        if (account.authenticated()) account.logout(account_now());
-        else if (account.phase == store::AccountPhase::failed) account.retry(account_now());
-        else account.login(account_now());
+        if (account.authenticated()) account.logout(now);
+        else if (account.phase == store::AccountPhase::failed) account.retry(now);
+        else account.login(now);
         return render() ? PXA_EVENT_HANDLED : PXA_STATUS_INTERNAL;
     }
     if (ui_event.node == NODE_ACCOUNT_CANCEL && app.screen == STORE_SCREEN_ACCOUNT) {
-        if (account.has_credential()) account.logout(account_now());
+        if (account.has_credential()) account.logout(now);
         else account.cancel();
         if (account_return_detail) { app.screen = STORE_SCREEN_DETAIL; account_return_detail = false; }
         return render() ? PXA_EVENT_HANDLED : PXA_STATUS_INTERNAL;
@@ -4975,7 +5066,7 @@ static int32_t store_on_event(const uint8_t *event, uint32_t length) {
         if (!account.authenticated()) {
             account_return_detail = true;
             app.screen = STORE_SCREEN_ACCOUNT;
-        } else account.toggle_like(account_now());
+        } else account.toggle_like(now);
         return render() ? PXA_EVENT_HANDLED : PXA_STATUS_INTERNAL;
     }
     if (ui_event.node == NODE_TAB_APPS || ui_event.node == NODE_TAB_GAMES) {
@@ -5236,6 +5327,16 @@ static int32_t store_on_event(const uint8_t *event, uint32_t length) {
         app.completed_identity[0]=0;
         (void)item_identity(item,app.completed_identity);
         app.install_feedback = 1;
+        store::media_pause(true);
+        if (store_client_download_ticket_reusable(item->download_ticket_url,
+            app.detail_seen_at, now, time(nullptr))) {
+            const int32_t status = send_package_request();
+            if (status != PXA_STATUS_OK) {
+                app.install_feedback = 3;
+                toast_failure(PXA_MSG_STATUS_INSTALL_FAILED, status);
+            }
+            return render() ? PXA_EVENT_HANDLED : PXA_STATUS_INTERNAL;
+        }
         app.install_refresh = 1;
         if (!start_detail_fetch()) {
             app.install_feedback = 3;
@@ -5270,15 +5371,17 @@ static int32_t store_on_event(const uint8_t *event, uint32_t length) {
 }
 
 extern "C" int32_t pxa_app_on_event(const uint8_t *event, uint32_t length) {
-    const int32_t result = store_on_event(event, length);
-    account.network(app.client.has_network_permission ? app.client.network_permission : 0, account_now());
+    const uint64_t now = account_now();
+    const int32_t result = store_on_event(event, length, now);
+    store::media_pause(app.background || install_pending());
+    account.network(app.client.has_network_permission ? app.client.network_permission : 0, now);
     if (account_return_detail && account.authenticated() && app.screen == STORE_SCREEN_ACCOUNT) {
         app.screen = STORE_SCREEN_DETAIL;
         account_return_detail = false;
         account.changed = true;
     }
     account.target((app.screen == STORE_SCREEN_DETAIL && app.detail_ready) ||
-                   account_return_detail ? &app.detail : nullptr, account_now());
+                   account_return_detail ? &app.detail : nullptr, now);
     bool ok = true;
     if (account.changed) {
         account.changed = false;
@@ -5288,6 +5391,8 @@ extern "C" int32_t pxa_app_on_event(const uint8_t *event, uint32_t length) {
     uint16_t period = account.clock_period();
     if (!app.background && (app.transport_retry_at || app.install_retry_at || app.client.stream_waiting))
         period = app.client.stream_waiting ? 24 : 50;
+    if (!app.background && (app.catalog_media_at || app.download_paint_at))
+        period = period ? std::min<uint16_t>(period, 25) : 25;
     if (previous_period != period) {
         if (pxa_clock_set_period(period) == PXA_STATUS_OK) previous_period = period;
     }

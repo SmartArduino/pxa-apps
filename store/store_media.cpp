@@ -27,7 +27,7 @@ struct Loader {
     std::uint64_t use = 0;
     int active = -1;
     std::uint64_t permission = 0;
-    bool changed = false, paused = false;
+    bool changed = false, paused = false, deferred = false;
 
     auto oldest_offscreen() {
         auto oldest = entries.end();
@@ -84,7 +84,7 @@ struct Loader {
         co_return pxa::Result<void>{};
     }
     void pump() {
-        if (paused || active >= 0 || !permission) return;
+        if (paused || deferred || active >= 0 || !permission) return;
         int selected = -1;
         for (unsigned i = 0; i < entries.size(); ++i) {
             const auto &entry = entries[i];
@@ -186,7 +186,13 @@ bool media_event(std::span<const std::byte> bytes) {
     return handled;
 }
 bool media_changed() { return std::exchange(loader.changed, false); }
+void media_defer(bool deferred) {
+    if (loader.deferred == deferred) return;
+    loader.deferred = deferred;
+    if (!deferred) loader.pump();
+}
 void media_pause(bool paused) {
+    if (loader.paused == paused) return;
     loader.paused = paused;
     if (paused) loader.cancel(); else loader.pump();
 }
@@ -197,6 +203,7 @@ void media_retry() {
 void media_stop() {
     loader.cancel();
     for (auto &e : loader.entries) e = {};
+    loader.changed = loader.paused = loader.deferred = false;
     loader.transport.phase(pxa::Phase::stopped);
 }
 } // namespace store

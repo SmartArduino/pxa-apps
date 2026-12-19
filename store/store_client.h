@@ -104,6 +104,9 @@ int store_client_profile_for_device(char *output, size_t capacity,
 
 int store_client_build_download_url(char *output, size_t capacity,
                                     const char *ticket_path);
+bool store_client_download_ticket_reusable(const char *ticket_path,
+                                           uint64_t obtained_ms, uint64_t now_ms,
+                                           int64_t unix_seconds);
 
 int store_client_fetch(store_client_t *client, uint64_t request_id,
                        const char *url, size_t url_length,
