@@ -106,6 +106,13 @@ inline Fit fit(unsigned sw,unsigned sh,unsigned dw,unsigned dh) {
     if(h>dh){h=dh;w=std::max<uint64_t>(1,uint64_t(sw)*dh/sh);}
     return {(dw-w)/2,(dh-h)/2,w,h};
 }
+// Both orientations of the S31 RGB panel use the same page budget.
+inline bool rgb_480_854(unsigned w,unsigned h) {
+    return (w==480 && h==854) || (w==854 && h==480);
+}
+inline bool group_software_ranges(unsigned w,unsigned h,unsigned quality) {
+    return (w && h && w<=320 && h<=320) || (quality==16 && rgb_480_854(w,h));
+}
 inline bool compact_video_window(unsigned sw,unsigned sh,unsigned dw,unsigned dh) {
     // Small square panels normally pad both RGB565 buffers for scanout.
     // Preserve keyframe working memory when their bars alone cost a DASH page.
@@ -113,10 +120,21 @@ inline bool compact_video_window(unsigned sw,unsigned sh,unsigned dw,unsigned dh
     const auto content=fit(sw,sh,dw,dh);
     return (size_t(dw)*dh-size_t(content.width)*content.height)*4>=256u*1024u;
 }
-// On an 800x480 panel, including the two 15-row bars permits direct
-// scanout. Use two buffers so large H.264 reference lists can still fit.
+// Pad the nearly full-panel 360p layouts used by the S31 native presenters.
 inline bool pad_360p_scanout(unsigned width,unsigned height,unsigned dw,unsigned dh) {
-    return dw==800 && dh==480 && width==800 && height==450;
+    if (dw == 800 && dh == 480) return width == 800 && height == 450;
+    if (dw == 480 && dh == 854) {
+        std::swap(dw, dh);
+        std::swap(width, height);
+    }
+    return dw == 854 && dh == 480 &&
+        ((width == 840 && height == 472) || (width >= 852 && width <= dw && height == dh));
+}
+// Restrict the extra Host slot to the native 360p source and PPA geometry.
+// Larger DPBs and other padded panels need the space for reference images.
+inline bool triple_360p_scanout(unsigned sw,unsigned sh,unsigned w,unsigned h,unsigned dw,unsigned dh) {
+    return (sw==360 && sh==640 && w==472 && h==840 && dw==480 && dh==854) ||
+           (sw==640 && sh==360 && w==840 && h==472 && dw==854 && dh==480);
 }
 inline bool letterboxed_host_surface(unsigned width,unsigned height,unsigned dw,unsigned dh) {
     // Retain the video rows on small square panels. The UI owns the two bars.

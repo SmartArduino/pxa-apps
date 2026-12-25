@@ -1,8 +1,8 @@
 {
   "format": "pxa-package-source-0.2",
   "id": "pxa-bilibili",
-  "version": "0.4.135",
-  "release_sequence": 149,
+  "version": "0.4.136",
+  "release_sequence": 150,
   "min_sdk": [
     2,
     1

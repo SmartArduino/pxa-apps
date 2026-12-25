@@ -29,6 +29,21 @@ static Buffer fragment(int32_t relative) {
     return result;
 }
 int main() {
+    using bili::video_request_bytes;
+    constexpr size_t page_bytes=320*1024;
+    assert(video_request_bytes(1301487,page_bytes,page_bytes)==page_bytes);
+    assert(video_request_bytes(400000,512*1024,page_bytes)==400000);
+    assert(video_request_bytes(400000,128*1024,128*1024)==128*1024);
+    assert(video_request_bytes(128*1024,256*1024,128*1024)==128*1024);
+    using bili::dash_handoff_due;
+    assert(dash_handoff_due(49820000,50000000,49000000,4,false,true));
+    assert(!dash_handoff_due(49819999,50000000,49000000,4,false,true));
+    assert(!dash_handoff_due(49820000,50000000,49220000,4,false,true));
+    assert(!dash_handoff_due(49820000,50000000,49000000,4,false,false));
+    assert(dash_handoff_due(49820000,50000000,49400000,4,true,false));
+    assert(!dash_handoff_due(50000000,50000000,50100000,4,true,true));
+    assert(!dash_handoff_due(50500000,50000000,49000000,4,false,false));
+    assert(dash_handoff_due(50500001,50000000,49000000,4,false,false));
     using bili::opening_prefetch_delay_ms;
     assert(opening_prefetch_delay_ms(10000000,30000000,2200,500000,500000)==3500);
     assert(opening_prefetch_delay_ms(10000000,30000000,3000,500000,500000)==2500);
@@ -78,6 +93,25 @@ int main() {
     assert(stream.segments.size() == 2 && stream.segments[0].offset == 912);
     assert(stream.segments[1].offset == 1936 && stream.segments[1].end == 10000000);
     assert(stream.segments[0].random_access && !stream.segments[1].random_access);
+    auto tail=stream;
+    tail.next=1;
+    bili::Track pending;
+    pending.samples={{100,3000000,10,33333},{110,4000000,10,33333}};
+    auto prefer=[&](uint64_t clock,uint64_t picture,size_t bytes) {
+        return bili::prefer_next_gop(tail,clock,picture,pending,0,100,bytes);
+    };
+    assert(!prefer(4000000,3000000,20)); // No independent successor.
+    tail.segments[1].random_access=true;
+    assert(prefer(4000000,3000000,20));
+    assert(!prefer(4000000,3000000,19)); // Straddling last sample.
+    assert(!prefer(4000000,3500000,20));
+    assert(!prefer(3400000,2500000,20));
+    assert(!bili::obsolete_video_window(tail,5500000,4000000));
+    assert(bili::obsolete_video_window(tail,5500001,4000000));
+    assert(!bili::obsolete_video_window(tail,5500001,5200000));
+    tail.next=tail.segments.size();
+    assert(!bili::obsolete_video_window(tail,16000000,4000000));
+    assert(!prefer(16000000,4000000,20));
     auto slow=stream;
     // Never skip to an unverified segment, even with several seconds of lag.
     assert(bili::dash_video_request_index(slow,4500000,500000)==0);

@@ -38,6 +38,23 @@ struct DashRange {
     size_t bytes, next;
 };
 
+// A paged segment keeps its full index but allocates only the current
+// HTTP window. Use this same length for admission and for the range GET.
+inline size_t video_request_bytes(size_t bytes,size_t limit,size_t target) {
+    return bytes>limit ? target : bytes;
+}
+
+// Start the next independent GOP as the current one expires if its tail
+// is already far behind the mixer. Otherwise keep playing until the next
+// request has data, with a bounded grace period on late transfers.
+inline bool dash_handoff_due(uint64_t media,uint64_t end,uint64_t picture,
+                             unsigned speed,bool ready,bool paged_demand) {
+    if (media>end && media-end>500000) return true;
+    if (media<=picture || media-picture<=320000) return false;
+    if (media<end && end-media>180000ULL*speed/4) return false;
+    return ready || (paged_demand && media-picture>600000);
+}
+
 inline DashRange dash_range(const DashStream& stream,size_t limit) {
     const auto& first=stream.segments[stream.next];
     DashRange range{first.offset,first.bytes,stream.next+1};
@@ -368,6 +385,31 @@ inline bool buffered_through(const Track& track,size_t next,uint64_t start,size_
         if (sample.pts>=until) return true;
     }
     return false;
+}
+
+// While a late decoder works through the current page, prefer the next
+// independent segment if buffered samples cover the time left to play.
+// A missing or straddling sample cannot count toward that reserve.
+inline bool prefer_next_gop(const DashStream& stream,uint64_t media,uint64_t picture,
+                            const Track& track,size_t first,uint64_t start,size_t used) {
+    if (!stream.next || stream.next>=stream.segments.size() ||
+        !stream.segments[stream.next].random_access ||
+        media<=picture || media-picture<=600000 || first>=track.samples.size()) return false;
+    const auto end=stream.segments[stream.next-1].end;
+    if (media>=end) return true;
+    const auto left=end-media;
+    if (left>1500000) return false;
+    return left<=UINT64_MAX-picture && buffered_through(track,first,start,used,picture+left);
+}
+
+// Once the indexed window is obsolete, an active GET or retry backoff
+// must not prevent a jump to a verified independent frame. Leave a grace
+// period for the decoder and never cancel the last playable range.
+inline bool obsolete_video_window(const DashStream& stream,uint64_t media,uint64_t picture) {
+    if (!stream.next || stream.next>=stream.segments.size() ||
+        media<=picture || media-picture<=600000) return false;
+    const auto end=stream.segments[stream.next-1].end;
+    return media>end && media-end>500000;
 }
 
 // Give one short video request the shared connection only when the AAC

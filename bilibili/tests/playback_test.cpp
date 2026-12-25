@@ -3,6 +3,14 @@
 #include <cassert>
 #include <cstdio>
 int main() {
+    assert(bili::group_software_ranges(320,240,16));
+    assert(bili::group_software_ranges(480,854,16));
+    assert(bili::group_software_ranges(854,480,16));
+    assert(!bili::group_software_ranges(480,854,32));
+    assert(bili::group_software_ranges(320,240,32));
+    assert(!bili::group_software_ranges(0,240,16));
+    assert(!bili::group_software_ranges(800,480,16));
+    assert(!bili::group_software_ranges(720,1280,16));
     assert(bili::media_position(100,1000000,1100,6)==2500000);
     bili::PlaybackSync sync;
     sync.mixer_end=1250000;
@@ -106,6 +114,16 @@ int main() {
     assert(bili::pad_360p_scanout(800,450,800,480));
     assert(!bili::pad_360p_scanout(640,360,800,480));
     assert(!bili::pad_360p_scanout(800,450,854,480));
+    assert(bili::pad_360p_scanout(840,472,854,480));
+    assert(bili::pad_360p_scanout(852,480,854,480));
+    assert(bili::pad_360p_scanout(472,840,480,854));
+    assert(!bili::pad_360p_scanout(853,472,854,480));
+    assert(bili::triple_360p_scanout(360,640,472,840,480,854));
+    assert(bili::triple_360p_scanout(640,360,840,472,854,480));
+    assert(!bili::triple_360p_scanout(640,360,800,450,800,480));
+    assert(!bili::triple_360p_scanout(852,480,840,472,854,480));
+    assert(!bili::triple_360p_scanout(360,640,472,840,854,480));
+    assert(!bili::triple_360p_scanout(640,360,852,480,854,480));
     assert(bili::letterboxed_host_surface(480,270,480,480));
     assert(!bili::letterboxed_host_surface(480,480,480,480));
     assert(!bili::letterboxed_host_surface(360,480,480,480));
