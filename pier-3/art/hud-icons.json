@@ -1,0 +1,119 @@
+[
+  {
+    "enum": "Icon",
+    "table": "controlMask",
+    "side": 24,
+    "icons": {
+      "Hand": "M4 13 Q4 10 6 12 L9 15 V5 Q10 2 12 5 V11 V3 Q14 1 15 4 V11 V5 Q17 3 18 6 V12 V9 Q21 7 21 10 L20 17 17 21 H10 Z",
+      "Enter": "M3 20 V10 L9 4 H20 V20 Z M4 11 H20 M15 15 H17 M11 4 V11",
+      "Exit": "M13 4 H4 V20 H13 M9 12 H22 M17 7 L22 12 17 17",
+      "Talk": "M3 4 H21 V16 H12 L6 21 V16 H3 Z M7 10 h.1 M12 10 h.1 M17 10 h.1",
+      "Run": "M16 2.5a1.6 1.6 0 1 0 .01 0 M4 11 8 7 13 8 17 12 21 11 M13 8 10 14 15 16 17 21 M10 14 7 19H2",
+      "Jump": "M4 21 H20 M12 16 V3 M5 10 L12 3 19 10",
+      "Fist": {
+        "path": "M5 17 L3 13 V7 Q4 4 7 6 Q8 2 11 5 Q14 2 16 6 Q21 4 21 9 V13 L18 17 V21 H6 Z M7 6 V10 M11 5 V10 M16 6 V10 M4 12 H13 L11 15 H8 M6 18 H18",
+        "stroke": 2.2
+      },
+      "Brake": {
+        "path": "M12 5 a7 7 0 1 0 .01 0 M4 5 Q-1 12 4 19 M20 5 Q25 12 20 19 M12 9 V12 M12 15 V15.1",
+        "stroke": 2.2
+      },
+      "Horn": "M3 9 H8 L15 4 V20 L8 15 H3 Z M19 8 Q23 12 19 16",
+      "Headlamp": {
+        "path": "M12 5 C18 5 22 7 22 12 C22 17 18 19 12 19 Q9 12 12 5 Z M2 10 L7 7 M2 15 L7 12 M2 20 L7 17",
+        "stroke": 2.2
+      },
+      "Moon": "M20 15 A9 9 0 0 1 9 3 A9.5 9.5 0 1 0 20 15 Z M17 3 V8 M14.5 5.5 H19.5",
+      "Wrench": "M21 8 Q22 15 15 14 L7 21 Q2 23 3 18 L11 10 Q9 3 16 3 L14 7 17 10 Z",
+      "Ladder": "M6 21 V3 M18 21 V3 M6 6 H18 M6 12 H18 M6 18 H18",
+      "Swim": "M2 19 Q5 16 8 19 T14 19 T21 19 M4 14 L10 10 6 6 11 3 M10 10 L16 15 M17 7 a2 2 0 1 0 .01 0",
+      "Box": "M3 7 L12 3 21 7 V17 L12 21 3 17 Z M3 7 L12 11 21 7 M12 11 V21 M8 5 L16 9 V13",
+      "Seat": "M4 4 V16 H20 V11 M4 11 H20 M7 16 V21 M17 16 V21 M8 5 H17 V11",
+      "Record": "M12 3 a9 9 0 1 0 .01 0 M12 10 a2 2 0 1 0 .01 0 M6 12 Q7 7 12 6",
+      "Flag": "M5 22 V4 Q9 1 13 4 T21 4 V14 Q17 17 13 14 T5 14",
+      "Bolt": "M14 2 L4 14 H11 L9 22 21 9 H14 Z",
+      "Drink": "M4 8 H19 L17 21 H6 Z M12 14 L15 3 H21",
+      "Truck": "M2 17 V5 H14 V17 M14 9 H18 L22 14 V17 H2 M7 17 a2 2 0 1 0 .01 0 M17 17 a2 2 0 1 0 .01 0",
+      "Ferry": "M3 13 L12 10 21 13 18 18 H6 Z M6 11 V6 H18 V11 M12 6 V3 M2 21 Q5 19 9 21 T16 21 T22 21",
+      "Bike": {
+        "path": "M5 13a3.6 3.6 0 1 0 .01 0 M19 13a3.6 3.6 0 1 0 .01 0 M5 16.6 9 8 13 16.6H5 M13 16.6 17 8H9 M7 5H11 M9 5V8 M19 16.6 16 4H20",
+        "stroke": 2.15
+      },
+      "Medic": "M9 3 H15 V9 H21 V15 H15 V21 H9 V15 H3 V9 H9 Z"
+    }
+  },
+  {
+    "enum": "ChartMark",
+    "table": "chartMask",
+    "side": 36,
+    "icons": {
+      "North": {
+        "path": "M6 18V6L18 18V6",
+        "stroke": 3.4
+      },
+      "Target": {
+        "path": "M12 6a6 6 0 1 0 0 12a6 6 0 1 0 0 -12Z M12 3V6 M12 18V21 M3 12H6 M18 12H21",
+        "stroke": 3.4,
+        "symmetric": true
+      },
+      "Disc": {
+        "path": "M12 5a7 7 0 1 0 0 14a7 7 0 1 0 0 -14Z M12 12h.01",
+        "stroke": 3.4,
+        "symmetric": true
+      },
+      "Mechanic": {
+        "path": "M19 9a5 5 0 0 1-6 6L8 20a3 3 0 0 1-4-4l6-6a5 5 0 0 1 6-6l-3 4 3 3Z",
+        "stroke": 0
+      },
+      "Medical": {
+        "path": "M9 4H15V9H20V15H15V20H9V15H4V9H9Z",
+        "stroke": 0
+      },
+      "Taxi": {
+        "path": "M3 16V11L6 6H10V4H14V6H18L21 11V16H19V19H15V16H9V19H5V16Z M7 11H17L16 8H8Z",
+        "stroke": 0
+      },
+      "Box": {
+        "path": "M5 8 12 5 19 8V16L12 20 5 16Z M5 8 12 12 19 8 M12 12V20",
+        "stroke": 2.7
+      },
+      "Race": {
+        "path": "M5 20V4H19V14H8V20Z M8 7H12V10H8Z M12 10H16V13H12Z M12 4H16V7H12Z",
+        "stroke": 0
+      },
+      "Anchor": {
+        "path": "M12 4a2 2 0 1 0 .01 0 M12 8V19 M7 11H17 M5 14Q12 23 19 14",
+        "stroke": 2.8
+      },
+      "Bike": {
+        "path": "M7 12a3.3 3.3 0 1 0 .01 0 M17 12a3.3 3.3 0 1 0 .01 0 M7 15L10 8 13 15 16 8H10 M8 6H11 M17 15L15 5H18",
+        "stroke": 2.35
+      },
+      "Person": {
+        "path": "M12 3a4 4 0 1 0 .01 0 M4 19Q4 12 12 12T20 19Z",
+        "stroke": 0
+      },
+      "Bus": {
+        "path": "M5 6Q5 4 8 4H16Q19 4 19 6V17H17V20H14V17H10V20H7V17H5Z M8 7V12H16V7Z",
+        "stroke": 0
+      },
+      "Home": {
+        "path": "M3 12 12 4 21 12H18V19H14V14H10V19H6V12Z",
+        "stroke": 0
+      },
+      "Stairs": {
+        "path": "M4 19V15H8V11H12V7H16V4H20V19Z",
+        "stroke": 0
+      },
+      "Dot": {
+        "path": "M12 5a7 7 0 1 0 0 14a7 7 0 1 0 0 -14Z",
+        "stroke": 0,
+        "symmetric": true
+      },
+      "Seal": {
+        "path": "M6.5 9C7 2 19 3 17 9Q16 11 13 12L12 14 M12 19h.01",
+        "stroke": 3.5
+      }
+    }
+  }
+]

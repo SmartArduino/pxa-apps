@@ -1,0 +1,9 @@
+{
+  "default": [
+    {"action": "wait-frame", "name": "ready", "timeout_ms": 4900},
+    {"action": "tap-percent", "name": "feed", "x_pct": 50, "y_pct": 35},
+    {"action": "wait", "name": "swim", "ms": 850},
+    {"action": "swipe-percent", "name": "turn", "x_pct": 65, "y_pct": 55, "x2_pct": 42, "y2_pct": 39, "ms": 350},
+    {"action": "screenshot", "name": "close"}
+  ]
+}

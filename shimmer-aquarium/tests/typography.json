@@ -1,0 +1,41 @@
+{
+  "pai-touch": [
+    {"action": "wait-frame", "name": "ready", "timeout_ms": 4900},
+    {"action": "expect-aa", "name": "hud-ink", "ink": "#fffff7", "background": "#002333", "x_pct": 11, "x2_pct": 20, "y_pct": 90, "y2_pct": 96},
+    {"action": "tap-percent", "name": "open-fish", "x_pct": 15, "y_pct": 89},
+    {"action": "wait", "name": "market-draw", "ms": 185},
+    {"action": "screenshot", "name": "market"},
+    {"action": "tap-percent", "name": "open-creatures", "x_pct": 43, "y_pct": 89},
+    {"name": "creature-draw", "action": "wait", "ms": 185},
+    {"action": "screenshot", "name": "creatures"},
+    {"action": "tap-percent", "name": "trip", "x_pct": 85, "y_pct": 89},
+    {"action": "wait", "name": "stream-draw", "ms": 185},
+    {"action": "screenshot", "name": "stream"}
+  ],
+  "esp32s31-korvo-1": [
+    {"action": "wait-frame", "name": "ready", "timeout_ms": 4900},
+    {"action": "expect-aa", "name": "hud-ink", "ink": "#fffff7", "background": "#002333", "x_pct": 17, "x2_pct": 25, "y_pct": 89, "y2_pct": 96},
+    {"action": "tap-percent", "name": "open-fish", "x_pct": 21, "y_pct": 88},
+    {"action": "wait", "name": "market-draw", "ms": 185},
+    {"action": "screenshot", "name": "market"},
+    {"action": "tap-percent", "name": "open-creatures", "x_pct": 44, "y_pct": 88},
+    {"name": "creature-draw", "action": "wait", "ms": 185},
+    {"action": "screenshot", "name": "creatures"},
+    {"action": "tap-percent", "name": "trip", "x_pct": 79, "y_pct": 88},
+    {"action": "wait", "name": "stream-draw", "ms": 185},
+    {"action": "screenshot", "name": "stream"}
+  ],
+  "espp4-a": [
+    {"action": "wait-frame", "name": "ready", "timeout_ms": 4900},
+    {"action": "expect-aa", "name": "hud-ink", "ink": "#fffff7", "background": "#002333", "x_pct": 11, "x2_pct": 20, "y_pct": 95, "y2_pct": 98},
+    {"action": "tap-percent", "name": "open-fish", "x_pct": 15, "y_pct": 95},
+    {"action": "wait", "name": "market-draw", "ms": 185},
+    {"action": "screenshot", "name": "market"},
+    {"action": "tap-percent", "name": "open-creatures", "x_pct": 43, "y_pct": 95},
+    {"name": "creature-draw", "action": "wait", "ms": 185},
+    {"action": "screenshot", "name": "creatures"},
+    {"action": "tap-percent", "name": "trip", "x_pct": 85, "y_pct": 95},
+    {"action": "wait", "name": "stream-draw", "ms": 185},
+    {"action": "screenshot", "name": "stream"}
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "espp4-a": [
+    {"name":"ready","action":"wait-frame","timeout_ms":4900},
+    {"name":"tank","action":"screenshot"},
+    {"name":"soil","action":"expect-gradient","axis":"y","x_pct":46,"x2_pct":54,"y_pct":82,"y2_pct":86},
+    {"name":"floor","action":"expect-gradient","axis":"y","x_pct":1,"x2_pct":3,"y_pct":73,"y2_pct":83},
+    {"name":"pitch","action":"swipe-percent","x_pct":52,"y_pct":19,"x2_pct":52,"y2_pct":73,"ms":440},
+    {"name":"settle","action":"wait","ms":290},
+    {"name":"feed","action":"tap-percent","x_pct":53,"y_pct":42},
+    {"name":"expand","action":"wait","ms":450},
+    {"name":"crests","action":"screenshot"},
+    {"name":"fade","action":"wait","ms":1650},
+    {"name":"after-waves","action":"screenshot"}
+  ]
+}

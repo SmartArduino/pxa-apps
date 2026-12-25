@@ -1,0 +1,5114 @@
+[
+  {
+    "id": "A01-01",
+    "scene": "A01",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "阿遠，杯奶茶就嚟變凍飲喇。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "阿远，再不喝，奶茶真凉了。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "Yuan, that tea’s about to qualify as an iced drink."
+      }
+    }
+  },
+  {
+    "id": "A01-02",
+    "scene": "A01",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "唔該幫我轉外賣，我趕尾班船！"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "打包吧，我得赶最后一班船！"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Can I get it to go? Last ferry!"
+      }
+    }
+  },
+  {
+    "id": "A01-03",
+    "scene": "A01",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "唔使跑喇，三號碼頭停咗航。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "别赶了，三号码头停航了。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "Don’t run. They’ve stopped sailings at Pier 03."
+      }
+    }
+  },
+  {
+    "id": "A01-04",
+    "scene": "A01",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "弊喇，阿媽仲等緊我開飯。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "啊？我妈还等我吃饭呢。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Oh, no. Mum’s waiting for me to start dinner."
+      }
+    }
+  },
+  {
+    "id": "A01-05",
+    "scene": "A01",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "碼頭盞燈又熄咗。你問吓海叔。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "引航灯又灭了。你问问海叔。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "The pier light’s gone again. Go see Uncle Hai."
+      }
+    }
+  },
+  {
+    "id": "A01-06",
+    "scene": "A01",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "張飛留返，我幫你打返屋企。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "票先留着。我给你妈打个电话。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "Hang on to your ticket. I’ll ring your mum."
+      }
+    }
+  },
+  {
+    "id": "A02-01",
+    "scene": "A02",
+    "voices": {
+      "yue-HK": {
+        "role": "海叔",
+        "text": "小心跣！啱啱先落完冰。"
+      },
+      "cmn-Hans": {
+        "role": "海叔",
+        "text": "脚底下滑！刚卸了一车冰。"
+      },
+      "en": {
+        "role": "Hai",
+        "text": "Mind your feet! We’ve just unloaded the ice."
+      }
+    }
+  },
+  {
+    "id": "A02-02",
+    "scene": "A02",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "海叔，又燒咗條保險絲？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "海叔，保险丝怎么又断了？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Another fuse, Uncle Hai?"
+      }
+    }
+  },
+  {
+    "id": "A02-03",
+    "scene": "A02",
+    "voices": {
+      "yue-HK": {
+        "role": "海叔",
+        "text": "今個禮拜第三條喇。聞到未？"
+      },
+      "cmn-Hans": {
+        "role": "海叔",
+        "text": "这星期都烧三根了。你闻闻。"
+      },
+      "en": {
+        "role": "Hai",
+        "text": "Third this week. Smell that?"
+      }
+    }
+  },
+  {
+    "id": "A02-04",
+    "scene": "A02",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "明明有陣燒焦味，仲話受潮？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "有股焦味。上回你说是受潮。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Something’s burning. Thought you said it was damp."
+      }
+    }
+  },
+  {
+    "id": "A02-05",
+    "scene": "A02",
+    "voices": {
+      "yue-HK": {
+        "role": "海叔",
+        "text": "尋晚嗰通電話，我錄低咗。"
+      },
+      "cmn-Hans": {
+        "role": "海叔",
+        "text": "昨晚那通电话，我给录下来了。"
+      },
+      "en": {
+        "role": "Hai",
+        "text": "I taped that call last night."
+      }
+    }
+  },
+  {
+    "id": "A02-06",
+    "scene": "A02",
+    "voices": {
+      "yue-HK": {
+        "role": "海叔",
+        "text": "盒帶喺樓上，隔籬有廿蚊。"
+      },
+      "cmn-Hans": {
+        "role": "海叔",
+        "text": "带子在楼上，旁边有二十块。"
+      },
+      "en": {
+        "role": "Hai",
+        "text": "Upstairs. There’s twenty dollars beside the tape."
+      }
+    }
+  },
+  {
+    "id": "A02-07",
+    "scene": "A02",
+    "voices": {
+      "yue-HK": {
+        "role": "海叔",
+        "text": "去林伯度配返條原裝嘅。"
+      },
+      "cmn-Hans": {
+        "role": "海叔",
+        "text": "去林伯那儿买根原装的。"
+      },
+      "en": {
+        "role": "Hai",
+        "text": "Get the right fuse from Lin."
+      }
+    }
+  },
+  {
+    "id": "A03-01",
+    "scene": "A03",
+    "voices": {
+      "yue-HK": {
+        "role": "阿玲",
+        "text": "七號條臨時線，借到天光咋。"
+      },
+      "cmn-Hans": {
+        "role": "阿玲",
+        "text": "七号临时线，只借到天亮。"
+      },
+      "en": {
+        "role": "Ling",
+        "text": "They can borrow the power on line seven till dawn. That’s it."
+      }
+    }
+  },
+  {
+    "id": "A03-02",
+    "scene": "A03",
+    "voices": {
+      "yue-HK": {
+        "role": "阿玲",
+        "text": "西環車隊，轉九三台，收到請覆。"
+      },
+      "cmn-Hans": {
+        "role": "阿玲",
+        "text": "西港车队，听到请回九三台。"
+      },
+      "en": {
+        "role": "Ling",
+        "text": "Western fleet, switch to Channel 93. Come in."
+      }
+    }
+  },
+  {
+    "id": "A03-03",
+    "scene": "A03",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "海叔，你借咗電畀邊個啫？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "海叔，你倒是说借给谁了？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Who’ve you been lending power to, Uncle Hai?"
+      }
+    }
+  },
+  {
+    "id": "A04-01",
+    "scene": "A04",
+    "voices": {
+      "yue-HK": {
+        "role": "林伯",
+        "text": "海叔又叫你嚟買保險絲？"
+      },
+      "cmn-Hans": {
+        "role": "林伯",
+        "text": "海叔又让你来买保险丝？"
+      },
+      "en": {
+        "role": "Lin",
+        "text": "Hai sent you for another fuse?"
+      }
+    }
+  },
+  {
+    "id": "A04-02",
+    "scene": "A04",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "係囉。樓上部機仲得唔得？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "嗯。楼上那台收音机还好使吗？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "That set upstairs still work?"
+      }
+    }
+  },
+  {
+    "id": "A04-03",
+    "scene": "A04",
+    "voices": {
+      "yue-HK": {
+        "role": "林伯",
+        "text": "靈過我對耳！想聽邊個台？"
+      },
+      "cmn-Hans": {
+        "role": "林伯",
+        "text": "比我耳朵好使！你找哪个台？"
+      },
+      "en": {
+        "role": "Lin",
+        "text": "Better than my ears. Who are you after?"
+      }
+    }
+  },
+  {
+    "id": "A04-04",
+    "scene": "A04",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "西環車隊，九三台。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "九三，西港车队。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Western fleet. Ninety-three."
+      }
+    }
+  },
+  {
+    "id": "A04-05",
+    "scene": "A04",
+    "voices": {
+      "yue-HK": {
+        "role": "林伯",
+        "text": "慢慢扭，過一格就得返沙沙聲。"
+      },
+      "cmn-Hans": {
+        "role": "林伯",
+        "text": "慢点拧，多一格就全是杂音。"
+      },
+      "en": {
+        "role": "Lin",
+        "text": "Easy. One notch past it and all you get is hiss."
+      }
+    }
+  },
+  {
+    "id": "A04-06",
+    "scene": "A04",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "九三……粒掣咁鬆嘅？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "九三台，这旋钮也太松了。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Ninety… three. Is this knob meant to wobble?"
+      }
+    }
+  },
+  {
+    "id": "A04-07",
+    "scene": "A04",
+    "voices": {
+      "yue-HK": {
+        "role": "阿玲",
+        "text": "九三收到。咪住！唔好開掣！"
+      },
+      "cmn-Hans": {
+        "role": "阿玲",
+        "text": "九三收到。先别送电！"
+      },
+      "en": {
+        "role": "Ling",
+        "text": "Ninety-three here. Wait! Leave the switch alone!"
+      }
+    }
+  },
+  {
+    "id": "A04-08",
+    "scene": "A04",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "我喺林伯間舖。七號出咩事？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "我在林伯店里。七号怎么了？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "I’m at Lin’s. What’s up with seven?"
+      }
+    }
+  },
+  {
+    "id": "A04-09",
+    "scene": "A04",
+    "voices": {
+      "yue-HK": {
+        "role": "阿玲",
+        "text": "凍機一開就跳掣，截咗條線先。"
+      },
+      "cmn-Hans": {
+        "role": "阿玲",
+        "text": "冷机一开就跳闸，先把线断了。"
+      },
+      "en": {
+        "role": "Ling",
+        "text": "The chiller trips the lights. Take it off the temporary feed."
+      }
+    }
+  },
+  {
+    "id": "A04-10",
+    "scene": "A04",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "明，截咗臨時線先換保險絲。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "好，先断临时线，再换保险丝。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Right. Feed off first, then the fuse."
+      }
+    }
+  },
+  {
+    "id": "A05-01",
+    "scene": "A05",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "拆咗條臨時線，盞燈光返喇！"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "亮了！那根临时线总算拆了。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Temporary feed’s off. Light’s back on!"
+      }
+    }
+  },
+  {
+    "id": "A05-02",
+    "scene": "A05",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "七號鉛封，西環貨場個印。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "七号铅封……西港的章？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Seal seven. That’s the Western freight yard stamp."
+      }
+    }
+  },
+  {
+    "id": "A06-01",
+    "scene": "A06",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "北角魚欄，租咗隔籬間凍房。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "借电的是北角冷库？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "North Point Fish rents the cold room next door."
+      }
+    }
+  },
+  {
+    "id": "A06-02",
+    "scene": "A06",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "海叔簽嘅。寫明借一晚咋喎。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "海叔签的。说好就借一晚上。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Hai signed for one night."
+      }
+    }
+  },
+  {
+    "id": "A06-03",
+    "scene": "A06",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "車牌嗰格，點解冇填嘅？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "怎么没填车牌号？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Why’s the number plate box empty?"
+      }
+    }
+  },
+  {
+    "id": "A06-04",
+    "scene": "A06",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "都係去凍房睇吓先。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "不行，我得去冷库看看。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "I’d better check the cold room."
+      }
+    }
+  },
+  {
+    "id": "A07-01",
+    "scene": "A07",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "張單你簽㗎喎。咁架車呢？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "单子是你签的。车呢？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "That’s your signature. So where’s the van?"
+      }
+    }
+  },
+  {
+    "id": "A07-02",
+    "scene": "A07",
+    "voices": {
+      "yue-HK": {
+        "role": "海叔",
+        "text": "睇吓最底，我剔咗邊格？"
+      },
+      "cmn-Hans": {
+        "role": "海叔",
+        "text": "你看最底下……我勾的哪一格？"
+      },
+      "en": {
+        "role": "Hai",
+        "text": "Bottom of the form. Which box did I tick?"
+      }
+    }
+  },
+  {
+    "id": "A07-03",
+    "scene": "A07",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "自取？你以為人哋送埋嚟？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "自提？你以为人家给送过来？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Collection. You thought they’d deliver?"
+      }
+    }
+  },
+  {
+    "id": "A07-04",
+    "scene": "A07",
+    "voices": {
+      "yue-HK": {
+        "role": "海叔",
+        "text": "咪係囉，我等車，車隊等我。"
+      },
+      "cmn-Hans": {
+        "role": "海叔",
+        "text": "可不是嘛。我等车，车队等我。"
+      },
+      "en": {
+        "role": "Hai",
+        "text": "I was waiting for them. They were waiting for me."
+      }
+    }
+  },
+  {
+    "id": "A08-01",
+    "scene": "A08",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "個錶停咗，門罅仲滴緊水。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "电表不转了。门缝还在滴水。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Meter’s dead. Water’s coming under the door."
+      }
+    }
+  },
+  {
+    "id": "A08-02",
+    "scene": "A08",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "架車根本冇送過部機嚟。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "送发电机的车就没来过。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Nobody ever brought the generator."
+      }
+    }
+  },
+  {
+    "id": "A08-03",
+    "scene": "A08",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "西環車隊？部機我自己嚟攞。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "喂，西港吗？我去拉发电机。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Western fleet? I’ll pick it up myself."
+      }
+    }
+  },
+  {
+    "id": "A08-04",
+    "scene": "A08",
+    "voices": {
+      "yue-HK": {
+        "role": "阿玲",
+        "text": "北場，報七號，唔好行海旁。"
+      },
+      "cmn-Hans": {
+        "role": "阿玲",
+        "text": "到北场报七号。别走海边那条。"
+      },
+      "en": {
+        "role": "Ling",
+        "text": "North yard. Ask for job seven. Stay off the waterfront."
+      }
+    }
+  },
+  {
+    "id": "A08-05",
+    "scene": "A08",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "收到，我行上面條斜路。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "知道了，我走坡口。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Right. I’ll take the hill."
+      }
+    }
+  },
+  {
+    "id": "A10-01",
+    "scene": "A10",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "好彩你快手，魚檔肯收貨喇。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "幸亏你来得快，鱼没给退回来。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "Just in time. The fish stalls took the delivery."
+      }
+    }
+  },
+  {
+    "id": "A10-02",
+    "scene": "A10",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "車隊話，部機尋晚就有得攞。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "可车队说，昨晚就备好货了。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "They said it was ready last night."
+      }
+    }
+  },
+  {
+    "id": "A10-03",
+    "scene": "A10",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "海叔認咗，佢剔咗自取。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "海叔跟我说了，他勾的是自提。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "Hai told me. He ticked collection."
+      }
+    }
+  },
+  {
+    "id": "A10-04",
+    "scene": "A10",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "唔怪得冇填車牌。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "怪不得没写车牌号。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "That explains the blank box."
+      }
+    }
+  },
+  {
+    "id": "A10-05",
+    "scene": "A10",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "佢托住嚿冰，剔錯格。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "他抱着块冰，勾错了。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "He had his arms full of ice. Ticked the wrong box."
+      }
+    }
+  },
+  {
+    "id": "A10-06",
+    "scene": "A10",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "咁你幫佢睇實下一張。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "那下一张你帮他看仔细了。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "Better keep an eye on the next one, then."
+      }
+    }
+  },
+  {
+    "id": "A10-07",
+    "scene": "A10",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "聽朝就要還機，冇錢再租喇。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "租金只够付到明早。钱没了。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "It’s due back in the morning. We can’t afford another day."
+      }
+    }
+  },
+  {
+    "id": "A10-08",
+    "scene": "A10",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "錢攞去拉線，聽日啲魚點算？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "钱拿去拉专线，冷库怎么办？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "If we wire up the pier, what happens to tomorrow’s fish?"
+      }
+    }
+  },
+  {
+    "id": "A10-09",
+    "scene": "A10",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "借住隔籬個冰櫃，聽日入少啲貨。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "借隔壁的冰柜，少进点货。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "Borrow next door’s freezer. Buy a bit less."
+      }
+    }
+  },
+  {
+    "id": "A10-10",
+    "scene": "A10",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "買咗部機，碼頭就要輪更睇住。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "要不买下发电机，码头轮班守。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "Buy the generator and we take turns watching the pier."
+      }
+    }
+  },
+  {
+    "id": "A10-11",
+    "scene": "A10",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "兩張報價單，攤開對吓先。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "来，两张报价单摆一块儿看看。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Let’s put the quotes side by side."
+      }
+    }
+  },
+  {
+    "id": "A11-01",
+    "scene": "A11",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "我送嘢咋喎。揀都係我揀？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "我就送个货，这也得我选？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "I’m the delivery boy. I have to choose as well?"
+      }
+    }
+  },
+  {
+    "id": "A11-02",
+    "scene": "A11",
+    "voices": {
+      "yue-HK": {
+        "role": "海叔",
+        "text": "你頭先上斜，部車有冇溜？"
+      },
+      "cmn-Hans": {
+        "role": "海叔",
+        "text": "刚才上坡，车往后溜了吗？"
+      },
+      "en": {
+        "role": "Hai",
+        "text": "Did the van roll back on the hill?"
+      }
+    }
+  },
+  {
+    "id": "A11-03",
+    "scene": "A11",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "有。溜咗半個車位。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "溜了。差不多半个车位。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Half a parking space."
+      }
+    }
+  },
+  {
+    "id": "A11-04",
+    "scene": "A11",
+    "voices": {
+      "yue-HK": {
+        "role": "海叔",
+        "text": "聽朝再送一轉，你制唔制？"
+      },
+      "cmn-Hans": {
+        "role": "海叔",
+        "text": "明早再跑一趟，你还愿意吗？"
+      },
+      "en": {
+        "role": "Hai",
+        "text": "Fancy doing that again tomorrow morning?"
+      }
+    }
+  },
+  {
+    "id": "A12-01",
+    "scene": "A12",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "海叔，下次睇清楚至好簽。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "海叔，下回看清了再签。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Next time, Uncle Hai, read it before you sign."
+      }
+    }
+  },
+  {
+    "id": "A12-02",
+    "scene": "A12",
+    "voices": {
+      "yue-HK": {
+        "role": "海叔",
+        "text": "嗰陣我托住嚿冰，成手水。"
+      },
+      "cmn-Hans": {
+        "role": "海叔",
+        "text": "那会儿我抱着冰，满手都是水。"
+      },
+      "en": {
+        "role": "Hai",
+        "text": "I had a block of ice in my arms. My hands were soaking."
+      }
+    }
+  },
+  {
+    "id": "A12-03",
+    "scene": "A12",
+    "voices": {
+      "yue-HK": {
+        "role": "海叔",
+        "text": "係我剔錯，張單畀返我。"
+      },
+      "cmn-Hans": {
+        "role": "海叔",
+        "text": "是我勾错了。来，单子给我。"
+      },
+      "en": {
+        "role": "Hai",
+        "text": "I ticked the wrong box. Give it here."
+      }
+    }
+  },
+  {
+    "id": "A12-04",
+    "scene": "A12",
+    "voices": {
+      "yue-HK": {
+        "role": "海叔",
+        "text": "聽朝拉線，今晚我睇到收船。"
+      },
+      "cmn-Hans": {
+        "role": "海叔",
+        "text": "明早拉线。今晚我守到末班船。"
+      },
+      "en": {
+        "role": "Hai",
+        "text": "They’ll start in the morning. I’ll stay till the last boat."
+      }
+    }
+  },
+  {
+    "id": "A12-05",
+    "scene": "A12",
+    "voices": {
+      "yue-HK": {
+        "role": "海叔",
+        "text": "架車有事嚟搵我，我包整。"
+      },
+      "cmn-Hans": {
+        "role": "海叔",
+        "text": "车坏了就来，修车算我的。"
+      },
+      "en": {
+        "role": "Hai",
+        "text": "Bring the van here if it plays up. It’s on me."
+      }
+    }
+  },
+  {
+    "id": "A12-06",
+    "scene": "A12",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "阿遠，窗口位張飛留咗畀你。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "阿远，靠窗的票给你留着呢！"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "Yuan! Kept you a window seat."
+      }
+    }
+  },
+  {
+    "id": "A12-07",
+    "scene": "A12",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "機號啱喇。張單入信箱？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "编号没错。单子放收件箱里？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Serial number matches. Put the form through the slot?"
+      }
+    }
+  },
+  {
+    "id": "A12-08",
+    "scene": "A12",
+    "voices": {
+      "yue-HK": {
+        "role": "阿玲",
+        "text": "啱，記住留返張底單。"
+      },
+      "cmn-Hans": {
+        "role": "阿玲",
+        "text": "对，自己那份可收好了。"
+      },
+      "en": {
+        "role": "Ling",
+        "text": "That’s it. Keep the carbon copy."
+      }
+    }
+  },
+  {
+    "id": "A12-09",
+    "scene": "A12",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "粉紅色嗰張，我收好咗。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "粉红色那张，我收好了。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Got the pink copy safe."
+      }
+    }
+  },
+  {
+    "id": "A12-10",
+    "scene": "A12",
+    "voices": {
+      "yue-HK": {
+        "role": "阿玲",
+        "text": "魚欄包你架車，每轉加十八蚊。"
+      },
+      "cmn-Hans": {
+        "role": "阿玲",
+        "text": "鱼市包你的车，每趟多给十八。"
+      },
+      "en": {
+        "role": "Ling",
+        "text": "The fish traders want you driving. Eighteen extra a run."
+      }
+    }
+  },
+  {
+    "id": "A12-11",
+    "scene": "A12",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "快啲上船！你阿媽留咗湯畀你。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "快上船！你妈给你留了汤。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "Get on that boat! Your mum’s saved you some soup."
+      }
+    }
+  },
+  {
+    "id": "A13-01",
+    "scene": "A13",
+    "voices": {
+      "yue-HK": {
+        "role": "阿媽隔住門",
+        "text": "帶咗鎖匙未？"
+      },
+      "cmn-Hans": {
+        "role": "妈妈隔着门",
+        "text": "钥匙带了没？"
+      },
+      "en": {
+        "role": "Mum, through the door",
+        "text": "Have you got your key?"
+      }
+    }
+  },
+  {
+    "id": "A13-02",
+    "scene": "A13",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "帶咗。擺咗喺屋企。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "带了……落家里了。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Of course. It’s in the flat."
+      }
+    }
+  },
+  {
+    "id": "01-01",
+    "scene": "01",
+    "voices": {
+      "yue-HK": {
+        "role": "阿鋒",
+        "text": "收車推返前兩格。"
+      },
+      "cmn-Hans": {
+        "role": "阿锋",
+        "text": "收车的时候，座椅往前挪两格。"
+      },
+      "en": {
+        "role": "Fung",
+        "text": "Two clicks forward when you finish."
+      }
+    }
+  },
+  {
+    "id": "01-02",
+    "scene": "01",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "你對腳短，關我咩事？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "你腿短，还赖我啊？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Your legs are short. How’s that my fault?"
+      }
+    }
+  },
+  {
+    "id": "01-03",
+    "scene": "01",
+    "voices": {
+      "yue-HK": {
+        "role": "阿鋒",
+        "text": "你聽朝唔使開㗎喇。"
+      },
+      "cmn-Hans": {
+        "role": "阿锋",
+        "text": "行，明早你别来开了。"
+      },
+      "en": {
+        "role": "Fung",
+        "text": "Don’t bother coming in tomorrow."
+      }
+    }
+  },
+  {
+    "id": "01-04",
+    "scene": "01",
+    "voices": {
+      "yue-HK": {
+        "role": "海叔",
+        "text": "得喇，當佢嗌多次唔該。"
+      },
+      "cmn-Hans": {
+        "role": "海叔",
+        "text": "行了，就当它多谢你一声。"
+      },
+      "en": {
+        "role": "Hai",
+        "text": "Good enough. It likes to say thanks twice."
+      }
+    }
+  },
+  {
+    "id": "01-05",
+    "scene": "01",
+    "voices": {
+      "yue-HK": {
+        "role": "阿玲",
+        "text": "三七一，西堤撞親人。"
+      },
+      "cmn-Hans": {
+        "role": "阿玲",
+        "text": "三七一，西堤撞人了！"
+      },
+      "en": {
+        "role": "Ling",
+        "text": "Three-seven-one. A man’s been hit on the West Quay."
+      }
+    }
+  },
+  {
+    "id": "01-06",
+    "scene": "01",
+    "voices": {
+      "yue-HK": {
+        "role": "阿玲",
+        "text": "三七一，聽唔聽到？"
+      },
+      "cmn-Hans": {
+        "role": "阿玲",
+        "text": "三七一，听见没有？"
+      },
+      "en": {
+        "role": "Ling",
+        "text": "Three-seven-one, do you copy?"
+      }
+    }
+  },
+  {
+    "id": "01-07",
+    "scene": "01",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "我仲喺冰室門口喎。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "我还在冰室门口呢！"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "I’m still outside the café."
+      }
+    }
+  },
+  {
+    "id": "01-08",
+    "scene": "01",
+    "voices": {
+      "yue-HK": {
+        "role": "娟姐",
+        "text": "你望下對面先。"
+      },
+      "cmn-Hans": {
+        "role": "娟姐",
+        "text": "你往对面看。"
+      },
+      "en": {
+        "role": "Kuen",
+        "text": "Look across the road."
+      }
+    }
+  },
+  {
+    "id": "02-01",
+    "scene": "02",
+    "voices": {
+      "yue-HK": {
+        "role": "榮伯",
+        "text": "你架車……右邊盞燈……"
+      },
+      "cmn-Hans": {
+        "role": "荣伯",
+        "text": "你那辆车……右边那盏灯……"
+      },
+      "en": {
+        "role": "Wing",
+        "text": "Your bus… the light on the right…"
+      }
+    }
+  },
+  {
+    "id": "02-02",
+    "scene": "02",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "架車遲啲先講。搵邊個嚟？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "车先不管。我帮您叫谁来？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Forget the bus. Who shall I get?"
+      }
+    }
+  },
+  {
+    "id": "02-03",
+    "scene": "02",
+    "voices": {
+      "yue-HK": {
+        "role": "榮伯",
+        "text": "阿女。唔好話佢知我跌親。"
+      },
+      "cmn-Hans": {
+        "role": "荣伯",
+        "text": "叫我女儿。别说我摔了。"
+      },
+      "en": {
+        "role": "Wing",
+        "text": "My daughter. Don’t tell her I fell."
+      }
+    }
+  },
+  {
+    "id": "02-04",
+    "scene": "02",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "咁點叫佢嚟？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "那我怎么跟她说？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "How am I going to get her here?"
+      }
+    }
+  },
+  {
+    "id": "02-05",
+    "scene": "02",
+    "voices": {
+      "yue-HK": {
+        "role": "榮伯",
+        "text": "話我冇帶鎖匙。"
+      },
+      "cmn-Hans": {
+        "role": "荣伯",
+        "text": "就说我忘带钥匙了。"
+      },
+      "en": {
+        "role": "Wing",
+        "text": "Tell her I forgot my key."
+      }
+    }
+  },
+  {
+    "id": "02-06",
+    "scene": "02",
+    "voices": {
+      "yue-HK": {
+        "role": "阿女",
+        "text": "我喺巴士站見到你。"
+      },
+      "cmn-Hans": {
+        "role": "荣伯女儿",
+        "text": "我在车站看见你了。"
+      },
+      "en": {
+        "role": "Wing’s daughter",
+        "text": "I saw you from the bus stop."
+      }
+    }
+  },
+  {
+    "id": "02-07",
+    "scene": "02",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "嗰架唔係我。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "撞人的车不是我开的！"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "That wasn’t me driving."
+      }
+    }
+  },
+  {
+    "id": "02-08",
+    "scene": "02",
+    "voices": {
+      "yue-HK": {
+        "role": "阿女",
+        "text": "我講追住佢嗰個。"
+      },
+      "cmn-Hans": {
+        "role": "荣伯女儿",
+        "text": "我说的，是追车的那个人。"
+      },
+      "en": {
+        "role": "Wing’s daughter",
+        "text": "I meant the one chasing him."
+      }
+    }
+  },
+  {
+    "id": "03-01",
+    "scene": "03",
+    "voices": {
+      "yue-HK": {
+        "role": "阿健隔住門",
+        "text": "我冇搭過你架車。"
+      },
+      "cmn-Hans": {
+        "role": "阿健隔着门",
+        "text": "你的车我没坐过！"
+      },
+      "en": {
+        "role": "Kin, behind the door",
+        "text": "I never rode your bus."
+      }
+    }
+  },
+  {
+    "id": "03-02",
+    "scene": "03",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "你個飯。叉燒。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "给你送饭的。叉烧饭。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Your breakfast. Char siu."
+      }
+    }
+  },
+  {
+    "id": "03-03",
+    "scene": "03",
+    "voices": {
+      "yue-HK": {
+        "role": "阿健",
+        "text": "咁……有冇走蔥？"
+      },
+      "cmn-Hans": {
+        "role": "阿健",
+        "text": "那……里头没加葱吧？"
+      },
+      "en": {
+        "role": "Kin",
+        "text": "Did they… leave the spring onions off?"
+      }
+    }
+  },
+  {
+    "id": "03-04",
+    "scene": "03",
+    "voices": {
+      "yue-HK": {
+        "role": "娟姐",
+        "text": "你想我講真話，得。"
+      },
+      "cmn-Hans": {
+        "role": "娟姐",
+        "text": "想听实话？行啊。"
+      },
+      "en": {
+        "role": "Kuen",
+        "text": "You want the truth? All right."
+      }
+    }
+  },
+  {
+    "id": "03-05",
+    "scene": "03",
+    "voices": {
+      "yue-HK": {
+        "role": "娟姐",
+        "text": "講完，佢哋六日糧邊個出？"
+      },
+      "cmn-Hans": {
+        "role": "娟姐",
+        "text": "说出来，这六天的工钱谁给？"
+      },
+      "en": {
+        "role": "Kuen",
+        "text": "Once I tell you, who pays them for those six days?"
+      }
+    }
+  },
+  {
+    "id": "03-06",
+    "scene": "03",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "我都想知。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "我也想问呢。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "I’d like to know that myself."
+      }
+    }
+  },
+  {
+    "id": "03-07",
+    "scene": "03",
+    "voices": {
+      "yue-HK": {
+        "role": "阿健",
+        "text": "妳唔食蔥㗎嘛。調吖。"
+      },
+      "cmn-Hans": {
+        "role": "阿健",
+        "text": "你不吃葱，跟我换吧。"
+      },
+      "en": {
+        "role": "Kin",
+        "text": "You hate those. Swap."
+      }
+    }
+  },
+  {
+    "id": "03-08",
+    "scene": "03",
+    "voices": {
+      "yue-HK": {
+        "role": "阿蓮",
+        "text": "咁你呢？"
+      },
+      "cmn-Hans": {
+        "role": "阿莲",
+        "text": "那你吃什么？"
+      },
+      "en": {
+        "role": "Lian",
+        "text": "What about you?"
+      }
+    }
+  },
+  {
+    "id": "03-09",
+    "scene": "03",
+    "voices": {
+      "yue-HK": {
+        "role": "阿健",
+        "text": "我食㗎。嗰盒幫妳叫㗎。"
+      },
+      "cmn-Hans": {
+        "role": "阿健",
+        "text": "我吃葱。没葱那份给你叫的。"
+      },
+      "en": {
+        "role": "Kin",
+        "text": "I like them. I ordered that one for you."
+      }
+    }
+  },
+  {
+    "id": "03-10",
+    "scene": "03",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "我請佢哋食呢餐。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "这顿我请。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "Breakfast is on me."
+      }
+    }
+  },
+  {
+    "id": "03-11",
+    "scene": "03",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "前面嗰六日，照追。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "前六天的账，一分都不能少。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "The other six days, I want every cent."
+      }
+    }
+  },
+  {
+    "id": "03-12",
+    "scene": "03",
+    "voices": {
+      "yue-HK": {
+        "role": "阿健",
+        "text": "可唔可以行慢啲？"
+      },
+      "cmn-Hans": {
+        "role": "阿健",
+        "text": "咱们能不能走慢点？"
+      },
+      "en": {
+        "role": "Kin",
+        "text": "Could you slow down a bit?"
+      }
+    }
+  },
+  {
+    "id": "03-13",
+    "scene": "03",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "你想佢追到嚟？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "你还想让他追上来？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "You want him to catch us?"
+      }
+    }
+  },
+  {
+    "id": "03-14",
+    "scene": "03",
+    "voices": {
+      "yue-HK": {
+        "role": "阿健",
+        "text": "一陣跑，佢就知我住邊。"
+      },
+      "cmn-Hans": {
+        "role": "阿健",
+        "text": "我一跑，他就知道我住哪儿了。"
+      },
+      "en": {
+        "role": "Kin",
+        "text": "If I make a dash for my door, he’ll know which one it is."
+      }
+    }
+  },
+  {
+    "id": "04-01",
+    "scene": "04",
+    "voices": {
+      "yue-HK": {
+        "role": "添哥",
+        "text": "杯水幾錢？"
+      },
+      "cmn-Hans": {
+        "role": "添哥",
+        "text": "这杯水，多少钱？"
+      },
+      "en": {
+        "role": "Tim",
+        "text": "How much for the water?"
+      }
+    }
+  },
+  {
+    "id": "04-02",
+    "scene": "04",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "跟餐送。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "点了东西，水就送。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "Comes with the meal."
+      }
+    }
+  },
+  {
+    "id": "04-03",
+    "scene": "04",
+    "voices": {
+      "yue-HK": {
+        "role": "添哥",
+        "text": "咁我唔食嘢，淨飲水呢？"
+      },
+      "cmn-Hans": {
+        "role": "添哥",
+        "text": "要是我光喝水，不点东西呢？"
+      },
+      "en": {
+        "role": "Tim",
+        "text": "And if all I want is the water?"
+      }
+    }
+  },
+  {
+    "id": "04-04",
+    "scene": "04",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "我請。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "那我请。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "My treat."
+      }
+    }
+  },
+  {
+    "id": "04-05",
+    "scene": "04",
+    "voices": {
+      "yue-HK": {
+        "role": "添哥",
+        "text": "咁門口兩個，妳都請埋。"
+      },
+      "cmn-Hans": {
+        "role": "添哥",
+        "text": "门口那两位，干脆一块儿请了吧。"
+      },
+      "en": {
+        "role": "Tim",
+        "text": "Treat the two outside as well, then."
+      }
+    }
+  },
+  {
+    "id": "04-06",
+    "scene": "04",
+    "voices": {
+      "yue-HK": {
+        "role": "細威",
+        "text": "邊個話我唔識計數？"
+      },
+      "cmn-Hans": {
+        "role": "细威",
+        "text": "谁说我不会算账？"
+      },
+      "en": {
+        "role": "Wai",
+        "text": "Who says I can’t count?"
+      }
+    }
+  },
+  {
+    "id": "04-07",
+    "scene": "04",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "咁你爭我嗰餐幾多？"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "那上回你欠我多少？"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "How much do you owe me for dinner, then?"
+      }
+    }
+  },
+  {
+    "id": "04-08",
+    "scene": "04",
+    "voices": {
+      "yue-HK": {
+        "role": "細威",
+        "text": "十二個半。"
+      },
+      "cmn-Hans": {
+        "role": "细威",
+        "text": "十二块五。"
+      },
+      "en": {
+        "role": "Wai",
+        "text": "Twelve fifty."
+      }
+    }
+  },
+  {
+    "id": "04-09",
+    "scene": "04",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "十三。加咗隻蛋。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "十三。你还加了个蛋。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "Thirteen. You had an egg."
+      }
+    }
+  },
+  {
+    "id": "05-01",
+    "scene": "05",
+    "voices": {
+      "yue-HK": {
+        "role": "阿鋒",
+        "text": "等陣。副眼鏡啱啱配。"
+      },
+      "cmn-Hans": {
+        "role": "阿锋",
+        "text": "哎，等等！我这眼镜刚配的。"
+      },
+      "en": {
+        "role": "Fung",
+        "text": "Wait. I only just got these."
+      }
+    }
+  },
+  {
+    "id": "05-02",
+    "scene": "05",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "你撞完人，返嚟配眼鏡？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "撞了人，还有心思配眼镜？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "You ran a man over and went shopping for glasses?"
+      }
+    }
+  },
+  {
+    "id": "05-03",
+    "scene": "05",
+    "voices": {
+      "yue-HK": {
+        "role": "阿鋒",
+        "text": "我驚畀你打爛。"
+      },
+      "cmn-Hans": {
+        "role": "阿锋",
+        "text": "我怕你给我打碎了。"
+      },
+      "en": {
+        "role": "Fung",
+        "text": "I don’t want you breaking them."
+      }
+    }
+  },
+  {
+    "id": "05-04",
+    "scene": "05",
+    "voices": {
+      "yue-HK": {
+        "role": "阿鋒",
+        "text": "我認，係我撞。"
+      },
+      "cmn-Hans": {
+        "role": "阿锋",
+        "text": "人是我撞的。我认。"
+      },
+      "en": {
+        "role": "Fung",
+        "text": "All right. It was me. I hit him."
+      }
+    }
+  },
+  {
+    "id": "05-05",
+    "scene": "05",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "你知佢喺車尾？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "你知道他在车后头？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "You knew he was behind you?"
+      }
+    }
+  },
+  {
+    "id": "05-06",
+    "scene": "05",
+    "voices": {
+      "yue-HK": {
+        "role": "阿鋒",
+        "text": "冇聽到。"
+      },
+      "cmn-Hans": {
+        "role": "阿锋",
+        "text": "我没听见。"
+      },
+      "en": {
+        "role": "Fung",
+        "text": "I didn’t hear anything."
+      }
+    }
+  },
+  {
+    "id": "05-07",
+    "scene": "05",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "我問你見唔見到。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "我问你，看没看见？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "I asked if you saw him."
+      }
+    }
+  },
+  {
+    "id": "06-01",
+    "scene": "06",
+    "voices": {
+      "yue-HK": {
+        "role": "林伯",
+        "text": "浸過鹹水，係咪？"
+      },
+      "cmn-Hans": {
+        "role": "林伯",
+        "text": "这是在海水里泡过的吧？"
+      },
+      "en": {
+        "role": "Lin",
+        "text": "Seawater got in, did it?"
+      }
+    }
+  },
+  {
+    "id": "06-02",
+    "scene": "06",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "張紙咁寫。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "单子上是这么写的。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "That’s what the label says."
+      }
+    }
+  },
+  {
+    "id": "06-03",
+    "scene": "06",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "呢部又唔係嗰部。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "可这台跟车上那台不一样。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "That’s not the one from the bus."
+      }
+    }
+  },
+  {
+    "id": "06-04",
+    "scene": "06",
+    "voices": {
+      "yue-HK": {
+        "role": "林伯",
+        "text": "咪就係。對號碼啦。"
+      },
+      "cmn-Hans": {
+        "role": "林伯",
+        "text": "可不是嘛。对对编号。"
+      },
+      "en": {
+        "role": "Lin",
+        "text": "Exactly. Check the number."
+      }
+    }
+  },
+  {
+    "id": "06-05",
+    "scene": "06",
+    "voices": {
+      "yue-HK": {
+        "role": "炳叔",
+        "text": "我老婆隻戒指，仲未贖返。"
+      },
+      "cmn-Hans": {
+        "role": "炳叔",
+        "text": "我老婆那枚戒指，还在当铺呢。"
+      },
+      "en": {
+        "role": "Bing",
+        "text": "My wife’s ring is still in there."
+      }
+    }
+  },
+  {
+    "id": "06-06",
+    "scene": "06",
+    "voices": {
+      "yue-HK": {
+        "role": "炳叔",
+        "text": "頭轉貨，啱啱夠出糧。"
+      },
+      "cmn-Hans": {
+        "role": "炳叔",
+        "text": "头一批货刚够发工钱。"
+      },
+      "en": {
+        "role": "Bing",
+        "text": "The first load barely covered wages."
+      }
+    }
+  },
+  {
+    "id": "06-07",
+    "scene": "06",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "跟住嗰幾轉呢？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "那后面几批呢？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "What about the next few?"
+      }
+    }
+  },
+  {
+    "id": "06-08",
+    "scene": "06",
+    "voices": {
+      "yue-HK": {
+        "role": "炳叔",
+        "text": "你阿媽對膝頭好啲未？"
+      },
+      "cmn-Hans": {
+        "role": "炳叔",
+        "text": "你妈那膝盖，好点没有？"
+      },
+      "en": {
+        "role": "Bing",
+        "text": "Your mum’s knees any better?"
+      }
+    }
+  },
+  {
+    "id": "06-09",
+    "scene": "06",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "你幾時見過我阿媽？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "你什么时候见过我妈？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "When did you meet my mum?"
+      }
+    }
+  },
+  {
+    "id": "06-10",
+    "scene": "06",
+    "voices": {
+      "yue-HK": {
+        "role": "炳叔",
+        "text": "上個月。佢自己搬罐石油氣。"
+      },
+      "cmn-Hans": {
+        "role": "炳叔",
+        "text": "上个月。她还自己扛煤气罐呢。"
+      },
+      "en": {
+        "role": "Bing",
+        "text": "Last month. Carrying her own gas bottle."
+      }
+    }
+  },
+  {
+    "id": "06-11",
+    "scene": "06",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "我見你畀咗個紙袋佢。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "我看见你递给他一个纸袋。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "I saw you give him an envelope."
+      }
+    }
+  },
+  {
+    "id": "06-12",
+    "scene": "06",
+    "voices": {
+      "yue-HK": {
+        "role": "炳叔",
+        "text": "個袋入面係乜？"
+      },
+      "cmn-Hans": {
+        "role": "炳叔",
+        "text": "袋子里装的什么？"
+      },
+      "en": {
+        "role": "Bing",
+        "text": "What was in it?"
+      }
+    }
+  },
+  {
+    "id": "06-13",
+    "scene": "06",
+    "voices": {
+      "yue-HK": {
+        "role": "炳叔",
+        "text": "你拎返去，慢慢諗。"
+      },
+      "cmn-Hans": {
+        "role": "炳叔",
+        "text": "拿回去，慢慢想。"
+      },
+      "en": {
+        "role": "Bing",
+        "text": "Take it home. Have a think."
+      }
+    }
+  },
+  {
+    "id": "07-01",
+    "scene": "07",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "我同娟姐講咗，你會去。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "我跟娟姐说你会去。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "I told Kuen you’d be there."
+      }
+    }
+  },
+  {
+    "id": "07-02",
+    "scene": "07",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "幾時輪到妳應承？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "你怎么就替我答应了？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Since when do you get to say yes for me?"
+      }
+    }
+  },
+  {
+    "id": "07-03",
+    "scene": "07",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "咁你想去邊？"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "那你想去哪儿？"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "Where do you want to go, then?"
+      }
+    }
+  },
+  {
+    "id": "07-04",
+    "scene": "07",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "我想去睇架車。得未？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "我就想去看看那辆车，不行吗？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "I want to see the van. Happy?"
+      }
+    }
+  },
+  {
+    "id": "07-05",
+    "scene": "07",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "得。你自己打畀佢。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "行。你自己跟她说。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "Fine. You tell her."
+      }
+    }
+  },
+  {
+    "id": "07-06",
+    "scene": "07",
+    "voices": {
+      "yue-HK": {
+        "role": "炳叔",
+        "text": "又話唔識我？"
+      },
+      "cmn-Hans": {
+        "role": "炳叔",
+        "text": "怎么，这会儿又不认识我了？"
+      },
+      "en": {
+        "role": "Bing",
+        "text": "Now he says he’s never met me?"
+      }
+    }
+  },
+  {
+    "id": "07-07",
+    "scene": "07",
+    "voices": {
+      "yue-HK": {
+        "role": "炳叔",
+        "text": "添記三間舖，每轉都簽收。"
+      },
+      "cmn-Hans": {
+        "role": "炳叔",
+        "text": "添记那三家店，哪回没签收？"
+      },
+      "en": {
+        "role": "Bing",
+        "text": "Three shops. Tim signed for every load."
+      }
+    }
+  },
+  {
+    "id": "07-08",
+    "scene": "07",
+    "voices": {
+      "yue-HK": {
+        "role": "炳叔",
+        "text": "啲單仲喺我個夾萬度。"
+      },
+      "cmn-Hans": {
+        "role": "炳叔",
+        "text": "收条都锁在我保险柜里。"
+      },
+      "en": {
+        "role": "Bing",
+        "text": "I’ve still got the slips in my safe."
+      }
+    }
+  },
+  {
+    "id": "07-09",
+    "scene": "07",
+    "voices": {
+      "yue-HK": {
+        "role": "阿鋒",
+        "text": "你揸。我認得條路。"
+      },
+      "cmn-Hans": {
+        "role": "阿锋",
+        "text": "你开吧，我认得路。"
+      },
+      "en": {
+        "role": "Fung",
+        "text": "You drive. I know the way."
+      }
+    }
+  },
+  {
+    "id": "07-10",
+    "scene": "07",
+    "voices": {
+      "yue-HK": {
+        "role": "阿鋒",
+        "text": "咇。"
+      },
+      "cmn-Hans": {
+        "role": "阿锋",
+        "text": "嘀！"
+      },
+      "en": {
+        "role": "Fung",
+        "text": "Beep."
+      }
+    }
+  },
+  {
+    "id": "07-11",
+    "scene": "07",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "你怪我幫你應承。係我衰。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "是我不对，不该替你答应。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "I shouldn’t have answered for you. I’m sorry."
+      }
+    }
+  },
+  {
+    "id": "07-12",
+    "scene": "07",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "嗰個呢？妳又應承咗佢？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "门外那位呢？你也答应了？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "What about him? Promise him something too?"
+      }
+    }
+  },
+  {
+    "id": "07-13",
+    "scene": "07",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "佢冇問。我冇講。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "他没问，我也没说。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "He didn’t ask. I didn’t say."
+      }
+    }
+  },
+  {
+    "id": "I1-01",
+    "scene": "I1",
+    "voices": {
+      "yue-HK": {
+        "role": "榮伯",
+        "text": "後少少。得。停。"
+      },
+      "cmn-Hans": {
+        "role": "荣伯",
+        "text": "再往后一点……好，停！"
+      },
+      "en": {
+        "role": "Wing",
+        "text": "Back a little. There. Stop."
+      }
+    }
+  },
+  {
+    "id": "I1-02",
+    "scene": "I1",
+    "voices": {
+      "yue-HK": {
+        "role": "阿鋒",
+        "text": "我聽到㗎。"
+      },
+      "cmn-Hans": {
+        "role": "阿锋",
+        "text": "我听见了。"
+      },
+      "en": {
+        "role": "Fung",
+        "text": "I heard you."
+      }
+    }
+  },
+  {
+    "id": "I1-03",
+    "scene": "I1",
+    "voices": {
+      "yue-HK": {
+        "role": "榮伯",
+        "text": "咁咪啱囉。"
+      },
+      "cmn-Hans": {
+        "role": "荣伯",
+        "text": "听见就好。"
+      },
+      "en": {
+        "role": "Wing",
+        "text": "Good. That’s all right, then."
+      }
+    }
+  },
+  {
+    "id": "I1-04",
+    "scene": "I1",
+    "voices": {
+      "yue-HK": {
+        "role": "阿鋒",
+        "text": "嗰晚。我聽到你嗌停。"
+      },
+      "cmn-Hans": {
+        "role": "阿锋",
+        "text": "那天晚上……我听见您喊停了。"
+      },
+      "en": {
+        "role": "Fung",
+        "text": "That night. I heard you tell me to stop."
+      }
+    }
+  },
+  {
+    "id": "I1-05",
+    "scene": "I1",
+    "voices": {
+      "yue-HK": {
+        "role": "榮伯",
+        "text": "你頭先同邊個講過？"
+      },
+      "cmn-Hans": {
+        "role": "荣伯",
+        "text": "这话，你还跟谁说过？"
+      },
+      "en": {
+        "role": "Wing",
+        "text": "Who else have you told?"
+      }
+    }
+  },
+  {
+    "id": "I1-06",
+    "scene": "I1",
+    "voices": {
+      "yue-HK": {
+        "role": "阿鋒",
+        "text": "淨係同你。"
+      },
+      "cmn-Hans": {
+        "role": "阿锋",
+        "text": "就跟您说了。"
+      },
+      "en": {
+        "role": "Fung",
+        "text": "Just you."
+      }
+    }
+  },
+  {
+    "id": "I1-07",
+    "scene": "I1",
+    "voices": {
+      "yue-HK": {
+        "role": "榮伯",
+        "text": "咁你一陣再講多次。"
+      },
+      "cmn-Hans": {
+        "role": "荣伯",
+        "text": "待会儿，当着他们的面再说一遍。"
+      },
+      "en": {
+        "role": "Wing",
+        "text": "Best say it again when you get there."
+      }
+    }
+  },
+  {
+    "id": "I2-01",
+    "scene": "I2",
+    "voices": {
+      "yue-HK": {
+        "role": "录音里的阿玲",
+        "text": "三七一，西堤出閘。"
+      },
+      "cmn-Hans": {
+        "role": "录音里的阿玲",
+        "text": "三七一，已出西堤。"
+      },
+      "en": {
+        "role": "Ling on tape",
+        "text": "Three-seven-one, out through West Quay."
+      }
+    }
+  },
+  {
+    "id": "I2-02",
+    "scene": "I2",
+    "voices": {
+      "yue-HK": {
+        "role": "录音里的阿玲",
+        "text": "三七一？啱啱先走咗喎。"
+      },
+      "cmn-Hans": {
+        "role": "录音里的阿玲",
+        "text": "三七一？这车刚走啊。"
+      },
+      "en": {
+        "role": "Ling on tape",
+        "text": "Three-seven-one? That one just left."
+      }
+    }
+  },
+  {
+    "id": "I2-03",
+    "scene": "I2",
+    "voices": {
+      "yue-HK": {
+        "role": "录音里的炳叔",
+        "text": "嗰轉寫我名，唔使再開單。"
+      },
+      "cmn-Hans": {
+        "role": "录音里的炳叔",
+        "text": "这趟算我的，别另开单了。"
+      },
+      "en": {
+        "role": "Bing on tape",
+        "text": "Put it under my name. Don’t open another ticket."
+      }
+    }
+  },
+  {
+    "id": "I2-04",
+    "scene": "I2",
+    "voices": {
+      "yue-HK": {
+        "role": "录音里的阿玲",
+        "text": "覆一次，邊轉？"
+      },
+      "cmn-Hans": {
+        "role": "录音里的阿玲",
+        "text": "哪一趟？再说一遍。"
+      },
+      "en": {
+        "role": "Ling on tape",
+        "text": "Say again. Which run?"
+      }
+    }
+  },
+  {
+    "id": "I2-05",
+    "scene": "I2",
+    "voices": {
+      "yue-HK": {
+        "role": "录音里的炳叔",
+        "text": "後面嗰轉。阿鋒嗰轉。"
+      },
+      "cmn-Hans": {
+        "role": "录音里的炳叔",
+        "text": "后面那趟。阿锋那趟。"
+      },
+      "en": {
+        "role": "Bing on tape",
+        "text": "The second one. Fung’s."
+      }
+    }
+  },
+  {
+    "id": "I2-06",
+    "scene": "I2",
+    "voices": {
+      "yue-HK": {
+        "role": "录音里的阿玲",
+        "text": "收到。當一轉。"
+      },
+      "cmn-Hans": {
+        "role": "录音里的阿玲",
+        "text": "收到。记一趟。"
+      },
+      "en": {
+        "role": "Ling on tape",
+        "text": "Copy. One run."
+      }
+    }
+  },
+  {
+    "id": "I2-07",
+    "scene": "I2",
+    "voices": {
+      "yue-HK": {
+        "role": "阿玲",
+        "text": "嗰晚我抹咗一行。"
+      },
+      "cmn-Hans": {
+        "role": "阿玲",
+        "text": "那天晚上，我划掉了一行。"
+      },
+      "en": {
+        "role": "Ling",
+        "text": "I rubbed out a line that night."
+      }
+    }
+  },
+  {
+    "id": "I2-08",
+    "scene": "I2",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "咁啱佢叫你抹，你就抹？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "他让你划，你就划了？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "He said rub it out and you did?"
+      }
+    }
+  },
+  {
+    "id": "I2-09",
+    "scene": "I2",
+    "voices": {
+      "yue-HK": {
+        "role": "阿玲",
+        "text": "唔係。佢話寫佢名。"
+      },
+      "cmn-Hans": {
+        "role": "阿玲",
+        "text": "没有。他只让我写他的名字。"
+      },
+      "en": {
+        "role": "Ling",
+        "text": "No. He said put his name down."
+      }
+    }
+  },
+  {
+    "id": "I2-10",
+    "scene": "I2",
+    "voices": {
+      "yue-HK": {
+        "role": "阿玲",
+        "text": "抹嗰筆，係我自己抹。"
+      },
+      "cmn-Hans": {
+        "role": "阿玲",
+        "text": "那一行……是我自己划的。"
+      },
+      "en": {
+        "role": "Ling",
+        "text": "Rubbing it out was my idea."
+      }
+    }
+  },
+  {
+    "id": "I2-11",
+    "scene": "I2",
+    "voices": {
+      "yue-HK": {
+        "role": "阿玲",
+        "text": "阿遠，聽唔聽到？"
+      },
+      "cmn-Hans": {
+        "role": "阿玲",
+        "text": "阿远，听得见吗？"
+      },
+      "en": {
+        "role": "Ling",
+        "text": "Yuan, do you copy?"
+      }
+    }
+  },
+  {
+    "id": "I2-12",
+    "scene": "I2",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "收到。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "听见了。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Copy."
+      }
+    }
+  },
+  {
+    "id": "I2-13",
+    "scene": "I2",
+    "voices": {
+      "yue-HK": {
+        "role": "阿玲",
+        "text": "唔該覆一次。"
+      },
+      "cmn-Hans": {
+        "role": "阿玲",
+        "text": "麻烦再说一遍。"
+      },
+      "en": {
+        "role": "Ling",
+        "text": "Say again, please."
+      }
+    }
+  },
+  {
+    "id": "I2-14",
+    "scene": "I2",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠笑了",
+        "text": "阿遠收到。"
+      },
+      "cmn-Hans": {
+        "role": "阿远笑着",
+        "text": "阿远，收到！"
+      },
+      "en": {
+        "role": "Yuan, smiling",
+        "text": "Yuan copies."
+      }
+    }
+  },
+  {
+    "id": "I2-15",
+    "scene": "I2",
+    "voices": {
+      "yue-HK": {
+        "role": "阿玲",
+        "text": "你有冇問過我？"
+      },
+      "cmn-Hans": {
+        "role": "阿玲",
+        "text": "那你问过我吗？"
+      },
+      "en": {
+        "role": "Ling",
+        "text": "Did you even ask me?"
+      }
+    }
+  },
+  {
+    "id": "I2-16",
+    "scene": "I2",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "我驚佢哋唔信。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "我怕他们不信。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "I thought they wouldn’t believe me."
+      }
+    }
+  },
+  {
+    "id": "I2-17",
+    "scene": "I2",
+    "voices": {
+      "yue-HK": {
+        "role": "阿玲",
+        "text": "我都驚。你畀我驚一陣。"
+      },
+      "cmn-Hans": {
+        "role": "阿玲",
+        "text": "我也怕。让我缓一缓，行吗？"
+      },
+      "en": {
+        "role": "Ling",
+        "text": "I’m scared too. Give me a minute, will you?"
+      }
+    }
+  },
+  {
+    "id": "I3-01",
+    "scene": "I3",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "我仲以為妳食齋。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "我还以为你吃素呢。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "I thought you were vegetarian."
+      }
+    }
+  },
+  {
+    "id": "I3-02",
+    "scene": "I3",
+    "voices": {
+      "yue-HK": {
+        "role": "娟姐",
+        "text": "叉燒汁都唔係齋啦。"
+      },
+      "cmn-Hans": {
+        "role": "娟姐",
+        "text": "都浇了叉烧汁了，算哪门子素？"
+      },
+      "en": {
+        "role": "Kuen",
+        "text": "With pork gravy?"
+      }
+    }
+  },
+  {
+    "id": "I3-03",
+    "scene": "I3",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "做咩唔出聲？"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "你怎么不早说？"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "Why didn’t you tell me?"
+      }
+    }
+  },
+  {
+    "id": "I3-04",
+    "scene": "I3",
+    "voices": {
+      "yue-HK": {
+        "role": "娟姐",
+        "text": "講完，妳又畀多兩嚿我。"
+      },
+      "cmn-Hans": {
+        "role": "娟姐",
+        "text": "说了，你又得多给我两块肉。"
+      },
+      "en": {
+        "role": "Kuen",
+        "text": "You’d have slipped me two more slices."
+      }
+    }
+  },
+  {
+    "id": "08-01",
+    "scene": "08",
+    "voices": {
+      "yue-HK": {
+        "role": "男仔",
+        "text": "呢粒唔得。呢粒贏返嚟㗎。"
+      },
+      "cmn-Hans": {
+        "role": "男孩",
+        "text": "这颗不行！这颗是我赢的。"
+      },
+      "en": {
+        "role": "Boy",
+        "text": "Not that one. I won it."
+      }
+    }
+  },
+  {
+    "id": "08-02",
+    "scene": "08",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "兩位，坐出面收加一喎。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "二位，坐外边得多点一份。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "You two know there’s an extra for sitting outside?"
+      }
+    }
+  },
+  {
+    "id": "08-03",
+    "scene": "08",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "加一隻蛋。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "加一份煎蛋。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "One extra egg."
+      }
+    }
+  },
+  {
+    "id": "09-01",
+    "scene": "09",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "林伯嗰度，咩色都有。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "林伯店里，什么颜色都有。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Lin’s got them in every colour."
+      }
+    }
+  },
+  {
+    "id": "09-02",
+    "scene": "09",
+    "voices": {
+      "yue-HK": {
+        "role": "琴姐",
+        "text": "呢部收得清。"
+      },
+      "cmn-Hans": {
+        "role": "琴姐",
+        "text": "我这台听得清。"
+      },
+      "en": {
+        "role": "Kam",
+        "text": "This one comes in clear."
+      }
+    }
+  },
+  {
+    "id": "09-03",
+    "scene": "09",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "收邊個台？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "那你平时都听什么？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "What can you pick up on it?"
+      }
+    }
+  },
+  {
+    "id": "09-04",
+    "scene": "09",
+    "voices": {
+      "yue-HK": {
+        "role": "琴姐",
+        "text": "收你把口，得唔得？"
+      },
+      "cmn-Hans": {
+        "role": "琴姐",
+        "text": "你先别说话，让我听听。"
+      },
+      "en": {
+        "role": "Kam",
+        "text": "A little peace and quiet, if you’d stop talking."
+      }
+    }
+  },
+  {
+    "id": "09-05",
+    "scene": "09",
+    "voices": {
+      "yue-HK": {
+        "role": "琴姐在对讲机里",
+        "text": "阿祥！係咪阿祥？"
+      },
+      "cmn-Hans": {
+        "role": "琴姐在对讲机里",
+        "text": "阿祥！是你吗，阿祥？"
+      },
+      "en": {
+        "role": "Kam on the radio",
+        "text": "Cheung? Is that you?"
+      }
+    }
+  },
+  {
+    "id": "09-06",
+    "scene": "09",
+    "voices": {
+      "yue-HK": {
+        "role": "祥叔",
+        "text": "我叫妳搵人嚟接我。"
+      },
+      "cmn-Hans": {
+        "role": "祥叔",
+        "text": "我让你找人来接我！"
+      },
+      "en": {
+        "role": "Cheung",
+        "text": "I asked you to send someone for me."
+      }
+    }
+  },
+  {
+    "id": "09-07",
+    "scene": "09",
+    "voices": {
+      "yue-HK": {
+        "role": "琴姐",
+        "text": "我以為你跟咗細艇走。"
+      },
+      "cmn-Hans": {
+        "role": "琴姐",
+        "text": "我以为你坐小艇走了！"
+      },
+      "en": {
+        "role": "Kam",
+        "text": "I thought you’d gone with the launch."
+      }
+    }
+  },
+  {
+    "id": "09-08",
+    "scene": "09",
+    "voices": {
+      "yue-HK": {
+        "role": "祥叔",
+        "text": "我識游。部機唔識，係咪？"
+      },
+      "cmn-Hans": {
+        "role": "祥叔",
+        "text": "我会游泳，收音机可不会。"
+      },
+      "en": {
+        "role": "Cheung",
+        "text": "I can swim and the radio can’t. Is that it?"
+      }
+    }
+  },
+  {
+    "id": "09-09",
+    "scene": "09",
+    "voices": {
+      "yue-HK": {
+        "role": "祥叔",
+        "text": "你收返。佢爭我六轉。"
+      },
+      "cmn-Hans": {
+        "role": "祥叔",
+        "text": "拿回去。她还欠我六趟船钱。"
+      },
+      "en": {
+        "role": "Cheung",
+        "text": "Keep it. She owes me six."
+      }
+    }
+  },
+  {
+    "id": "09-10",
+    "scene": "09",
+    "voices": {
+      "yue-HK": {
+        "role": "琴姐",
+        "text": "六轉。我聽朝同你清。"
+      },
+      "cmn-Hans": {
+        "role": "琴姐",
+        "text": "六趟船钱。明早就给你。"
+      },
+      "en": {
+        "role": "Kam",
+        "text": "Six. I’ll settle up in the morning."
+      }
+    }
+  },
+  {
+    "id": "09-11",
+    "scene": "09",
+    "voices": {
+      "yue-HK": {
+        "role": "祥叔",
+        "text": "今次你自己寫低。"
+      },
+      "cmn-Hans": {
+        "role": "祥叔",
+        "text": "这回，你可得亲手写下来。"
+      },
+      "en": {
+        "role": "Cheung",
+        "text": "Put it in your own writing this time."
+      }
+    }
+  },
+  {
+    "id": "10-01",
+    "scene": "10",
+    "voices": {
+      "yue-HK": {
+        "role": "細威",
+        "text": "媽，阿樂返咗嚟未？"
+      },
+      "cmn-Hans": {
+        "role": "细威",
+        "text": "妈，阿乐回家了吗？"
+      },
+      "en": {
+        "role": "Wai",
+        "text": "Mum, is Lok home?"
+      }
+    }
+  },
+  {
+    "id": "10-02",
+    "scene": "10",
+    "voices": {
+      "yue-HK": {
+        "role": "細威阿媽（電話）",
+        "text": "你仲知打返嚟？"
+      },
+      "cmn-Hans": {
+        "role": "细威妈妈（电话）",
+        "text": "你还知道给家里打电话？"
+      },
+      "en": {
+        "role": "Wai’s mum on the phone",
+        "text": "So you do remember the number."
+      }
+    }
+  },
+  {
+    "id": "10-03",
+    "scene": "10",
+    "voices": {
+      "yue-HK": {
+        "role": "細威",
+        "text": "佢有冇……"
+      },
+      "cmn-Hans": {
+        "role": "细威",
+        "text": "他有没有……"
+      },
+      "en": {
+        "role": "Wai",
+        "text": "Did he…?"
+      }
+    }
+  },
+  {
+    "id": "10-04",
+    "scene": "10",
+    "voices": {
+      "yue-HK": {
+        "role": "細威阿媽（電話）",
+        "text": "佢話你接佢收工。你喺邊？"
+      },
+      "cmn-Hans": {
+        "role": "细威妈妈（电话）",
+        "text": "他说你去接他下班。你人呢？"
+      },
+      "en": {
+        "role": "Wai’s mum on the phone",
+        "text": "He said you’d meet him after work. Where are you?"
+      }
+    }
+  },
+  {
+    "id": "10-05",
+    "scene": "10",
+    "voices": {
+      "yue-HK": {
+        "role": "細威",
+        "text": "我淨係話有份工。"
+      },
+      "cmn-Hans": {
+        "role": "细威",
+        "text": "我就说……那儿有份活儿。"
+      },
+      "en": {
+        "role": "Wai",
+        "text": "All I said was there was a job."
+      }
+    }
+  },
+  {
+    "id": "10-06",
+    "scene": "10",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "你細佬幾大？"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "你弟弟多大了？"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "How old’s your brother?"
+      }
+    }
+  },
+  {
+    "id": "10-07",
+    "scene": "10",
+    "voices": {
+      "yue-HK": {
+        "role": "細威",
+        "text": "十五。"
+      },
+      "cmn-Hans": {
+        "role": "细威",
+        "text": "十五岁。"
+      },
+      "en": {
+        "role": "Wai",
+        "text": "Fifteen."
+      }
+    }
+  },
+  {
+    "id": "10-08",
+    "scene": "10",
+    "voices": {
+      "yue-HK": {
+        "role": "細威",
+        "text": "妳唔好同我阿媽講。"
+      },
+      "cmn-Hans": {
+        "role": "细威",
+        "text": "别告诉我妈。"
+      },
+      "en": {
+        "role": "Wai",
+        "text": "Don’t tell Mum."
+      }
+    }
+  },
+  {
+    "id": "10-09",
+    "scene": "10",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "咁你自己講。我煎隻蛋。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "那你自己说。我去煎个蛋。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "You tell her, then. I’ll fry an egg."
+      }
+    }
+  },
+  {
+    "id": "10-10",
+    "scene": "10",
+    "voices": {
+      "yue-HK": {
+        "role": "細威",
+        "text": "係我介紹佢去嘅。媽，係我。"
+      },
+      "cmn-Hans": {
+        "role": "细威",
+        "text": "妈，是我。是我让他去的。"
+      },
+      "en": {
+        "role": "Wai",
+        "text": "I got him the job. Mum, it was me."
+      }
+    }
+  },
+  {
+    "id": "11-01",
+    "scene": "11",
+    "voices": {
+      "yue-HK": {
+        "role": "添哥",
+        "text": "四個。四份糧我出嘅。"
+      },
+      "cmn-Hans": {
+        "role": "添哥",
+        "text": "四个。我就发了四份工钱。"
+      },
+      "en": {
+        "role": "Tim",
+        "text": "Four men. I paid four wages."
+      }
+    }
+  },
+  {
+    "id": "11-02",
+    "scene": "11",
+    "voices": {
+      "yue-HK": {
+        "role": "細威",
+        "text": "阿樂呢？"
+      },
+      "cmn-Hans": {
+        "role": "细威",
+        "text": "那阿乐在哪儿？"
+      },
+      "en": {
+        "role": "Wai",
+        "text": "What about Lok?"
+      }
+    }
+  },
+  {
+    "id": "11-03",
+    "scene": "11",
+    "voices": {
+      "yue-HK": {
+        "role": "添哥",
+        "text": "你帶嗰個，你問我？"
+      },
+      "cmn-Hans": {
+        "role": "添哥",
+        "text": "人是你带来的，你问我？"
+      },
+      "en": {
+        "role": "Tim",
+        "text": "You brought him in. You tell me."
+      }
+    }
+  },
+  {
+    "id": "12-01",
+    "scene": "12",
+    "voices": {
+      "yue-HK": {
+        "role": "阿樂",
+        "text": "對鞋買咗未？咁耐嘅！"
+      },
+      "cmn-Hans": {
+        "role": "阿乐",
+        "text": "鞋买了没？怎么才来！"
+      },
+      "en": {
+        "role": "Lok",
+        "text": "Did you get my shoes? What took you so long?"
+      }
+    }
+  },
+  {
+    "id": "12-02",
+    "scene": "12",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "你望清楚先。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "你看看我是谁。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Take another look."
+      }
+    }
+  },
+  {
+    "id": "12-03",
+    "scene": "12",
+    "voices": {
+      "yue-HK": {
+        "role": "阿樂",
+        "text": "……唔好意思，阿叔。"
+      },
+      "cmn-Hans": {
+        "role": "阿乐",
+        "text": "对不起……叔叔。"
+      },
+      "en": {
+        "role": "Lok",
+        "text": "Oh. Sorry, Uncle."
+      }
+    }
+  },
+  {
+    "id": "12-04",
+    "scene": "12",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "叫哥哥得喇。撐多陣。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "叫哥就行。再撑一会儿。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "‘Mate’ will do. Hang on a bit longer."
+      }
+    }
+  },
+  {
+    "id": "12-04a",
+    "scene": "12",
+    "voices": {
+      "yue-HK": {
+        "role": "阿樂",
+        "text": "仲有基哥！頭先係佢敲㗎。"
+      },
+      "cmn-Hans": {
+        "role": "阿乐",
+        "text": "还有基哥！刚才是他在敲！"
+      },
+      "en": {
+        "role": "Lok",
+        "text": "Kei’s still down there! He was the one knocking."
+      }
+    }
+  },
+  {
+    "id": "12-04b",
+    "scene": "12",
+    "voices": {
+      "yue-HK": {
+        "role": "阿基",
+        "text": "我隻手冇力喇。"
+      },
+      "cmn-Hans": {
+        "role": "阿基",
+        "text": "我手上……使不上劲了。"
+      },
+      "en": {
+        "role": "Kei",
+        "text": "I can’t hold on."
+      }
+    }
+  },
+  {
+    "id": "12-04c",
+    "scene": "12",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "捉住我隻手。出左腳，慢慢嚟。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "抓紧我的手！先迈左脚，慢点。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Take my hand. Left foot first. Easy."
+      }
+    }
+  },
+  {
+    "id": "12-04d",
+    "scene": "12",
+    "voices": {
+      "yue-HK": {
+        "role": "阿基",
+        "text": "阿樂，睇吓。張工紙仲喺度。"
+      },
+      "cmn-Hans": {
+        "role": "阿基",
+        "text": "阿乐，你看，工单还在。"
+      },
+      "en": {
+        "role": "Kei",
+        "text": "Look, Lok. I've still got the time sheet."
+      }
+    }
+  },
+  {
+    "id": "12-05",
+    "scene": "12",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "四個上咗岸。兩個仲喺度。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "四个上岸了。里头还有两个人！"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "Four ashore. Two still in there."
+      }
+    }
+  },
+  {
+    "id": "12-06",
+    "scene": "12",
+    "voices": {
+      "yue-HK": {
+        "role": "細威",
+        "text": "我跟船返去。阿樂認得我把聲。"
+      },
+      "cmn-Hans": {
+        "role": "细威",
+        "text": "我跟船回去！阿乐听得出我的声音。"
+      },
+      "en": {
+        "role": "Wai",
+        "text": "I’m going back with you. Lok knows my voice."
+      }
+    }
+  },
+  {
+    "id": "12-07",
+    "scene": "12",
+    "voices": {
+      "yue-HK": {
+        "role": "阿樂",
+        "text": "阿哥？我以為你唔嚟喇。"
+      },
+      "cmn-Hans": {
+        "role": "阿乐",
+        "text": "哥？我还以为你不来了。"
+      },
+      "en": {
+        "role": "Lok",
+        "text": "Wai? I thought you weren’t coming."
+      }
+    }
+  },
+  {
+    "id": "12-08",
+    "scene": "12",
+    "voices": {
+      "yue-HK": {
+        "role": "細威",
+        "text": "我落船嗰陣，聽到你敲。"
+      },
+      "cmn-Hans": {
+        "role": "细威",
+        "text": "我下船的时候，听见你在敲。"
+      },
+      "en": {
+        "role": "Wai",
+        "text": "I heard you knocking when I got off the boat."
+      }
+    }
+  },
+  {
+    "id": "12-09",
+    "scene": "12",
+    "voices": {
+      "yue-HK": {
+        "role": "阿樂",
+        "text": "唔係我。基哥敲到隻手都腫晒。"
+      },
+      "cmn-Hans": {
+        "role": "阿乐",
+        "text": "不是我。基哥的手都敲肿了。"
+      },
+      "en": {
+        "role": "Lok",
+        "text": "That was Kei. Look what it did to his hand."
+      }
+    }
+  },
+  {
+    "id": "12-10",
+    "scene": "12",
+    "voices": {
+      "yue-HK": {
+        "role": "阿基",
+        "text": "你哋開咗船，我都仲敲緊。"
+      },
+      "cmn-Hans": {
+        "role": "阿基",
+        "text": "你们的船都开走了，我还在敲。"
+      },
+      "en": {
+        "role": "Kei",
+        "text": "I kept knocking after your boat left."
+      }
+    }
+  },
+  {
+    "id": "12-11",
+    "scene": "12",
+    "voices": {
+      "yue-HK": {
+        "role": "細威",
+        "text": "捉住我，唔使再敲喇。"
+      },
+      "cmn-Hans": {
+        "role": "细威",
+        "text": "抓住我！不用再敲了。"
+      },
+      "en": {
+        "role": "Wai",
+        "text": "Hold on to me. You can stop knocking now."
+      }
+    }
+  },
+  {
+    "id": "12-12",
+    "scene": "12",
+    "voices": {
+      "yue-HK": {
+        "role": "阿基",
+        "text": "張工紙喺我個袋。濕晒，都睇到名。"
+      },
+      "cmn-Hans": {
+        "role": "阿基",
+        "text": "工单在我兜里，湿透了，名字还能看清。"
+      },
+      "en": {
+        "role": "Kei",
+        "text": "The sheet’s in my pocket. It’s soaked. You can still read the names."
+      }
+    }
+  },
+  {
+    "id": "13-01",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "添哥",
+        "text": "阿威，張工紙俾我睇吓。"
+      },
+      "cmn-Hans": {
+        "role": "添哥",
+        "text": "阿威，让我看看工单。"
+      },
+      "en": {
+        "role": "Tim",
+        "text": "Wai, let me see that time sheet."
+      }
+    }
+  },
+  {
+    "id": "13-02",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "細威",
+        "text": "你連我細佬個名都唔認。"
+      },
+      "cmn-Hans": {
+        "role": "细威",
+        "text": "你连我弟弟的名字都不认！"
+      },
+      "en": {
+        "role": "Wai",
+        "text": "You won’t even count my brother."
+      }
+    }
+  },
+  {
+    "id": "13-03",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "添哥",
+        "text": "張紙畀我，咪當佢冇嚟過。"
+      },
+      "cmn-Hans": {
+        "role": "添哥",
+        "text": "单子给我，就当他没来过。"
+      },
+      "en": {
+        "role": "Tim",
+        "text": "Give me the slip. He was never here."
+      }
+    }
+  },
+  {
+    "id": "13-04",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "阿樂",
+        "text": "媽知唔知？"
+      },
+      "cmn-Hans": {
+        "role": "阿乐",
+        "text": "妈知道了？"
+      },
+      "en": {
+        "role": "Lok",
+        "text": "Does Mum know?"
+      }
+    }
+  },
+  {
+    "id": "13-05",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "細威",
+        "text": "知。"
+      },
+      "cmn-Hans": {
+        "role": "细威",
+        "text": "知道了。"
+      },
+      "en": {
+        "role": "Wai",
+        "text": "Yes."
+      }
+    }
+  },
+  {
+    "id": "13-06",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "阿樂",
+        "text": "咁你今晚返唔返嚟？"
+      },
+      "cmn-Hans": {
+        "role": "阿乐",
+        "text": "那你今晚还回家吗？"
+      },
+      "en": {
+        "role": "Lok",
+        "text": "Are you coming home tonight?"
+      }
+    }
+  },
+  {
+    "id": "13-06a",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "細威",
+        "text": "返。你瞓入面，我瞓出面。"
+      },
+      "cmn-Hans": {
+        "role": "细威",
+        "text": "回家。你睡里边，我睡外边。"
+      },
+      "en": {
+        "role": "Wai",
+        "text": "I am. You take the inside. I’ll sleep by the edge."
+      }
+    }
+  },
+  {
+    "id": "13-06b",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "阿樂",
+        "text": "你唔好又逼我落床。"
+      },
+      "cmn-Hans": {
+        "role": "阿乐",
+        "text": "可别又把我挤下床了。"
+      },
+      "en": {
+        "role": "Lok",
+        "text": "Just don’t shove me out of bed again."
+      }
+    }
+  },
+  {
+    "id": "13-07",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "細威",
+        "text": "妳著咩？"
+      },
+      "cmn-Hans": {
+        "role": "细威",
+        "text": "那你穿什么？"
+      },
+      "en": {
+        "role": "Wai",
+        "text": "What’ll you wear?"
+      }
+    }
+  },
+  {
+    "id": "13-08",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "我舖頭有。你返邊度？"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "店里还有。你回哪儿？"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "I’ve got another pair. Where are you headed?"
+      }
+    }
+  },
+  {
+    "id": "13-09",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "細威",
+        "text": "返屋企。"
+      },
+      "cmn-Hans": {
+        "role": "细威",
+        "text": "回家。"
+      },
+      "en": {
+        "role": "Wai",
+        "text": "Home."
+      }
+    }
+  },
+  {
+    "id": "13-10",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "琴姐",
+        "text": "今日下晝，七號梯。我預埋對水靴畀你。"
+      },
+      "cmn-Hans": {
+        "role": "琴姐",
+        "text": "今天下午，七号梯。我给你留双水靴。"
+      },
+      "en": {
+        "role": "Kam",
+        "text": "This afternoon. Steps seven. I’ll have boots for you."
+      }
+    }
+  },
+  {
+    "id": "13-11",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "妳救咗人，我記得。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "你救了人，我记着呢。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "You got people out. I won’t forget."
+      }
+    }
+  },
+  {
+    "id": "13-12",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "琴姐",
+        "text": "咁就好。張約，你睇埋背脊。"
+      },
+      "cmn-Hans": {
+        "role": "琴姐",
+        "text": "那就好。合同背面也看看。"
+      },
+      "en": {
+        "role": "Kam",
+        "text": "Good. Read the back as well."
+      }
+    }
+  },
+  {
+    "id": "13-13",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "阿鋒",
+        "text": "佢叫我停。我聽到。"
+      },
+      "cmn-Hans": {
+        "role": "阿锋",
+        "text": "他喊我停车，我听见了。"
+      },
+      "en": {
+        "role": "Fung",
+        "text": "He told me to stop. I heard him."
+      }
+    }
+  },
+  {
+    "id": "13-14",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "咁你點解仲退？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "那你怎么还往后倒？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Then why did you keep reversing?"
+      }
+    }
+  },
+  {
+    "id": "13-15",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "阿鋒",
+        "text": "我以為佢會避。"
+      },
+      "cmn-Hans": {
+        "role": "阿锋",
+        "text": "我以为……他会躲开。"
+      },
+      "en": {
+        "role": "Fung",
+        "text": "I thought he’d move."
+      }
+    }
+  },
+  {
+    "id": "13-16",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "阿鋒",
+        "text": "最後嗰個係幾多？"
+      },
+      "cmn-Hans": {
+        "role": "阿锋",
+        "text": "最后一位是几？"
+      },
+      "en": {
+        "role": "Fung",
+        "text": "What’s the last one?"
+      }
+    }
+  },
+  {
+    "id": "13-17",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "八。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "八。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Eight."
+      }
+    }
+  },
+  {
+    "id": "13-18",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "阿鋒",
+        "text": "我知。我打過畀你。"
+      },
+      "cmn-Hans": {
+        "role": "阿锋",
+        "text": "我知道。我给你打过电话。"
+      },
+      "en": {
+        "role": "Fung",
+        "text": "I know. I rang you."
+      }
+    }
+  },
+  {
+    "id": "13-19",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "你信唔信我？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "你还信我吗？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Do you believe me?"
+      }
+    }
+  },
+  {
+    "id": "13-20",
+    "scene": "13",
+    "voices": {
+      "yue-HK": {
+        "role": "阿鋒",
+        "text": "行啦。班車走喇。"
+      },
+      "cmn-Hans": {
+        "role": "阿锋",
+        "text": "走吧，车要开了。"
+      },
+      "en": {
+        "role": "Fung",
+        "text": "Come on. We’ll miss the bus."
+      }
+    }
+  },
+  {
+    "id": "14-01",
+    "scene": "14",
+    "voices": {
+      "yue-HK": {
+        "role": "阿玲",
+        "text": "伯母問你今晚返唔返去食飯。"
+      },
+      "cmn-Hans": {
+        "role": "阿玲",
+        "text": "你妈问你，晚上回不回家吃饭？"
+      },
+      "en": {
+        "role": "Ling",
+        "text": "Your mum wants to know if you’re home for dinner."
+      }
+    }
+  },
+  {
+    "id": "14-02",
+    "scene": "14",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "妳同佢講，唔使等。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "跟她说，别等我了。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Tell her not to wait."
+      }
+    }
+  },
+  {
+    "id": "14-03",
+    "scene": "14",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "唔係。幫我留碗湯。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "哎，等等。让她给我留碗汤吧。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Hang on. Ask her to save me some soup."
+      }
+    }
+  },
+  {
+    "id": "E1-01",
+    "scene": "E1",
+    "voices": {
+      "yue-HK": {
+        "role": "娟姐",
+        "text": "有落，唔該。"
+      },
+      "cmn-Hans": {
+        "role": "娟姐",
+        "text": "师傅，前面下。"
+      },
+      "en": {
+        "role": "Kuen",
+        "text": "Next stop, please."
+      }
+    }
+  },
+  {
+    "id": "E1-02",
+    "scene": "E1",
+    "voices": {
+      "yue-HK": {
+        "role": "娟姐",
+        "text": "阿遠。前面有落。"
+      },
+      "cmn-Hans": {
+        "role": "娟姐",
+        "text": "阿远，前面有人下车。"
+      },
+      "en": {
+        "role": "Kuen",
+        "text": "Yuan. This is my stop."
+      }
+    }
+  },
+  {
+    "id": "E1-03",
+    "scene": "E1",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "今日唔收錢。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "今天不收钱。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "No charge today."
+      }
+    }
+  },
+  {
+    "id": "E1-04",
+    "scene": "E1",
+    "voices": {
+      "yue-HK": {
+        "role": "娟姐",
+        "text": "邊個話今日？"
+      },
+      "cmn-Hans": {
+        "role": "娟姐",
+        "text": "谁说是今天的？"
+      },
+      "en": {
+        "role": "Kuen",
+        "text": "Who said it was for today?"
+      }
+    }
+  },
+  {
+    "id": "E1-05",
+    "scene": "E1",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "嗰晚都冇開到車。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "可那天车都没开出去。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "We didn’t even pull away that night."
+      }
+    }
+  },
+  {
+    "id": "E1-06",
+    "scene": "E1",
+    "voices": {
+      "yue-HK": {
+        "role": "娟姐",
+        "text": "你嚟咗吖嘛。"
+      },
+      "cmn-Hans": {
+        "role": "娟姐",
+        "text": "可你来了。"
+      },
+      "en": {
+        "role": "Kuen",
+        "text": "You turned up."
+      }
+    }
+  },
+  {
+    "id": "E1-07",
+    "scene": "E1",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "妳嗰份呢？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "那你那份呢？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Where’s yours?"
+      }
+    }
+  },
+  {
+    "id": "E2-01",
+    "scene": "E2",
+    "voices": {
+      "yue-HK": {
+        "role": "細威",
+        "text": "琴姐話，綁住就有工開。"
+      },
+      "cmn-Hans": {
+        "role": "细威",
+        "text": "琴姐说，系上就有活儿干。"
+      },
+      "en": {
+        "role": "Wai",
+        "text": "Kam says I’ve got work if I leave that on."
+      }
+    }
+  },
+  {
+    "id": "E2-02",
+    "scene": "E2",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "咁你拆咗佢？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "那你怎么又解开了？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "So why take it off?"
+      }
+    }
+  },
+  {
+    "id": "E2-03",
+    "scene": "E2",
+    "voices": {
+      "yue-HK": {
+        "role": "細威",
+        "text": "我聽日要陪佢返學。"
+      },
+      "cmn-Hans": {
+        "role": "细威",
+        "text": "明天我得陪他去上学。"
+      },
+      "en": {
+        "role": "Wai",
+        "text": "I’m walking him to school tomorrow."
+      }
+    }
+  },
+  {
+    "id": "E3-01",
+    "scene": "E3",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "寫住先。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "先记账吧。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Put it on my tab."
+      }
+    }
+  },
+  {
+    "id": "E3-02",
+    "scene": "E3",
+    "voices": {
+      "yue-HK": {
+        "role": "阿棠",
+        "text": "十二個半。"
+      },
+      "cmn-Hans": {
+        "role": "阿棠",
+        "text": "十二块五。"
+      },
+      "en": {
+        "role": "Tong",
+        "text": "Twelve fifty."
+      }
+    }
+  },
+  {
+    "id": "C0-01",
+    "scene": "C0",
+    "voices": {
+      "yue-HK": {
+        "role": "阿媽",
+        "text": "今次記得帶鎖匙喇？"
+      },
+      "cmn-Hans": {
+        "role": "妈妈",
+        "text": "这回记得带钥匙了？"
+      },
+      "en": {
+        "role": "Mum",
+        "text": "Remembered your key this time?"
+      }
+    }
+  },
+  {
+    "id": "C0-02",
+    "scene": "C0",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "嗯。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "带了，在兜里呢。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Mm."
+      }
+    }
+  },
+  {
+    "id": "C0-03",
+    "scene": "C0",
+    "voices": {
+      "yue-HK": {
+        "role": "阿媽",
+        "text": "咁點解企喺門口？"
+      },
+      "cmn-Hans": {
+        "role": "妈妈",
+        "text": "那你怎么还站门口？"
+      },
+      "en": {
+        "role": "Mum",
+        "text": "Then why are you still in the doorway?"
+      }
+    }
+  },
+  {
+    "id": "C1-01",
+    "scene": "C1",
+    "voices": {
+      "yue-HK": {
+        "role": "阿媽",
+        "text": "阿遠，樓下有人搵你。"
+      },
+      "cmn-Hans": {
+        "role": "妈妈",
+        "text": "阿远，楼下有人找你！"
+      },
+      "en": {
+        "role": "Mum",
+        "text": "Yuan. Someone downstairs wants you."
+      }
+    }
+  },
+  {
+    "id": "C1-02",
+    "scene": "C1",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠隔房",
+        "text": "邊個？"
+      },
+      "cmn-Hans": {
+        "role": "阿远隔着房门",
+        "text": "谁啊？"
+      },
+      "en": {
+        "role": "Yuan, off",
+        "text": "Who is it?"
+      }
+    }
+  },
+  {
+    "id": "C1-03",
+    "scene": "C1",
+    "voices": {
+      "yue-HK": {
+        "role": "阿媽",
+        "text": "佢問你架車仲有冇位。"
+      },
+      "cmn-Hans": {
+        "role": "妈妈",
+        "text": "问你车上还有没有空位。"
+      },
+      "en": {
+        "role": "Mum",
+        "text": "Wants to know if you’ve got room for one more."
+      }
+    }
+  },
+  {
+    "id": "S1-01",
+    "scene": "S1",
+    "voices": {
+      "yue-HK": {
+        "role": "老周",
+        "text": "架車個轆唔郁，換過架先。"
+      },
+      "cmn-Hans": {
+        "role": "老周",
+        "text": "这辆轮子都不转了，换一辆吧。"
+      },
+      "en": {
+        "role": "Chow",
+        "text": "The wheels stick. Let’s swap it."
+      }
+    }
+  },
+  {
+    "id": "S1-02",
+    "scene": "S1",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "佢鍾意呢架。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "她就喜欢这辆。"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "She likes this one."
+      }
+    }
+  },
+  {
+    "id": "S1-03",
+    "scene": "S1",
+    "voices": {
+      "yue-HK": {
+        "role": "老周",
+        "text": "點解？"
+      },
+      "cmn-Hans": {
+        "role": "老周",
+        "text": "为什么？"
+      },
+      "en": {
+        "role": "Chow",
+        "text": "Why?"
+      }
+    }
+  },
+  {
+    "id": "S2-01",
+    "scene": "S2",
+    "voices": {
+      "yue-HK": {
+        "role": "婆婆",
+        "text": "紅豆沙，陳皮要唔要？"
+      },
+      "cmn-Hans": {
+        "role": "婆婆",
+        "text": "红豆沙，加不加陈皮？"
+      },
+      "en": {
+        "role": "Mrs Chan",
+        "text": "Red bean soup. Dried orange peel?"
+      }
+    }
+  },
+  {
+    "id": "S2-02",
+    "scene": "S2",
+    "voices": {
+      "yue-HK": {
+        "role": "白恤衫",
+        "text": "我同妳講緊個印。"
+      },
+      "cmn-Hans": {
+        "role": "白衬衫",
+        "text": "我说的是这枚章。"
+      },
+      "en": {
+        "role": "White shirt",
+        "text": "We’re talking about your stamp."
+      }
+    }
+  },
+  {
+    "id": "S2-03",
+    "scene": "S2",
+    "voices": {
+      "yue-HK": {
+        "role": "婆婆",
+        "text": "我就係講緊個印。"
+      },
+      "cmn-Hans": {
+        "role": "婆婆",
+        "text": "我说的，就是这枚章。"
+      },
+      "en": {
+        "role": "Mrs Chan",
+        "text": "So am I."
+      }
+    }
+  },
+  {
+    "id": "S3-01",
+    "scene": "S3",
+    "voices": {
+      "yue-HK": {
+        "role": "伴郎",
+        "text": "佢老婆唔識游水㗎喎。"
+      },
+      "cmn-Hans": {
+        "role": "伴郎",
+        "text": "他老婆压根不会游泳。"
+      },
+      "en": {
+        "role": "Best man",
+        "text": "His wife can’t swim."
+      }
+    }
+  },
+  {
+    "id": "S3-02",
+    "scene": "S3",
+    "voices": {
+      "yue-HK": {
+        "role": "另一把声音",
+        "text": "佢老公都唔識。"
+      },
+      "cmn-Hans": {
+        "role": "另一个伴郎",
+        "text": "她老公也不会。"
+      },
+      "en": {
+        "role": "Another usher",
+        "text": "Neither can her husband."
+      }
+    }
+  },
+  {
+    "id": "S3-03",
+    "scene": "S3",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "咁邊個識？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "那谁会？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "So who can?"
+      }
+    }
+  },
+  {
+    "id": "S3-04",
+    "scene": "S3",
+    "voices": {
+      "yue-HK": {
+        "role": "录音里的新郎",
+        "text": "多謝救生員阿珍。"
+      },
+      "cmn-Hans": {
+        "role": "录音里的新郎",
+        "text": "谢谢救生员阿珍！"
+      },
+      "en": {
+        "role": "Groom on tape",
+        "text": "And thank you, Jan, our lifeguard."
+      }
+    }
+  },
+  {
+    "id": "S4-01",
+    "scene": "S4",
+    "voices": {
+      "yue-HK": {
+        "role": "阿媽",
+        "text": "我叫妳閂好道門啫。"
+      },
+      "cmn-Hans": {
+        "role": "妈妈",
+        "text": "妈是让你把门关好。"
+      },
+      "en": {
+        "role": "Mother",
+        "text": "I only said to keep the door shut."
+      }
+    }
+  },
+  {
+    "id": "S4-02",
+    "scene": "S4",
+    "voices": {
+      "yue-HK": {
+        "role": "阿姐",
+        "text": "我閂咗。仲拎埋鎖匙。"
+      },
+      "cmn-Hans": {
+        "role": "姐姐",
+        "text": "我关好了，钥匙也带了。"
+      },
+      "en": {
+        "role": "Girl",
+        "text": "I did. Brought the key, too."
+      }
+    }
+  },
+  {
+    "id": "S5-01",
+    "scene": "S5",
+    "voices": {
+      "yue-HK": {
+        "role": "林伯",
+        "text": "嗰面花咗，唔好播。"
+      },
+      "cmn-Hans": {
+        "role": "林伯",
+        "text": "那面划了，别放！"
+      },
+      "en": {
+        "role": "Lin",
+        "text": "That side’s scratched. Leave it."
+      }
+    }
+  },
+  {
+    "id": "S5-02",
+    "scene": "S5",
+    "voices": {
+      "yue-HK": {
+        "role": "唱片里的男声",
+        "text": "阿蓮，扮瞓冇用㗎。"
+      },
+      "cmn-Hans": {
+        "role": "唱片里的男声",
+        "text": "阿莲，装睡可赖不了账。"
+      },
+      "en": {
+        "role": "Voice on the record",
+        "text": "Pretending to be asleep won’t pay the bill, Lian."
+      }
+    }
+  },
+  {
+    "id": "S5-03",
+    "scene": "S5",
+    "voices": {
+      "yue-HK": {
+        "role": "阿蓮",
+        "text": "嗰餐明明你生日。"
+      },
+      "cmn-Hans": {
+        "role": "阿莲",
+        "text": "可那天明明是你过生日。"
+      },
+      "en": {
+        "role": "Lian",
+        "text": "It was your birthday, if you remember."
+      }
+    }
+  },
+  {
+    "id": "S5-04",
+    "scene": "S5",
+    "voices": {
+      "yue-HK": {
+        "role": "两把声音",
+        "text": "我生日要我畀？"
+      },
+      "cmn-Hans": {
+        "role": "两人同声",
+        "text": "我过生日，还得我掏钱？"
+      },
+      "en": {
+        "role": "Both voices",
+        "text": "I have to pay on my birthday?"
+      }
+    }
+  },
+  {
+    "id": "S6-01",
+    "scene": "S6",
+    "voices": {
+      "yue-HK": {
+        "role": "少年",
+        "text": "差一個。"
+      },
+      "cmn-Hans": {
+        "role": "少年",
+        "text": "还少一个。"
+      },
+      "en": {
+        "role": "Boy",
+        "text": "Still one short."
+      }
+    }
+  },
+  {
+    "id": "S6-02",
+    "scene": "S6",
+    "voices": {
+      "yue-HK": {
+        "role": "細威",
+        "text": "加埋隻蛋，啱啱好。"
+      },
+      "cmn-Hans": {
+        "role": "细威",
+        "text": "算上鸡蛋，正好。"
+      },
+      "en": {
+        "role": "Wai",
+        "text": "That covers the egg as well."
+      }
+    }
+  },
+  {
+    "id": "S6-03",
+    "scene": "S6",
+    "voices": {
+      "yue-HK": {
+        "role": "少年",
+        "text": "差一個人同我講對唔住。"
+      },
+      "cmn-Hans": {
+        "role": "少年",
+        "text": "少一个跟我说对不起的人。"
+      },
+      "en": {
+        "role": "Boy",
+        "text": "I’m short one person saying sorry."
+      }
+    }
+  },
+  {
+    "id": "S6-04",
+    "scene": "S6",
+    "voices": {
+      "yue-HK": {
+        "role": "細威",
+        "text": "對唔住。係我踩爛嘅。"
+      },
+      "cmn-Hans": {
+        "role": "细威",
+        "text": "对不起。饭盒是我踩坏的。"
+      },
+      "en": {
+        "role": "Wai",
+        "text": "I’m sorry. I crushed it."
+      }
+    }
+  },
+  {
+    "id": "W1-01",
+    "scene": "W1",
+    "voices": {
+      "yue-HK": {
+        "role": "海叔",
+        "text": "阿遠，支電筒照低啲。我睇唔到條纜。"
+      },
+      "cmn-Hans": {
+        "role": "海叔",
+        "text": "阿远，往下照！我看不清这根绳子。"
+      },
+      "en": {
+        "role": "Hai",
+        "text": "Down a bit, Yuan. I can’t see the mooring line."
+      }
+    }
+  },
+  {
+    "id": "W1-02",
+    "scene": "W1",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "海叔，浮倉嗰邊有人揮衫。"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "海叔，浮仓上有人在挥衣服！"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Hai, someone’s waving a shirt up there."
+      }
+    }
+  },
+  {
+    "id": "W1-03",
+    "scene": "W1",
+    "voices": {
+      "yue-HK": {
+        "role": "海叔",
+        "text": "見到。你嗌佢哋咪跳，我埋去。"
+      },
+      "cmn-Hans": {
+        "role": "海叔",
+        "text": "看见了！让他们别跳，我靠过去！"
+      },
+      "en": {
+        "role": "Hai",
+        "text": "I see them. Tell them not to jump. I’ll pull alongside."
+      }
+    }
+  },
+  {
+    "id": "W2-01",
+    "scene": "W2",
+    "voices": {
+      "yue-HK": {
+        "role": "琴姐",
+        "text": "條拖纜濕晒，隻腳咪踩入個圈度。"
+      },
+      "cmn-Hans": {
+        "role": "琴姐",
+        "text": "拖缆湿透了，脚别踩进绳圈里！"
+      },
+      "en": {
+        "role": "Kam",
+        "text": "Watch your feet. Stay out of that loop."
+      }
+    }
+  },
+  {
+    "id": "W2-02",
+    "scene": "W2",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "琴姐，今轉要幾錢？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "琴姐，这趟收多少钱？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Kam, what do I owe you for this run?"
+      }
+    }
+  },
+  {
+    "id": "W2-03",
+    "scene": "W2",
+    "voices": {
+      "yue-HK": {
+        "role": "琴姐",
+        "text": "收埋啲錢。聽日收咗早更，跟我行轉船。"
+      },
+      "cmn-Hans": {
+        "role": "琴姐",
+        "text": "钱收好。明早下了班，跟我跑趟船。"
+      },
+      "en": {
+        "role": "Kam",
+        "text": "Put it away. Give me a hand after your morning shift."
+      }
+    }
+  },
+  {
+    "id": "W3-01",
+    "scene": "W3",
+    "voices": {
+      "yue-HK": {
+        "role": "祥叔",
+        "text": "見唔見嗰兩支樁？以前條浮橋喺嗰度。"
+      },
+      "cmn-Hans": {
+        "role": "祥叔",
+        "text": "看见那两根木桩没？那儿原来是浮桥。"
+      },
+      "en": {
+        "role": "Cheung",
+        "text": "See those two piles? That’s where the pontoon was."
+      }
+    }
+  },
+  {
+    "id": "W3-02",
+    "scene": "W3",
+    "voices": {
+      "yue-HK": {
+        "role": "阿遠",
+        "text": "咁窄都過到？"
+      },
+      "cmn-Hans": {
+        "role": "阿远",
+        "text": "这么窄，过得去吗？"
+      },
+      "en": {
+        "role": "Yuan",
+        "text": "Can we fit through there?"
+      }
+    }
+  },
+  {
+    "id": "W3-03",
+    "scene": "W3",
+    "voices": {
+      "yue-HK": {
+        "role": "祥叔",
+        "text": "頭先你肯等我。而家到我帶你入去。"
+      },
+      "cmn-Hans": {
+        "role": "祥叔",
+        "text": "刚才你肯等我。这回，换我带你进去。"
+      },
+      "en": {
+        "role": "Cheung",
+        "text": "You waited for me back there. Let me show you the way in."
+      }
+    }
+  }
+]

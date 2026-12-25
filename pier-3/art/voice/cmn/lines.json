@@ -1,0 +1,1965 @@
+{
+  "take00": {
+    "role": "Tong",
+    "say": "阿远，再不喝，奶茶真凉了。",
+    "direction": "亲切带笑，叫住熟客",
+    "id": "A01-01",
+    "variant": 0
+  },
+  "take01": {
+    "role": "Yuan",
+    "say": "打包吧，我得赶最后一班船！",
+    "direction": "着急，边喘气边回话",
+    "id": "A01-02",
+    "variant": 2
+  },
+  "take02": {
+    "role": "Tong",
+    "say": "别赶了，三号码头停航了。",
+    "direction": "收起玩笑，赶紧提醒",
+    "id": "A01-03",
+    "variant": 0
+  },
+  "take03": {
+    "role": "Yuan",
+    "say": "啊？我妈还等我吃饭呢。",
+    "direction": "一下子愣住了，担心又无奈",
+    "id": "A01-04",
+    "variant": 0
+  },
+  "take04": {
+    "role": "Tong",
+    "say": "引航灯又灭了。你问问海叔。",
+    "direction": "低声认真解释",
+    "id": "A01-05",
+    "variant": 0
+  },
+  "take05": {
+    "role": "Tong",
+    "say": "票先留着。我给你妈打个电话。",
+    "direction": "语气柔和，安慰他",
+    "id": "A01-06",
+    "variant": 0
+  },
+  "take06": {
+    "role": "Hai",
+    "say": "脚底下滑！刚卸了一车冰。",
+    "direction": "大声提醒，关心",
+    "id": "A02-01",
+    "variant": 0
+  },
+  "take07": {
+    "role": "Yuan",
+    "say": "海叔，保险丝怎么又断了？",
+    "direction": "半信半疑地追问",
+    "id": "A02-02",
+    "variant": 3
+  },
+  "take08": {
+    "role": "Hai",
+    "say": "这星期都烧三根了。你闻闻。",
+    "direction": "疲惫压低声音",
+    "id": "A02-03",
+    "variant": 2
+  },
+  "take09": {
+    "role": "Yuan",
+    "say": "有股焦味。上回你说是受潮。",
+    "direction": "质疑",
+    "id": "A02-04",
+    "variant": 0
+  },
+  "take10": {
+    "role": "Hai",
+    "say": "昨晚那通电话，我给录下来了。",
+    "direction": "压低声音，神秘",
+    "id": "A02-05",
+    "variant": 0
+  },
+  "take11": {
+    "role": "Hai",
+    "say": "带子在楼上，旁边有二十块。",
+    "direction": "说得清楚，交代",
+    "id": "A02-06",
+    "variant": 0
+  },
+  "take12": {
+    "role": "Hai",
+    "say": "去林伯那儿买根原装的。",
+    "direction": "叮嘱",
+    "id": "A02-07",
+    "variant": 1,
+    "read": "去林伯那儿[m][ǎi]根原装的。"
+  },
+  "take13": {
+    "role": "Ling",
+    "say": "七号临时线，只借到天亮。",
+    "direction": "低声急促",
+    "id": "A03-01",
+    "variant": 0
+  },
+  "take14": {
+    "role": "Ling",
+    "say": "西港车队，听到请回九三台。",
+    "direction": "电台呼叫，沉着清晰，咬字清楚",
+    "id": "A03-02",
+    "variant": 4
+  },
+  "take15": {
+    "role": "Yuan",
+    "say": "海叔，你倒是说借给谁了？",
+    "direction": "急着追问",
+    "id": "A03-03",
+    "variant": 1,
+    "read": "[h][ǎi][sh][ū]，你倒是说借给谁了？"
+  },
+  "take16": {
+    "role": "Lin",
+    "say": "海叔又让你来买保险丝？",
+    "direction": "熟络地打趣",
+    "id": "A04-01",
+    "variant": 0
+  },
+  "take17": {
+    "role": "Yuan",
+    "say": "嗯。楼上那台收音机还好使吗？",
+    "direction": "边想边问",
+    "id": "A04-02",
+    "variant": 0
+  },
+  "take18": {
+    "role": "Lin",
+    "say": "比我耳朵好使！你找哪个台？",
+    "direction": "自豪地笑着说",
+    "id": "A04-03",
+    "variant": 0
+  },
+  "take19": {
+    "role": "Yuan",
+    "say": "九三，西港车队。",
+    "direction": "简短确认",
+    "id": "A04-04",
+    "variant": 0
+  },
+  "take20": {
+    "role": "Lin",
+    "say": "慢点拧，多一格就全是杂音。",
+    "direction": "耐心提醒",
+    "id": "A04-05",
+    "variant": 0
+  },
+  "take21": {
+    "role": "Yuan",
+    "say": "九三台，这旋钮也太松了。",
+    "direction": "轻声抱怨",
+    "id": "A04-06",
+    "variant": 1
+  },
+  "take22": {
+    "role": "Yuan",
+    "say": "亮了！那根临时线总算拆了。",
+    "direction": "松一口气",
+    "id": "A05-01",
+    "variant": 0
+  },
+  "take23": {
+    "role": "Yuan",
+    "say": "七号铅封……西港的章？",
+    "direction": "小声读字，突然明白",
+    "id": "A05-02",
+    "variant": 0
+  },
+  "take24": {
+    "role": "Yuan",
+    "say": "借电的是北角冷库？",
+    "direction": "惊讶",
+    "id": "A06-01",
+    "variant": 0
+  },
+  "take25": {
+    "role": "Yuan",
+    "say": "海叔签的。说好就借一晚上。",
+    "direction": "难以置信",
+    "id": "A06-02",
+    "variant": 1,
+    "read": "[h][ǎi][sh][ū]签的。说好就借一晚上。"
+  },
+  "take26": {
+    "role": "Yuan",
+    "say": "怎么没填车牌号？",
+    "direction": "疑惑地问",
+    "id": "A06-03",
+    "variant": 0
+  },
+  "take27": {
+    "role": "Yuan",
+    "say": "不行，我得去冷库看看。",
+    "direction": "下定决心",
+    "id": "A06-04",
+    "variant": 0
+  },
+  "take28": {
+    "role": "Yuan",
+    "say": "电表不转了。门缝还在滴水。",
+    "direction": "压低声音",
+    "id": "A08-01",
+    "variant": 0
+  },
+  "take29": {
+    "role": "Yuan",
+    "say": "送发电机的车就没来过。",
+    "direction": "意识到事情不对",
+    "id": "A08-02",
+    "variant": 0
+  },
+  "take30": {
+    "role": "Yuan",
+    "say": "喂，西港吗？我去拉发电机。",
+    "direction": "急促地打电话",
+    "id": "A08-03",
+    "variant": 2
+  },
+  "take31": {
+    "role": "Ling",
+    "say": "到北场报七号。别走海边那条。",
+    "direction": "焦急提醒",
+    "id": "A08-04",
+    "variant": 0
+  },
+  "take32": {
+    "role": "Yuan",
+    "say": "知道了，我走坡口。",
+    "direction": "爽快",
+    "id": "A08-05",
+    "variant": 0
+  },
+  "take33": {
+    "role": "Tong",
+    "say": "幸亏你来得快，鱼没给退回来。",
+    "direction": "松一口气",
+    "id": "A10-01",
+    "variant": 0
+  },
+  "take34": {
+    "role": "Yuan",
+    "say": "可车队说，昨晚就备好货了。",
+    "direction": "疑惑",
+    "id": "A10-02",
+    "variant": 0
+  },
+  "take35": {
+    "role": "Tong",
+    "say": "海叔跟我说了，他勾的是自提。",
+    "direction": "低声说出真相",
+    "id": "A10-03",
+    "variant": 0
+  },
+  "take36": {
+    "role": "Yuan",
+    "say": "怪不得没写车牌号。",
+    "direction": "恍然大悟",
+    "id": "A10-04",
+    "variant": 0
+  },
+  "take37": {
+    "role": "Tong",
+    "say": "租金只够付到明早。钱没了。",
+    "direction": "发愁",
+    "id": "A10-07",
+    "variant": 0
+  },
+  "take38": {
+    "role": "Yuan",
+    "say": "钱拿去拉专线，冷库怎么办？",
+    "direction": "为难地问",
+    "id": "A10-08",
+    "variant": 0
+  },
+  "take39": {
+    "role": "Tong",
+    "say": "借隔壁的冰柜，少进点货。",
+    "direction": "平静叮嘱",
+    "id": "A10-09",
+    "variant": 0
+  },
+  "take40": {
+    "role": "Tong",
+    "say": "要不买下发电机，码头轮班守。",
+    "direction": "冷静",
+    "id": "A10-10",
+    "variant": 0
+  },
+  "take41": {
+    "role": "Yuan",
+    "say": "来，两张报价单摆一块儿看看。",
+    "direction": "冷静",
+    "id": "A10-11",
+    "variant": 0
+  },
+  "take42": {
+    "role": "Yuan",
+    "say": "海叔，下回看清了再签。",
+    "direction": "急切",
+    "id": "A12-01",
+    "variant": 1,
+    "read": "[h][ǎi][sh][ū]，下回看清了再签。"
+  },
+  "take43": {
+    "role": "Hai",
+    "say": "那会儿我抱着冰，满手都是水。",
+    "direction": "坚决",
+    "id": "A12-02",
+    "variant": 0
+  },
+  "take44": {
+    "role": "Hai",
+    "say": "是我勾错了。来，单子给我。",
+    "direction": "疲惫地认错",
+    "id": "A12-03",
+    "variant": 0
+  },
+  "take45": {
+    "role": "Yuan",
+    "say": "编号没错。单子放收件箱里？",
+    "direction": "确认，轻声问",
+    "id": "A12-07",
+    "variant": 6,
+    "read": "编号没错。[d][ān]子放收件箱里？"
+  },
+  "take46": {
+    "role": "Ling",
+    "say": "对，自己那份可收好了。",
+    "direction": "干脆利落",
+    "id": "A12-08",
+    "variant": 0
+  },
+  "take47": {
+    "role": "Hai",
+    "say": "明早拉线。今晚我守到末班船。",
+    "direction": "认真承诺",
+    "id": "A12-04",
+    "variant": 0
+  },
+  "take48": {
+    "role": "Hai",
+    "say": "车坏了就来，修车算我的。",
+    "direction": "和蔼地说",
+    "id": "A12-05",
+    "variant": 0
+  },
+  "take49": {
+    "role": "Tong",
+    "say": "阿远，靠窗的票给你留着呢！",
+    "direction": "开心，带笑意",
+    "id": "A12-06",
+    "variant": 0
+  },
+  "take50": {
+    "role": "Yuan",
+    "say": "粉红色那张，我收好了。",
+    "direction": "很有把握",
+    "id": "A12-09",
+    "variant": 0
+  },
+  "take51": {
+    "role": "Ling",
+    "say": "鱼市包你的车，每趟多给十八。",
+    "direction": "爽快",
+    "id": "A12-10",
+    "variant": 0
+  },
+  "take52": {
+    "role": "Tong",
+    "say": "快上船！你妈给你留了汤。",
+    "direction": "喜悦，催促",
+    "id": "A12-11",
+    "variant": 0
+  },
+  "take53": {
+    "role": "Ling",
+    "say": "九三收到。先别送电！",
+    "direction": "紧张地提醒",
+    "id": "A04-07",
+    "variant": 2
+  },
+  "take54": {
+    "role": "Yuan",
+    "say": "我在林伯店里。七号怎么了？",
+    "direction": "焦急地问",
+    "id": "A04-08",
+    "variant": 0
+  },
+  "take55": {
+    "role": "Ling",
+    "say": "冷机一开就跳闸，先把线断了。",
+    "direction": "迅速交代",
+    "id": "A04-09",
+    "variant": 0
+  },
+  "take56": {
+    "role": "Yuan",
+    "say": "好，先断临时线，再换保险丝。",
+    "direction": "果断",
+    "id": "A04-10",
+    "variant": 0
+  },
+  "take57": {
+    "role": "Yuan",
+    "say": "单子是你签的。车呢？",
+    "direction": "强压着怒气质问",
+    "id": "A07-01",
+    "variant": 1,
+    "read": "[d][ān]子是你签的。车呢？"
+  },
+  "take58": {
+    "role": "Hai",
+    "say": "你看最底下……我勾的哪一格？",
+    "direction": "低声犹豫",
+    "id": "A07-02",
+    "variant": 0
+  },
+  "take59": {
+    "role": "Yuan",
+    "say": "自提？你以为人家给送过来？",
+    "direction": "恍然大悟",
+    "id": "A07-03",
+    "variant": 0
+  },
+  "take60": {
+    "role": "Hai",
+    "say": "可不是嘛。我等车，车队等我。",
+    "direction": "自嘲地叹气",
+    "id": "A07-04",
+    "variant": 0
+  },
+  "shift001": {
+    "role": "Mum",
+    "say": "钥匙带了没？",
+    "direction": "隔着门提高嗓门叮嘱",
+    "id": "A13-01",
+    "variant": 0
+  },
+  "shift002": {
+    "role": "Yuan",
+    "say": "带了……落家里了。",
+    "direction": "先随口应声忽然愣住",
+    "id": "A13-02",
+    "variant": 0
+  },
+  "shift003": {
+    "role": "Fung",
+    "say": "收车的时候，座椅往前挪两格。",
+    "direction": "熟人间随口提醒",
+    "id": "01-01",
+    "variant": 0
+  },
+  "shift004": {
+    "role": "Yuan",
+    "say": "你腿短，还赖我啊？",
+    "direction": "笑着挤兑老朋友",
+    "id": "01-02",
+    "variant": 0
+  },
+  "shift005": {
+    "role": "Fung",
+    "say": "行，明早你别来开了。",
+    "direction": "佯装生气开玩笑",
+    "id": "01-03",
+    "variant": 0
+  },
+  "shift006": {
+    "role": "Hai",
+    "say": "行了，就当它多谢你一声。",
+    "direction": "宽厚地调侃",
+    "id": "01-04",
+    "variant": 0
+  },
+  "shift007": {
+    "role": "Ling",
+    "say": "三七一，西堤撞人了！",
+    "direction": "对着对讲机焦急地喊话",
+    "id": "01-05",
+    "variant": 0
+  },
+  "shift008": {
+    "role": "Ling",
+    "say": "三七一，听见没有？",
+    "direction": "等不到回应提高音量",
+    "id": "01-06",
+    "variant": 0
+  },
+  "shift009": {
+    "role": "Yuan",
+    "say": "我还在冰室门口呢！",
+    "direction": "愣住着急解释",
+    "id": "01-07",
+    "variant": 0
+  },
+  "shift010": {
+    "role": "Kuen",
+    "say": "你往对面看。",
+    "direction": "压低嗓门紧张提醒",
+    "id": "01-08",
+    "variant": 0
+  },
+  "shift011": {
+    "role": "Wing",
+    "say": "你那辆车……右边那盏灯……",
+    "direction": "摔倒后喘着气断断续续",
+    "id": "02-01",
+    "variant": 0
+  },
+  "shift012": {
+    "role": "Yuan",
+    "say": "车先不管。我帮您叫谁来？",
+    "direction": "蹲下安抚老人又着急",
+    "id": "02-02",
+    "variant": 0
+  },
+  "shift013": {
+    "role": "Wing",
+    "say": "叫我女儿。别说我摔了。",
+    "direction": "忍疼小声恳求",
+    "id": "02-03",
+    "variant": 0
+  },
+  "shift014": {
+    "role": "Yuan",
+    "say": "那我怎么跟她说？",
+    "direction": "无奈放轻声音",
+    "id": "02-04",
+    "variant": 0
+  },
+  "shift015": {
+    "role": "Wing",
+    "say": "就说我忘带钥匙了。",
+    "direction": "想了想认真嘱咐",
+    "id": "02-05",
+    "variant": 0
+  },
+  "shift016": {
+    "role": "Daughter",
+    "say": "我在车站看见你了。",
+    "direction": "冷静在确认眼前的人",
+    "id": "02-06",
+    "variant": 0
+  },
+  "shift017": {
+    "role": "Yuan",
+    "say": "撞人的车不是我开的！",
+    "direction": "急于撇清",
+    "id": "02-07",
+    "variant": 0
+  },
+  "shift018": {
+    "role": "Daughter",
+    "say": "我说的，是追车的那个人。",
+    "direction": "放慢语速纠正",
+    "id": "02-08",
+    "variant": 0
+  },
+  "shift019": {
+    "role": "Kin",
+    "say": "你的车我没坐过！",
+    "direction": "隔着门害怕地否认",
+    "id": "03-01",
+    "variant": 0
+  },
+  "shift020": {
+    "role": "Yuan",
+    "say": "给你送饭的。叉烧饭。",
+    "direction": "隔门轻声安抚",
+    "id": "03-02",
+    "variant": 0
+  },
+  "shift021": {
+    "role": "Kin",
+    "say": "那……里头没加葱吧？",
+    "direction": "吞吞吐吐试探",
+    "id": "03-03",
+    "variant": 2
+  },
+  "shift022": {
+    "role": "Kuen",
+    "say": "想听实话？行啊。",
+    "direction": "冷笑压住火",
+    "id": "03-04",
+    "variant": 0
+  },
+  "shift023": {
+    "role": "Kuen",
+    "say": "说出来，这六天的工钱谁给？",
+    "direction": "忍着怒气质问",
+    "id": "03-05",
+    "variant": 0
+  },
+  "shift024": {
+    "role": "Tong",
+    "say": "我也想问呢。",
+    "direction": "接得快又坚定",
+    "id": "03-06",
+    "variant": 0
+  },
+  "shift025": {
+    "role": "Kin",
+    "say": "你不吃葱，跟我换吧。",
+    "direction": "照顾同伴柔声提议",
+    "id": "03-07",
+    "variant": 0
+  },
+  "shift026": {
+    "role": "Lian",
+    "say": "那你吃什么？",
+    "direction": "犹豫轻声问",
+    "id": "03-08",
+    "variant": 0
+  },
+  "shift027": {
+    "role": "Kin",
+    "say": "我吃葱。没葱那份给你叫的。",
+    "direction": "轻轻一笑解释",
+    "id": "03-09",
+    "variant": 0
+  },
+  "shift028": {
+    "role": "Tong",
+    "say": "这顿我请。",
+    "direction": "爽快温柔",
+    "id": "03-10",
+    "variant": 2
+  },
+  "shift029": {
+    "role": "Tong",
+    "say": "前六天的账，一分都不能少。",
+    "direction": "转为认真强调一分",
+    "id": "03-11",
+    "variant": 0
+  },
+  "shift030": {
+    "role": "Kin",
+    "say": "咱们能不能走慢点？",
+    "direction": "压低声音紧张恳求",
+    "id": "03-12",
+    "variant": 0
+  },
+  "shift031": {
+    "role": "Yuan",
+    "say": "你还想让他追上来？",
+    "direction": "急切地反问",
+    "id": "03-13",
+    "variant": 0
+  },
+  "shift032": {
+    "role": "Kin",
+    "say": "我一跑，他就知道我住哪儿了。",
+    "direction": "气息发紧悄声解释",
+    "id": "03-14",
+    "variant": 0
+  },
+  "shift033": {
+    "role": "Tim",
+    "say": "这杯水，多少钱？",
+    "direction": "慢悠悠地试探",
+    "id": "04-01",
+    "variant": 0
+  },
+  "shift034": {
+    "role": "Tong",
+    "say": "点了东西，水就送。",
+    "direction": "客气地招呼",
+    "id": "04-02",
+    "variant": 0
+  },
+  "shift035": {
+    "role": "Tim",
+    "say": "要是我光喝水，不点东西呢？",
+    "direction": "假装随和继续追问",
+    "id": "04-03",
+    "variant": 0
+  },
+  "shift036": {
+    "role": "Tong",
+    "say": "那我请。",
+    "direction": "干脆接话",
+    "id": "04-04",
+    "variant": 0
+  },
+  "shift037": {
+    "role": "Tim",
+    "say": "门口那两位，干脆一块儿请了吧。",
+    "direction": "带笑威胁",
+    "id": "04-05",
+    "variant": 0
+  },
+  "shift038": {
+    "role": "Wai",
+    "say": "谁说我不会算账？",
+    "direction": "不服气地争辩",
+    "id": "04-06",
+    "variant": 0
+  },
+  "shift039": {
+    "role": "Tong",
+    "say": "那上回你欠我多少？",
+    "direction": "含笑反问",
+    "id": "04-07",
+    "variant": 0
+  },
+  "shift040": {
+    "role": "Wai",
+    "say": "十二块五。",
+    "direction": "很有把握",
+    "id": "04-08",
+    "variant": 0
+  },
+  "shift041": {
+    "role": "Tong",
+    "say": "十三。你还加了个蛋。",
+    "direction": "故作严肃后打趣",
+    "id": "04-09",
+    "variant": 0
+  },
+  "shift042": {
+    "role": "Fung",
+    "say": "哎，等等！我这眼镜刚配的。",
+    "direction": "慌张急忙阻止",
+    "id": "05-01",
+    "variant": 0
+  },
+  "shift043": {
+    "role": "Yuan",
+    "say": "撞了人，还有心思配眼镜？",
+    "direction": "压着怒气讽刺",
+    "id": "05-02",
+    "variant": 0
+  },
+  "shift044": {
+    "role": "Fung",
+    "say": "我怕你给我打碎了。",
+    "direction": "心虚地解释",
+    "id": "05-03",
+    "variant": 0
+  },
+  "shift045": {
+    "role": "Fung",
+    "say": "人是我撞的。我认。",
+    "direction": "嗓音发紧低声承认",
+    "id": "05-04",
+    "variant": 0
+  },
+  "shift046": {
+    "role": "Yuan",
+    "say": "你知道他在车后头？",
+    "direction": "沉住气追问",
+    "id": "05-05",
+    "variant": 0
+  },
+  "shift047": {
+    "role": "Fung",
+    "say": "我没听见。",
+    "direction": "躲闪急于否认",
+    "id": "05-06",
+    "variant": 0
+  },
+  "shift048": {
+    "role": "Yuan",
+    "say": "我问你，看没看见？",
+    "direction": "压住怒火，重读看字，逼问",
+    "id": "05-07",
+    "variant": 0
+  },
+  "shift049": {
+    "role": "Lin",
+    "say": "这是在海水里泡过的吧？",
+    "direction": "仔细检查后求证",
+    "id": "06-01",
+    "variant": 2
+  },
+  "shift050": {
+    "role": "Yuan",
+    "say": "单子上是这么写的。",
+    "direction": "平静解释",
+    "id": "06-02",
+    "variant": 1,
+    "read": "[d][ān]子上是这么写的。"
+  },
+  "shift051": {
+    "role": "Tong",
+    "say": "可这台跟车上那台不一样。",
+    "direction": "察觉不对提醒",
+    "id": "06-03",
+    "variant": 0
+  },
+  "shift052": {
+    "role": "Lin",
+    "say": "可不是嘛。对对编号。",
+    "direction": "有点得意引导",
+    "id": "06-04",
+    "variant": 0
+  },
+  "shift053": {
+    "role": "Bing",
+    "say": "我老婆那枚戒指，还在当铺呢。",
+    "direction": "装作不经意叹气",
+    "id": "06-05",
+    "variant": 0
+  },
+  "shift054": {
+    "role": "Bing",
+    "say": "头一批货刚够发工钱。",
+    "direction": "低声辩解",
+    "id": "06-06",
+    "variant": 0
+  },
+  "shift055": {
+    "role": "Yuan",
+    "say": "那后面几批呢？",
+    "direction": "紧接着追问",
+    "id": "06-07",
+    "variant": 0
+  },
+  "shift056": {
+    "role": "Bing",
+    "say": "你妈那膝盖，好点没有？",
+    "direction": "故意岔开话题关切",
+    "id": "06-08",
+    "variant": 0
+  },
+  "shift057": {
+    "role": "Yuan",
+    "say": "你什么时候见过我妈？",
+    "direction": "突然警惕声音绷紧",
+    "id": "06-09",
+    "variant": 0
+  },
+  "shift058": {
+    "role": "Bing",
+    "say": "上个月。她还自己扛煤气罐呢。",
+    "direction": "漫不经心暗示",
+    "id": "06-10",
+    "variant": 0
+  },
+  "shift059": {
+    "role": "Yuan",
+    "say": "我看见你递给他一个纸袋。",
+    "direction": "认真陈述",
+    "id": "06-11",
+    "variant": 0
+  },
+  "shift060": {
+    "role": "Bing",
+    "say": "袋子里装的什么？",
+    "direction": "反问语带讥讽",
+    "id": "06-12",
+    "variant": 0
+  },
+  "shift061": {
+    "role": "Bing",
+    "say": "拿回去，慢慢想。",
+    "direction": "慢声施压",
+    "id": "06-13",
+    "variant": 0
+  },
+  "shift062": {
+    "role": "Tong",
+    "say": "我跟娟姐说你会去。",
+    "direction": "自然地交代",
+    "id": "07-01",
+    "variant": 0
+  },
+  "shift063": {
+    "role": "Yuan",
+    "say": "你怎么就替我答应了？",
+    "direction": "恼火质问",
+    "id": "07-02",
+    "variant": 0
+  },
+  "shift064": {
+    "role": "Tong",
+    "say": "那你想去哪儿？",
+    "direction": "不退让反问",
+    "id": "07-03",
+    "variant": 0
+  },
+  "shift065": {
+    "role": "Yuan",
+    "say": "我就想去看看那辆车，不行吗？",
+    "direction": "压抑不满",
+    "id": "07-04",
+    "variant": 0
+  },
+  "shift066": {
+    "role": "Tong",
+    "say": "行。你自己跟她说。",
+    "direction": "冷下来结束争论",
+    "id": "07-05",
+    "variant": 0
+  },
+  "shift067": {
+    "role": "Bing",
+    "say": "怎么，这会儿又不认识我了？",
+    "direction": "带着冷笑质问",
+    "id": "07-06",
+    "variant": 0
+  },
+  "shift068": {
+    "role": "Bing",
+    "say": "添记那三家店，哪回没签收？",
+    "direction": "胸有成竹",
+    "id": "07-07",
+    "variant": 0
+  },
+  "shift069": {
+    "role": "Bing",
+    "say": "收条都锁在我保险柜里。",
+    "direction": "语气加重",
+    "id": "07-08",
+    "variant": 0
+  },
+  "shift070": {
+    "role": "Fung",
+    "say": "你开吧，我认得路。",
+    "direction": "迟疑后松口",
+    "id": "07-09",
+    "variant": 0
+  },
+  "shift071": {
+    "role": "Fung",
+    "say": "嘀！",
+    "direction": "嘴巴模仿一声短促的汽车喇叭",
+    "id": "07-10",
+    "variant": 0
+  },
+  "shift072": {
+    "role": "Tong",
+    "say": "是我不对，不该替你答应。",
+    "direction": "放软声音真心道歉",
+    "id": "07-11",
+    "variant": 0
+  },
+  "shift073": {
+    "role": "Yuan",
+    "say": "门外那位呢？你也答应了？",
+    "direction": "别扭地试探",
+    "id": "07-12",
+    "variant": 0
+  },
+  "shift074": {
+    "role": "Tong",
+    "say": "他没问，我也没说。",
+    "direction": "克制委屈",
+    "id": "07-13",
+    "variant": 0
+  },
+  "shift075": {
+    "role": "Wing",
+    "say": "再往后一点……好，停！",
+    "direction": "提高嗓门指挥倒车",
+    "id": "I1-01",
+    "variant": 0
+  },
+  "shift076": {
+    "role": "Fung",
+    "say": "我听见了。",
+    "direction": "忽然低声开口",
+    "id": "I1-02",
+    "variant": 0
+  },
+  "shift077": {
+    "role": "Wing",
+    "say": "听见就好。",
+    "direction": "如常回应",
+    "id": "I1-03",
+    "variant": 0
+  },
+  "shift078": {
+    "role": "Fung",
+    "say": "那天晚上……我听见您喊停了。",
+    "direction": "停顿后鼓起勇气坦白",
+    "id": "I1-04",
+    "variant": 0
+  },
+  "shift079": {
+    "role": "Wing",
+    "say": "这话，你还跟谁说过？",
+    "direction": "收起笑意认真追问",
+    "id": "I1-05",
+    "variant": 0
+  },
+  "shift080": {
+    "role": "Fung",
+    "say": "就跟您说了。",
+    "direction": "低声羞愧",
+    "id": "I1-06",
+    "variant": 0
+  },
+  "shift081": {
+    "role": "Wing",
+    "say": "待会儿，当着他们的面再说一遍。",
+    "direction": "温和但坚定",
+    "id": "I1-07",
+    "variant": 0
+  },
+  "shift082": {
+    "role": "Ling",
+    "say": "三七一，已出西堤。",
+    "direction": "对讲机平稳报站",
+    "id": "I2-01",
+    "variant": 0
+  },
+  "shift083": {
+    "role": "Ling",
+    "say": "三七一？这车刚走啊。",
+    "direction": "被打断惊讶反问",
+    "id": "I2-02",
+    "variant": 0
+  },
+  "shift084": {
+    "role": "Bing",
+    "say": "这趟算我的，别另开单了。",
+    "direction": "熟稔地吩咐",
+    "id": "I2-03",
+    "variant": 0
+  },
+  "shift085": {
+    "role": "Ling",
+    "say": "哪一趟？再说一遍。",
+    "direction": "听不清追问",
+    "id": "I2-04",
+    "variant": 1,
+    "read": "哪一[t][àng]？再说一遍。"
+  },
+  "shift086": {
+    "role": "Bing",
+    "say": "后面那趟。阿锋那趟。",
+    "direction": "放慢语速强调",
+    "id": "I2-05",
+    "variant": 0
+  },
+  "shift087": {
+    "role": "Ling",
+    "say": "收到。记一趟。",
+    "direction": "略犹豫后确认",
+    "id": "I2-06",
+    "variant": 0
+  },
+  "shift088": {
+    "role": "Ling",
+    "say": "那天晚上，我划掉了一行。",
+    "direction": "低声坦白",
+    "id": "I2-07",
+    "variant": 0
+  },
+  "shift089": {
+    "role": "Yuan",
+    "say": "他让你划，你就划了？",
+    "direction": "气愤地追问",
+    "id": "I2-08",
+    "variant": 0
+  },
+  "shift090": {
+    "role": "Ling",
+    "say": "没有。他只让我写他的名字。",
+    "direction": "急着纠正",
+    "id": "I2-09",
+    "variant": 0
+  },
+  "shift091": {
+    "role": "Ling",
+    "say": "那一行……是我自己划的。",
+    "direction": "深吸气内疚承认",
+    "id": "I2-10",
+    "variant": 0
+  },
+  "shift092": {
+    "role": "Ling",
+    "say": "阿远，听得见吗？",
+    "direction": "轻轻呼叫试探",
+    "id": "I2-11",
+    "variant": 0
+  },
+  "shift093": {
+    "role": "Yuan",
+    "say": "听见了。",
+    "direction": "对着话筒简短确认",
+    "id": "I2-12",
+    "variant": 0
+  },
+  "shift094": {
+    "role": "Ling",
+    "say": "麻烦再说一遍。",
+    "direction": "缓和下来略带笑意",
+    "id": "I2-13",
+    "variant": 0
+  },
+  "shift095": {
+    "role": "Yuan",
+    "say": "阿远，收到！",
+    "direction": "笑起来故作正式",
+    "id": "I2-14",
+    "variant": 1
+  },
+  "shift096": {
+    "role": "Ling",
+    "say": "那你问过我吗？",
+    "direction": "不满但克制",
+    "id": "I2-15",
+    "variant": 0
+  },
+  "shift097": {
+    "role": "Yuan",
+    "say": "我怕他们不信。",
+    "direction": "有点后悔声音放低",
+    "id": "I2-16",
+    "variant": 0
+  },
+  "shift098": {
+    "role": "Ling",
+    "say": "我也怕。让我缓一缓，行吗？",
+    "direction": "声音发颤恳求",
+    "id": "I2-17",
+    "variant": 0
+  },
+  "shift099": {
+    "role": "Tong",
+    "say": "我还以为你吃素呢。",
+    "direction": "亲切打趣",
+    "id": "I3-01",
+    "variant": 0
+  },
+  "shift100": {
+    "role": "Kuen",
+    "say": "都浇了叉烧汁了，算哪门子素？",
+    "direction": "爽朗带笑反问",
+    "id": "I3-02",
+    "variant": 1
+  },
+  "shift101": {
+    "role": "Tong",
+    "say": "你怎么不早说？",
+    "direction": "意外追问",
+    "id": "I3-03",
+    "variant": 0
+  },
+  "shift102": {
+    "role": "Kuen",
+    "say": "说了，你又得多给我两块肉。",
+    "direction": "故意打趣亲近",
+    "id": "I3-04",
+    "variant": 0
+  },
+  "shift103": {
+    "role": "Boy",
+    "say": "这颗不行！这颗是我赢的。",
+    "direction": "孩子认真护着玩具",
+    "id": "08-01",
+    "variant": 0
+  },
+  "shift104": {
+    "role": "Tong",
+    "say": "二位，坐外边得多点一份。",
+    "direction": "装模作样郑重宣布",
+    "id": "08-02",
+    "variant": 2
+  },
+  "shift105": {
+    "role": "Tong",
+    "say": "加一份煎蛋。",
+    "direction": "顿一下笑着揭晓",
+    "id": "08-03",
+    "variant": 0
+  },
+  "shift106": {
+    "role": "Yuan",
+    "say": "林伯店里，什么颜色都有。",
+    "direction": "闲聊热心建议",
+    "id": "09-01",
+    "variant": 0
+  },
+  "shift107": {
+    "role": "Kam",
+    "say": "我这台听得清。",
+    "direction": "有主见坚定",
+    "id": "09-02",
+    "variant": 2
+  },
+  "shift108": {
+    "role": "Yuan",
+    "say": "那你平时都听什么？",
+    "direction": "好奇追问",
+    "id": "09-03",
+    "variant": 3
+  },
+  "shift109": {
+    "role": "Kam",
+    "say": "你先别说话，让我听听。",
+    "direction": "嫌他吵压低声音",
+    "id": "09-04",
+    "variant": 0
+  },
+  "shift110": {
+    "role": "Kam",
+    "say": "阿祥！是你吗，阿祥？",
+    "direction": "对讲机中急切呼喊",
+    "id": "09-05",
+    "variant": 0
+  },
+  "shift111": {
+    "role": "Cheung",
+    "say": "我让你找人来接我！",
+    "direction": "不满带点气喘",
+    "id": "09-06",
+    "variant": 0
+  },
+  "shift112": {
+    "role": "Kam",
+    "say": "我以为你坐小艇走了！",
+    "direction": "焦急解释",
+    "id": "09-07",
+    "variant": 1
+  },
+  "shift113": {
+    "role": "Cheung",
+    "say": "我会游泳，收音机可不会。",
+    "direction": "带着喘息苦笑",
+    "id": "09-08",
+    "variant": 0
+  },
+  "shift114": {
+    "role": "Cheung",
+    "say": "拿回去。她还欠我六趟船钱。",
+    "direction": "认真嘱咐",
+    "id": "09-09",
+    "variant": 0
+  },
+  "shift115": {
+    "role": "Kam",
+    "say": "六趟船钱。明早就给你。",
+    "direction": "松口气郑重承诺",
+    "id": "09-10",
+    "variant": 2
+  },
+  "shift116": {
+    "role": "Cheung",
+    "say": "这回，你可得亲手写下来。",
+    "direction": "略沙哑带玩笑的坚持",
+    "id": "09-11",
+    "variant": 0
+  },
+  "shift117": {
+    "role": "Wai",
+    "say": "妈，阿乐回家了吗？",
+    "direction": "紧张，假装若无其事",
+    "id": "10-01",
+    "variant": 0
+  },
+  "shift118": {
+    "role": "WaiMum",
+    "say": "你还知道给家里打电话？",
+    "direction": "电话里焦急又生气",
+    "id": "10-02",
+    "variant": 0
+  },
+  "shift119": {
+    "role": "Wai",
+    "say": "他有没有……",
+    "direction": "想问又害怕答案",
+    "id": "10-03",
+    "variant": 0
+  },
+  "shift120": {
+    "role": "WaiMum",
+    "say": "他说你去接他下班。你人呢？",
+    "direction": "愈发焦急地质问",
+    "id": "10-04",
+    "variant": 0
+  },
+  "shift121": {
+    "role": "Wai",
+    "say": "我就说……那儿有份活儿。",
+    "direction": "心虚辩解声音越来越小",
+    "id": "10-05",
+    "variant": 0
+  },
+  "shift122": {
+    "role": "Tong",
+    "say": "你弟弟多大了？",
+    "direction": "心里一沉追问",
+    "id": "10-06",
+    "variant": 0
+  },
+  "shift123": {
+    "role": "Wai",
+    "say": "十五岁。",
+    "direction": "喉咙发紧低声回答",
+    "id": "10-07",
+    "variant": 0
+  },
+  "shift124": {
+    "role": "Wai",
+    "say": "别告诉我妈。",
+    "direction": "快要哽咽小声央求",
+    "id": "10-08",
+    "variant": 0
+  },
+  "shift125": {
+    "role": "Tong",
+    "say": "那你自己说。我去煎个蛋。",
+    "direction": "放轻语气留出空间",
+    "id": "10-09",
+    "variant": 0
+  },
+  "shift126": {
+    "role": "Wai",
+    "say": "妈，是我。是我让他去的。",
+    "direction": "极力忍住哭，内疚地承认",
+    "id": "10-10",
+    "variant": 1
+  },
+  "shift127": {
+    "role": "Tim",
+    "say": "四个。我就发了四份工钱。",
+    "direction": "故作冷静强调数字",
+    "id": "11-01",
+    "variant": 0
+  },
+  "shift128": {
+    "role": "Wai",
+    "say": "那阿乐在哪儿？",
+    "direction": "慌乱追问",
+    "id": "11-02",
+    "variant": 2
+  },
+  "shift129": {
+    "role": "Tim",
+    "say": "人是你带来的，你问我？",
+    "direction": "冷漠地推卸",
+    "id": "11-03",
+    "variant": 0
+  },
+  "shift130": {
+    "role": "Lok",
+    "say": "鞋买了没？怎么才来！",
+    "direction": "声音发抖以为哥哥来了",
+    "id": "12-01",
+    "variant": 0
+  },
+  "shift131": {
+    "role": "Yuan",
+    "say": "你看看我是谁。",
+    "direction": "气喘着安抚",
+    "id": "12-02",
+    "variant": 0
+  },
+  "shift132": {
+    "role": "Lok",
+    "say": "对不起……叔叔。",
+    "direction": "尴尬虚弱",
+    "id": "12-03",
+    "variant": 0
+  },
+  "shift133": {
+    "role": "Yuan",
+    "say": "叫哥就行。再撑一会儿。",
+    "direction": "故作轻松安慰",
+    "id": "12-04",
+    "variant": 0
+  },
+  "shift134": {
+    "role": "Lok",
+    "say": "还有基哥！刚才是他在敲！",
+    "direction": "突然着急用力提醒",
+    "id": "12-04a",
+    "variant": 0
+  },
+  "shift135": {
+    "role": "Kei",
+    "say": "我手上……使不上劲了。",
+    "direction": "气喘力竭发抖",
+    "id": "12-04b",
+    "variant": 0
+  },
+  "shift136": {
+    "role": "Yuan",
+    "say": "抓紧我的手！先迈左脚，慢点。",
+    "direction": "稳住声音清楚地指挥",
+    "id": "12-04c",
+    "variant": 0
+  },
+  "shift137": {
+    "role": "Kei",
+    "say": "阿乐，你看，工单还在。",
+    "direction": "虚弱带着庆幸",
+    "id": "12-04d",
+    "variant": 0
+  },
+  "shift138": {
+    "role": "Tong",
+    "say": "四个上岸了。里头还有两个人！",
+    "direction": "紧迫地报出数字",
+    "id": "12-05",
+    "variant": 0
+  },
+  "shift139": {
+    "role": "Wai",
+    "say": "我跟船回去！阿乐听得出我的声音。",
+    "direction": "急切主动请缨",
+    "id": "12-06",
+    "variant": 0
+  },
+  "shift140": {
+    "role": "Lok",
+    "say": "哥？我还以为你不来了。",
+    "direction": "又惊又喜带哭腔",
+    "id": "12-07",
+    "variant": 0
+  },
+  "shift141": {
+    "role": "Wai",
+    "say": "我下船的时候，听见你在敲。",
+    "direction": "愧疚地喘着气",
+    "id": "12-08",
+    "variant": 0
+  },
+  "shift142": {
+    "role": "Lok",
+    "say": "不是我。基哥的手都敲肿了。",
+    "direction": "急忙解释心疼同伴",
+    "id": "12-09",
+    "variant": 0
+  },
+  "shift143": {
+    "role": "Kei",
+    "say": "你们的船都开走了，我还在敲。",
+    "direction": "嗓音嘶哑又委屈",
+    "id": "12-10",
+    "variant": 0
+  },
+  "shift144": {
+    "role": "Wai",
+    "say": "抓住我！不用再敲了。",
+    "direction": "强忍泪水安抚",
+    "id": "12-11",
+    "variant": 0
+  },
+  "shift145": {
+    "role": "Kei",
+    "say": "工单在我兜里，湿透了，名字还能看清。",
+    "direction": "筋疲力尽还在坚持",
+    "id": "12-12",
+    "variant": 1
+  },
+  "shift146": {
+    "role": "Tim",
+    "say": "阿威，让我看看工单。",
+    "direction": "哄人交出东西",
+    "id": "13-01",
+    "variant": 2
+  },
+  "shift147": {
+    "role": "Wai",
+    "say": "你连我弟弟的名字都不认！",
+    "direction": "愤怒地斥责",
+    "id": "13-02",
+    "variant": 2
+  },
+  "shift148": {
+    "role": "Tim",
+    "say": "单子给我，就当他没来过。",
+    "direction": "压低声音诱骗",
+    "id": "13-03",
+    "variant": 1,
+    "read": "[d][ān]子给我，就当他没来过。"
+  },
+  "shift149": {
+    "role": "Lok",
+    "say": "妈知道了？",
+    "direction": "心虚低声询问",
+    "id": "13-04",
+    "variant": 0
+  },
+  "shift150": {
+    "role": "Wai",
+    "say": "知道了。",
+    "direction": "轻声回答",
+    "id": "13-05",
+    "variant": 0
+  },
+  "shift151": {
+    "role": "Lok",
+    "say": "那你今晚还回家吗？",
+    "direction": "有些害怕小心试探",
+    "id": "13-06",
+    "variant": 0
+  },
+  "shift152": {
+    "role": "Wai",
+    "say": "回家。你睡里边，我睡外边。",
+    "direction": "松一口气温柔保证",
+    "id": "13-06a",
+    "variant": 2
+  },
+  "shift153": {
+    "role": "Lok",
+    "say": "可别又把我挤下床了。",
+    "direction": "虚弱地笑着埋怨",
+    "id": "13-06b",
+    "variant": 0
+  },
+  "shift154": {
+    "role": "Wai",
+    "say": "那你穿什么？",
+    "direction": "犹豫着关心",
+    "id": "13-07",
+    "variant": 0
+  },
+  "shift155": {
+    "role": "Tong",
+    "say": "店里还有。你回哪儿？",
+    "direction": "温柔随口关心",
+    "id": "13-08",
+    "variant": 0
+  },
+  "shift156": {
+    "role": "Wai",
+    "say": "回家。",
+    "direction": "松口气确定地说",
+    "id": "13-09",
+    "variant": 0
+  },
+  "shift157": {
+    "role": "Kam",
+    "say": "今天下午，七号梯。我给你留双水靴。",
+    "direction": "干脆地约定",
+    "id": "13-10",
+    "variant": 0
+  },
+  "shift158": {
+    "role": "Yuan",
+    "say": "你救了人，我记着呢。",
+    "direction": "真诚感激",
+    "id": "13-11",
+    "variant": 0
+  },
+  "shift159": {
+    "role": "Kam",
+    "say": "那就好。合同背面也看看。",
+    "direction": "干练地提醒",
+    "id": "13-12",
+    "variant": 0
+  },
+  "shift160": {
+    "role": "Fung",
+    "say": "他喊我停车，我听见了。",
+    "direction": "坦白语气沉重",
+    "id": "13-13",
+    "variant": 0
+  },
+  "shift161": {
+    "role": "Yuan",
+    "say": "那你怎么还往后倒？",
+    "direction": "难以置信地追问",
+    "id": "13-14",
+    "variant": 0
+  },
+  "shift162": {
+    "role": "Fung",
+    "say": "我以为……他会躲开。",
+    "direction": "懊悔低声承认",
+    "id": "13-15",
+    "variant": 0
+  },
+  "shift163": {
+    "role": "Fung",
+    "say": "最后一位是几？",
+    "direction": "小心地问",
+    "id": "13-16",
+    "variant": 0
+  },
+  "shift164": {
+    "role": "Yuan",
+    "say": "八。",
+    "direction": "简短回答",
+    "id": "13-17",
+    "variant": 0
+  },
+  "shift165": {
+    "role": "Fung",
+    "say": "我知道。我给你打过电话。",
+    "direction": "苦涩地解释",
+    "id": "13-18",
+    "variant": 0
+  },
+  "shift166": {
+    "role": "Yuan",
+    "say": "你还信我吗？",
+    "direction": "试探语气很轻",
+    "id": "13-19",
+    "variant": 0
+  },
+  "shift167": {
+    "role": "Fung",
+    "say": "走吧，车要开了。",
+    "direction": "不敢正面回答",
+    "id": "13-20",
+    "variant": 0
+  },
+  "shift168": {
+    "role": "Ling",
+    "say": "你妈问你，晚上回不回家吃饭？",
+    "direction": "温和转达家常话",
+    "id": "14-01",
+    "variant": 0
+  },
+  "shift169": {
+    "role": "Yuan",
+    "say": "跟她说，别等我了。",
+    "direction": "疲惫随口回答",
+    "id": "14-02",
+    "variant": 0
+  },
+  "shift170": {
+    "role": "Yuan",
+    "say": "哎，等等。让她给我留碗汤吧。",
+    "direction": "突然改口温柔微笑",
+    "id": "14-03",
+    "variant": 0
+  },
+  "shift171": {
+    "role": "Kuen",
+    "say": "师傅，前面下。",
+    "direction": "像平常坐车一样招呼",
+    "id": "E1-01",
+    "variant": 0
+  },
+  "shift172": {
+    "role": "Kuen",
+    "say": "阿远，前面有人下车。",
+    "direction": "轻声提醒回过神来",
+    "id": "E1-02",
+    "variant": 0
+  },
+  "shift173": {
+    "role": "Yuan",
+    "say": "今天不收钱。",
+    "direction": "带着笑意",
+    "id": "E1-03",
+    "variant": 0
+  },
+  "shift174": {
+    "role": "Kuen",
+    "say": "谁说是今天的？",
+    "direction": "半开玩笑地反问",
+    "id": "E1-04",
+    "variant": 0
+  },
+  "shift175": {
+    "role": "Yuan",
+    "say": "可那天车都没开出去。",
+    "direction": "不解地解释",
+    "id": "E1-05",
+    "variant": 0
+  },
+  "shift176": {
+    "role": "Kuen",
+    "say": "可你来了。",
+    "direction": "认真温和地强调",
+    "id": "E1-06",
+    "variant": 0
+  },
+  "shift177": {
+    "role": "Yuan",
+    "say": "那你那份呢？",
+    "direction": "轻声追问",
+    "id": "E1-07",
+    "variant": 0
+  },
+  "shift178": {
+    "role": "Wai",
+    "say": "琴姐说，系上就有活儿干。",
+    "direction": "若有所思解释",
+    "id": "E2-01",
+    "variant": 1,
+    "read": "琴姐说，[j][ì]上就有活儿干。"
+  },
+  "shift179": {
+    "role": "Yuan",
+    "say": "那你怎么又解开了？",
+    "direction": "疑惑轻声问",
+    "id": "E2-02",
+    "variant": 0
+  },
+  "shift180": {
+    "role": "Wai",
+    "say": "明天我得陪他去上学。",
+    "direction": "释然带笑",
+    "id": "E2-03",
+    "variant": 0
+  },
+  "shift181": {
+    "role": "Yuan",
+    "say": "先记账吧。",
+    "direction": "熟络开玩笑",
+    "id": "E3-01",
+    "variant": 0
+  },
+  "shift182": {
+    "role": "Tong",
+    "say": "十二块五。",
+    "direction": "得意地笑着接话",
+    "id": "E3-02",
+    "variant": 0
+  },
+  "shift183": {
+    "role": "Mum",
+    "say": "这回记得带钥匙了？",
+    "direction": "有点好笑地问儿子",
+    "id": "C0-01",
+    "variant": 0
+  },
+  "shift184": {
+    "role": "Yuan",
+    "say": "带了，在兜里呢。",
+    "direction": "轻声应答",
+    "id": "C0-02",
+    "variant": 3
+  },
+  "shift185": {
+    "role": "Mum",
+    "say": "那你怎么还站门口？",
+    "direction": "亲近地笑着埋怨",
+    "id": "C0-03",
+    "variant": 0
+  },
+  "shift186": {
+    "role": "Mum",
+    "say": "阿远，楼下有人找你！",
+    "direction": "朝屋里喊",
+    "id": "C1-01",
+    "variant": 0
+  },
+  "shift187": {
+    "role": "Yuan",
+    "say": "谁啊？",
+    "direction": "隔着门提高声音问",
+    "id": "C1-02",
+    "variant": 0
+  },
+  "shift188": {
+    "role": "Mum",
+    "say": "问你车上还有没有空位。",
+    "direction": "转述语气疑惑",
+    "id": "C1-03",
+    "variant": 0
+  },
+  "shift189": {
+    "role": "Chow",
+    "say": "这辆轮子都不转了，换一辆吧。",
+    "direction": "热心劝说",
+    "id": "S1-01",
+    "variant": 0
+  },
+  "shift190": {
+    "role": "Yuan",
+    "say": "她就喜欢这辆。",
+    "direction": "温柔坚持",
+    "id": "S1-02",
+    "variant": 0
+  },
+  "shift191": {
+    "role": "Chow",
+    "say": "为什么？",
+    "direction": "好奇",
+    "id": "S1-03",
+    "variant": 0
+  },
+  "shift192": {
+    "role": "Chan",
+    "say": "红豆沙，加不加陈皮？",
+    "direction": "热情招呼",
+    "id": "S2-01",
+    "variant": 0
+  },
+  "shift193": {
+    "role": "Shirt",
+    "say": "我说的是这枚章。",
+    "direction": "认真纠正",
+    "id": "S2-02",
+    "variant": 0
+  },
+  "shift194": {
+    "role": "Chan",
+    "say": "我说的，就是这枚章。",
+    "direction": "胸有成竹地回答",
+    "id": "S2-03",
+    "variant": 0
+  },
+  "shift195": {
+    "role": "Best",
+    "say": "他老婆压根不会游泳。",
+    "direction": "忍着笑揭短",
+    "id": "S3-01",
+    "variant": 0
+  },
+  "shift196": {
+    "role": "Usher",
+    "say": "她老公也不会。",
+    "direction": "马上接话说笑",
+    "id": "S3-02",
+    "variant": 0
+  },
+  "shift197": {
+    "role": "Yuan",
+    "say": "那谁会？",
+    "direction": "好奇反问",
+    "id": "S3-03",
+    "variant": 0
+  },
+  "shift198": {
+    "role": "Groom",
+    "say": "谢谢救生员阿珍！",
+    "direction": "真诚笑着致谢",
+    "id": "S3-04",
+    "variant": 0
+  },
+  "shift199": {
+    "role": "RoofMum",
+    "say": "妈是让你把门关好。",
+    "direction": "提高声音提醒孩子",
+    "id": "S4-01",
+    "variant": 0
+  },
+  "shift200": {
+    "role": "Girl",
+    "say": "我关好了，钥匙也带了。",
+    "direction": "着急辩解",
+    "id": "S4-02",
+    "variant": 0
+  },
+  "shift201": {
+    "role": "Lin",
+    "say": "那面划了，别放！",
+    "direction": "紧张地阻止",
+    "id": "S5-01",
+    "variant": 0
+  },
+  "shift202": {
+    "role": "Record",
+    "say": "阿莲，装睡可赖不了账。",
+    "direction": "笑着逗老朋友",
+    "id": "S5-02",
+    "variant": 0
+  },
+  "shift203": {
+    "role": "Lian",
+    "say": "可那天明明是你过生日。",
+    "direction": "怀念地笑",
+    "id": "S5-03",
+    "variant": 0
+  },
+  "shift204": {
+    "role": "Lin",
+    "say": "我过生日，还得我掏钱？",
+    "direction": "笑着反问，带点不好意思，回忆年轻时的自己",
+    "id": "S5-04",
+    "variant": 4
+  },
+  "unison": {
+    "role": "Record",
+    "say": "我过生日，还得我掏钱？",
+    "direction": "笑着惊讶反问",
+    "id": "S5-04",
+    "variant": 0
+  },
+  "shift205": {
+    "role": "Teen",
+    "say": "还少一个。",
+    "direction": "执拗地坚持",
+    "id": "S6-01",
+    "variant": 0
+  },
+  "shift206": {
+    "role": "Wai",
+    "say": "算上鸡蛋，正好。",
+    "direction": "耐心提醒",
+    "id": "S6-02",
+    "variant": 0
+  },
+  "shift207": {
+    "role": "Teen",
+    "say": "少一个跟我说对不起的人。",
+    "direction": "带着委屈认真说明",
+    "id": "S6-03",
+    "variant": 0
+  },
+  "shift208": {
+    "role": "Wai",
+    "say": "对不起。饭盒是我踩坏的。",
+    "direction": "认真道歉不找借口",
+    "id": "S6-04",
+    "variant": 0
+  },
+  "shift209": {
+    "role": "Hai",
+    "say": "阿远，往下照！我看不清这根绳子。",
+    "direction": "迎着风提高声音",
+    "id": "W1-01",
+    "variant": 2
+  },
+  "shift210": {
+    "role": "Yuan",
+    "say": "海叔，浮仓上有人在挥衣服！",
+    "direction": "在暴雨里大声示警",
+    "id": "W1-02",
+    "variant": 0
+  },
+  "shift211": {
+    "role": "Hai",
+    "say": "看见了！让他们别跳，我靠过去！",
+    "direction": "果断地大声指挥",
+    "id": "W1-03",
+    "variant": 0
+  },
+  "shift212": {
+    "role": "Kam",
+    "say": "拖缆湿透了，脚别踩进绳圈里！",
+    "direction": "紧急大声警告",
+    "id": "W2-01",
+    "variant": 0
+  },
+  "shift213": {
+    "role": "Yuan",
+    "say": "琴姐，这趟收多少钱？",
+    "direction": "喘着气问",
+    "id": "W2-02",
+    "variant": 0
+  },
+  "shift214": {
+    "role": "Kam",
+    "say": "钱收好。明早下了班，跟我跑趟船。",
+    "direction": "爽快地推回钱",
+    "id": "W2-03",
+    "variant": 0
+  },
+  "shift215": {
+    "role": "Cheung",
+    "say": "看见那两根木桩没？那儿原来是浮桥。",
+    "direction": "认真地指点方向",
+    "id": "W3-01",
+    "variant": 0
+  },
+  "shift216": {
+    "role": "Yuan",
+    "say": "这么窄，过得去吗？",
+    "direction": "望着窄道不放心地问",
+    "id": "W3-02",
+    "variant": 0
+  },
+  "shift217": {
+    "role": "Cheung",
+    "say": "刚才你肯等我。这回，换我带你进去。",
+    "direction": "宽厚坚定地回应",
+    "id": "W3-03",
+    "variant": 0
+  }
+}

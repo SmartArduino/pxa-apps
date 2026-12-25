@@ -1,0 +1,20 @@
+{
+  "format": "pxa-package-source-0.2",
+  "id": "pxa-clearwater",
+  "name": "浮光水族馆",
+  "icon": "assets/icon.png",
+  "publisher": {"handle":"lucinhu","display_name":"lucinhu"},
+  "description": "造景种草，投喂鱼群，繁育幼鱼与小虾。在浅溪里下网野采，出售收获，添置水晶、陶罐和新物种。离开后水草也会继续生长。",
+  "version": "1.3.7",
+  "release_sequence": 12,
+  "min_sdk": [2,1], "target_sdk": [2,1], "compile_sdk": [2,1],
+  "build": {"system":"cmake","source_dir":".","linear_memory":{"maximum_bytes":2097152,"pinned":false}},
+  "components": [{
+    "id":"main", "kind":"ui", "cmake_target":"pxa_main", "execution_model":"main-loop",
+    "services":["game-render","window","clock","storage","ui","log","assets"],
+    "wasi":{"version":"preview1","libc":"wasi-libc","features":["monotonic-clock","wall-clock"]}
+  }],
+  "interaction":{"schema":"pxa-app-interaction-1","profiles":[
+    {"id":"touch","kind":"touch","complete":true,"contacts":1,"requires":{"tap":"tap"}}
+  ]}
+}

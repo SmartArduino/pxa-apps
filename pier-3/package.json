@@ -1,0 +1,36 @@
+{
+  "format": "pxa-package-source-0.2",
+  "id": "pxa-tideport98",
+  "name": "三号码头",
+  "icon": "assets/icon.png",
+  "publisher": {"handle":"lucinhu","display_name":"lucinhu"},
+  "description": "1995 年，香港西环。三号码头的末班渡轮迟迟不开，快递员阿远循着一盒值班录音，追查码头失电的原因。开车穿街，出海打捞，决定最后一笔改线款的去向。接下夜班，在两辆同牌小巴之间追查真相，赶在暴雨里救出浮仓工人。本作剧情纯属虚构。",
+  "version": "0.29.24",
+  "release_sequence": 85,
+  "min_sdk": [2, 1],
+  "target_sdk": [2, 1],
+  "compile_sdk": [2, 1],
+  "build": {
+    "system": "cmake", "source_dir": ".",
+    "linear_memory": {
+      "maximum_bytes": 10485760,
+      "maximum_bytes_by_target": {"esp32s3": 3407872},
+      "pinned": false,
+      "pinned_by_target": {"esp32s3": true}
+    }
+  },
+  "components": [{
+    "id": "main", "kind": "ui", "cmake_target": "pxa_main",
+    "services": ["game-render","window","clock","storage","ui","log","audio","permission","assets"],
+    "execution_model": "main-loop",
+    "wasi": {"version":"preview1","libc":"wasi-libc","features":["monotonic-clock","random","wall-clock"]}
+  }],
+  "permissions": [{"name":"audio.playback","required":false,"scope":"media"}],
+  "interaction": {
+    "schema": "pxa-app-interaction-1",
+    "profiles": [{"id":"touch","kind":"touch","complete":true,"contacts":2,"requires":{"tap":"tap"}}, {
+      "id":"gamepad","kind":"controller","complete":true,
+      "requires":{"up":"hold","down":"hold","left":"hold","right":"hold","a":"press","b":"hold","x":"press","y":"hold","l":"hold","r":"hold","start":"press","select":"press"}
+    }]
+  }
+}

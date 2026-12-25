@@ -1,0 +1,27 @@
+{
+  "core": [
+    2,
+    1
+  ],
+  "schema": "pxa-lock-1",
+  "sdk": {
+    "digest": "f9777201874e0663f7e94afd973dae7c66006a860cd6178428cb9916a31724fc",
+    "release": "0.13.0"
+  },
+  "toolchain": {
+    "clang_sha256": "a90f80361e1560feec75afcee8db9c1444907bf21767ccb87d75b84d639bbfe2",
+    "recipe": {
+      "commit": "fd3c104fff67a0df47b08b2d59bb4229b906d2d4",
+      "engine_abi": "wamr-pxa-aot-v6-core-1",
+      "llvm": {
+        "commit": "344b928e67bfc1d07cb150609c55548e86a9bf19",
+        "ref": "xtensa_release_18.1.2",
+        "repository": "https://github.com/espressif/llvm-project.git"
+      },
+      "repository": "https://github.com/wasm-micro-runtime/wasm-micro-runtime.git",
+      "version": "pxa-wamr-fd3c104f"
+    },
+    "wamrc_sha256": "da312b5b7a2a5f3ec9a73c64e1e83d35aeab0b4ccadbee39049e42e87f668850",
+    "wasi_version": "34.0\nwasi-libc: 2e6fb9d8ee0c\nllvm: 895aa2c896ad\nllvm-version: 23.1.0\nconfig: f992bcc08219"
+  }
+}

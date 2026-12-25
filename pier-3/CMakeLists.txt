@@ -1,0 +1,28 @@
+cmake_minimum_required(VERSION 3.20)
+project(pier_3 LANGUAGES C CXX)
+list(APPEND CMAKE_MODULE_PATH "${PXA_CMAKE_MODULE_DIR}")
+include(PxaGuest)
+pxa_add_app(pxa_main COMPONENT_ID main SOURCES main.cpp materials.cpp scene.cpp hud.cpp motion.cpp)
+target_compile_options(pxa_main PRIVATE -O3 -Wall -Wextra)
+# Leave the 3D raster preparation and motion paths at -O3. Avoid duplicating
+# large setup, menu and asset routines in the native AOT on small flash volumes.
+set_source_files_properties(main.cpp materials.cpp hud.cpp PROPERTIES COMPILE_OPTIONS "-Os")
+option(TIDEPORT_SMALL_FLASH "Optimize the remaining sources for the small internal volume" OFF)
+# Use the same BSD fixed-point decoder as the recorder. Its license is
+# included with the assets by tools/bake_cmn.py.
+set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(OPUS_DISABLE_INTRINSICS ON CACHE BOOL "" FORCE)
+set(OPUS_FIXED_POINT ON CACHE BOOL "" FORCE)
+set(OPUS_ENABLE_FLOAT_API OFF CACHE BOOL "" FORCE)
+set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+add_subdirectory(../xiaozhi/vendor/opus opus EXCLUDE_FROM_ALL)
+add_subdirectory(../harbour3d harbour3d)
+target_link_libraries(pxa_main PRIVATE opus Harbour3D::engine)
+target_compile_options(opus PRIVATE -Os)
+target_link_options(pxa_main PRIVATE -Wl,-z,stack-size=98304)
+if(TIDEPORT_SMALL_FLASH)
+    set_source_files_properties(scene.cpp PROPERTIES COMPILE_OPTIONS "-Oz")
+    set_source_files_properties(main.cpp materials.cpp hud.cpp motion.cpp PROPERTIES COMPILE_OPTIONS "-Oz")
+endif()
